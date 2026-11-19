@@ -1,0 +1,89 @@
+# Modelo de amenazas
+
+## Activos
+
+| Activo | Impacto si se compromete |
+|---|---|
+| Credenciales y factores MFA | Suplantación de cualquier identidad |
+| Sesiones y refresh tokens | Acceso persistente a cuentas y aplicaciones |
+| Claves de firma | Emisión de tokens falsos aceptados por las aplicaciones |
+| Secretos de clientes | Suplantación de aplicaciones ante NeoID |
+| Datos de organización | Fuga entre tenants y pérdida de confianza |
+| Auditoría | Pérdida de trazabilidad y capacidad forense |
+| Disponibilidad | Bloqueo de acceso a todo el ecosistema |
+
+## Actores
+
+- **Identidad final:** usuario legítimo de una o varias organizaciones.
+- **Administrador de organización:** gestiona miembros, grupos, roles y aplicaciones de su organización.
+- **Administrador de plataforma:** opera organizaciones y claves.
+- **Desarrollador de aplicación:** configura clientes OAuth y consume tokens.
+- **Atacante externo:** sin cuenta o con cuenta de baja confianza.
+- **Atacante interno:** miembro o administrador que intenta exceder su ámbito.
+- **Proceso comprometido:** dependencia, imagen o secreto filtrado.
+
+## Fronteras de confianza
+
+```text
+Internet
+  │
+  ▼
+Proxy TLS  ── confianza limitada: solo cabeceras reenviadas declaradas
+  │
+  ▼
+NeoID (Axum)
+  ├── sesión de consola / SSO
+  ├── credenciales de cliente OAuth
+  └── dominio y autorización
+        │
+        ▼
+PostgreSQL  ── red privada, sin exposición pública
+```
+
+## Amenazas y controles
+
+| Amenaza | Vector | Control | Residual |
+|---|---|---|---|
+| Credential stuffing | Login masivo | Argon2id, rate limit por cuenta e IP, backoff, bloqueo temporal | Ataque distribuido lento; se mitiga con detección y notificación |
+| Enumeración de usuarios | Login, registro, recuperación | Errores genéricos, tiempos equiparables, verificación dummy | Timing de red variable |
+| Fuerza bruta de contraseña | Login | Longitud mínima, throttle, step-up, notificación | Contraseñas débiles permitidas por política mínima |
+| Phishing | Credenciales | TOTP, educación, dominio estable, CSP | TOTP no resiste phishing en tiempo real; passkeys futuro |
+| Robo de sesión | XSS, malware, red | Cookie `__Host-`, HttpOnly, Secure, SameSite, rotación, revocación | Endpoint comprometido |
+| CSRF | Consola con cookie | Doble envío, `Origin`, `Sec-Fetch-Site`, SameSite | Navegadores antiguos |
+| XSS | Consola y consentimiento | React, CSP estricta, sin HTML dinámico | Dependencia comprometida |
+| Intercepción de código | Redirect manipulado | PKCE S256, código de un uso, 60 s, binding estricto | Cliente mal implementado |
+| Open redirect | `redirect_uri` | Coincidencia exacta, HTTPS salvo loopback, sin fragmentos | Errores de configuración del cliente |
+| Reutilización de refresh | Robo de token | Rotación, familia, revocación total, auditoría | Ventana hasta detección |
+| Token de acceso robado | Red del cliente | TTL 10 min, `aud` estricto, denylist `jti` | Uso dentro del TTL |
+| Escalada de privilegios | Roles y grupos | Permisos en backend, no amplificación, step-up, último owner | Error de implementación; matriz de tests |
+| IDOR cross-tenant | IDs en rutas | `TenantScope`, FKs compuestas, 404 uniforme, tests | Consulta nueva sin test |
+| Insider admin | Consola | Auditoría inmutable, separación de roles, step-up, revisión | Administrador de plataforma es root por diseño |
+| Robo de claves | Disco, backup | Envelope encryption, master key externa, rotación, permisos 0400 | Compromiso del host |
+| Fuga en logs | Errores y tracing | Redacción, `secrecy`, sin PII innecesaria | Logs de proxy mal configurados |
+| Supply chain | Dependencias e imagen | Lockfiles, `cargo-deny`, `cargo-audit`, imagen mínima, SBOM | Vulnerabilidad desconocida |
+| Denegación de servicio | Endpoints costosos | Límites de cuerpo, rate limit, Argon2 calibrado, timeouts | Ataque volumétrico; mitiga el proxy |
+| Abuso de recuperación | Email comprometido | Token de un uso, 30 min, revocación de sesiones, notificación | Compromiso del buzón |
+| Replay TOTP | Código observado | Ventana ±1, `last_used_step`, rate limit | Código válido dentro de la ventana |
+
+## Casos de abuso prioritarios
+
+1. **Miembro de la organización A intenta leer un recurso de B cambiando el UUID.** Debe recibir 404, sin distinción de existencia, y generar `denied`.
+2. **Administrador de organización intenta asignarse `platform_admin`.** Debe rechazarse por ámbito y por no amplificación.
+3. **Cliente público sin PKCE intenta canjear un código.** Debe rechazarse.
+4. **Atacante reutiliza un refresh token rotado.** Debe revocarse toda la familia y cerrarse la sesión.
+5. **Aplicación registrada con `redirect_uri` que apunta a otro dominio.** No debe poder registrarse; la validación es exacta y HTTPS.
+6. **Administrador despedido conserva una sesión.** La revocación debe invalidar refresh y acceso en la siguiente petición.
+7. **Atacante con acceso a la base de datos intenta usar hashes.** Argon2id y claves cifradas con master key externa lo impiden.
+8. **Se modifica una fila de auditoría.** La cadena de hashes detecta la manipulación.
+
+## Riesgos residuales aceptados
+
+- TOTP no es resistente a phishing en tiempo real; passkeys queda como evolución posterior a 1.0.
+- El administrador de plataforma puede operar sobre cualquier organización; se compensa con auditoría y step-up.
+- La aplicación es un único proceso en 0.x; la alta disponibilidad no forma parte del alcance.
+- La verificación de email depende del proveedor SMTP configurado.
+- El aislamiento se garantiza en aplicación; RLS se evaluará como endurecimiento antes de 1.0.
+
+## Revisión
+
+El modelo se revisa en cada hito que cambie la superficie de ataque (M3, M6, M7) y antes de 1.0. Cualquier amenaza nueva debe añadirse con su control y test asociado.
