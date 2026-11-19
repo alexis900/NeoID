@@ -1,0 +1,10 @@
+[package]
+name = "neoid-oidc"
+description = "OIDC and OAuth 2.0 provider endpoints, tokens and protocol state."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
