@@ -1,0 +1,35 @@
+# Allowed internal dependencies between NeoID modules.
+#
+# A module may only depend on the crates listed here. `cargo run -p xtask --
+# check-arch` compares this file with `cargo metadata` and fails on an
+# undeclared edge or a cycle. Keep it in sync with docs/architecture/modules.md.
+
+[modules]
+neoid-core = []
+neoid-identity = ["neoid-core"]
+neoid-organizations = ["neoid-core"]
+neoid-groups = ["neoid-core", "neoid-organizations"]
+neoid-authn = ["neoid-core", "neoid-identity", "neoid-organizations", "neoid-authz"]
+neoid-authz = ["neoid-core", "neoid-identity", "neoid-organizations", "neoid-groups"]
+neoid-applications = ["neoid-core", "neoid-organizations", "neoid-groups", "neoid-authz"]
+neoid-oidc = [
+    "neoid-core",
+    "neoid-identity",
+    "neoid-organizations",
+    "neoid-authn",
+    "neoid-authz",
+    "neoid-applications",
+]
+neoid-audit = ["neoid-core"]
+neoid-api = [
+    "neoid-core",
+    "neoid-identity",
+    "neoid-organizations",
+    "neoid-groups",
+    "neoid-authn",
+    "neoid-authz",
+    "neoid-applications",
+    "neoid-oidc",
+    "neoid-audit",
+]
+neoid-server = ["neoid-api"]
