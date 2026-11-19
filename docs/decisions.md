@@ -13,7 +13,7 @@ Registro de decisiones abiertas y cerradas. Las decisiones de arquitectura con c
 | D5 | `sub` global o pairwise | Abierta | Global estable; revisar antes de 1.0 | 1.0 |
 | D6 | Email saliente | Abierta | SMTP con `lettre` + `askama`; sin SaaS obligatorio | M3 |
 | D7 | Store de sesiones y rate limit | Abierta | PostgreSQL; sin Redis | M3 |
-| D8 | Estrategia de ramas | **Aceptada** | `main` + ramas cortas + tags | M1 |
+| D8 | Estrategia de ramas | **Aceptada** | `main` + ramas cortas + tags; rama de fase `dev/mN` solo si el hito necesita integración | M1 |
 | D9 | Master key | Abierta | Fichero 0400 o Docker secret | M7 |
 | D10 | Idiomas de la consola | Abierta | Copy externalizada; primer locale `es` | M8 |
 | D11 | Registro de usuarios | Abierta | Solo por invitación en 0.x | M2 |
