@@ -1,0 +1,30 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Node / frontend
+node_modules/
+web/dist/
+dist/
+.vite/
+
+# Entornos y secretos
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+secrets/
+
+# Datos locales
+/var/
+/data/
+
+# Herramientas y sistema
+.idea/
+.vscode/
+.DS_Store
+*.log
+
+# SQLx: .sqlx/ SÍ se versiona (consultas offline para CI)
