@@ -1,0 +1,51 @@
+# Decisiones
+
+Registro de decisiones abiertas y cerradas. Las decisiones de arquitectura con contexto amplio viven como ADR; aquí se mantiene el estado y el punto de ratificación.
+
+## Estado
+
+| ID | Decisión | Estado | Recomendación | Punto de cierre |
+|---|---|---|---|---|
+| D1 | Reescritura de NeoUI en el repositorio actual | **Aceptada** | Tag `archive/0.1.0` + rama `rewrite/0.1.0` | M0 |
+| D2 | Implementación del OP OIDC sin librería madura | Abierta | JOSE + tipos propios + arnés de conformidad | M5 |
+| D3 | Formato del access token | Abierta | JWT RS256 `at+jwt` + denylist `jti` | M5 |
+| D4 | RLS como endurecimiento | Abierta | App-level en 0.x; RLS como puerta de 1.0 | 1.0 |
+| D5 | `sub` global o pairwise | Abierta | Global estable; revisar antes de 1.0 | 1.0 |
+| D6 | Email saliente | Abierta | SMTP con `lettre` + `askama`; sin SaaS obligatorio | M3 |
+| D7 | Store de sesiones y rate limit | Abierta | PostgreSQL; sin Redis | M3 |
+| D8 | Estrategia de ramas | **Aceptada** | `main` + ramas cortas + tags | M1 |
+| D9 | Master key | Abierta | Fichero 0400 o Docker secret | M7 |
+| D10 | Idiomas de la consola | Abierta | Copy externalizada; primer locale `es` | M8 |
+| D11 | Registro de usuarios | Abierta | Solo por invitación en 0.x | M2 |
+| D12 | Passkeys/WebAuthn | Aplazada | Fuera de 0.x; esquema preparado | Post-1.0 |
+| D13 | Licencia | Abierta | Privado por ahora | Release |
+| D14 | `sqlx` 0.9.1 vs 0.8.x | Abierta | Validar en M1; fijar 0.8.x si hay fricción | M1 |
+
+## D1 — NeoUI desde cero
+
+Se reescribe en el repositorio `alexis900/NeoUI`, conservando historial mediante un tag de archivo. No se crea un repositorio nuevo. El 0.1.0 anterior no se consume.
+
+**Consecuencia:** M0 es prerequisito de la consola, no del backend.
+
+## D2 — Proveedor OIDC
+
+No existe una librería Rust madura de OP. Se propone implementar la superficie con JOSE y un arnés de conformidad. La prueba de concepto de M5 debe demostrar el flujo completo antes de ratificar.
+
+**Si falla:** se abre un ADR nuevo con alternativas y se replantea el alcance de M6.
+
+## D3 — Access token
+
+JWT firmado permite validación offline por las aplicaciones, que es el caso de uso principal. La revocación inmediata se cubre con denylist `jti` para los casos explícitos y con TTL corto para el resto.
+
+**Trade-off:** un token opaco permitiría revocación total inmediata a cambio de introspección en cada petición y más carga en NeoID.
+
+## D4 — RLS
+
+El aislamiento se garantiza en aplicación con `TenantScope`, claves compuestas y tests. RLS exige fijar el tenant por transacción y complica el pool. Se evaluará antes de 1.0 con una medición de coste y una prueba de concepto.
+
+## Proceso
+
+1. Toda decisión nueva se añade aquí con estado `Abierta`.
+2. Si afecta a arquitectura, se crea un ADR.
+3. Al cerrarse, se actualiza el estado, la fecha y la justificación.
+4. Una decisión cerrada solo se reabre con un ADR que explique el cambio.
