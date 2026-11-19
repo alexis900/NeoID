@@ -22,6 +22,7 @@ Versionado semántico:
 - Tags `vX.Y.Z`.
 - CHANGELOG Keep a Changelog actualizado en el mismo PR.
 - Ramas cortas por tarea; `main` siempre desplegable.
+- Rama de fase opcional (`dev/mN`) cuando un hito necesita integrar varios PRs; se cierra con un PR de vuelta a `main`.
 - Releases desde `main` con tag y notas.
 - Migraciones forward-only; los cambios destructivos usan expand/contract en releases distintas.
 

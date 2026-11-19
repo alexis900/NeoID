@@ -12,6 +12,8 @@ Lee este documento antes de proponer o implementar cambios. La documentación de
 
 1. **Issue primero.** No se implementa nada sin una issue con objetivo y criterios de aceptación verificables. GitHub Issues es la fuente de verdad de planificación.
 2. **Rama por tarea.** Cada feature, fix, refactor, auditoría o cambio de arquitectura usa su propia rama (`feat/`, `fix/`, `refactor/`, `docs/`, `audit/`). No se trabaja directamente sobre `main`.
+   - **Rama de fase opcional.** Si un hito necesita integrar varios PRs antes de estar publicable, se puede abrir una rama de desarrollo por fase (`dev/mN`, por ejemplo `dev/m1`). Nace de `main`, solo recibe PRs ya verificados, mantiene `main` siempre desplegable y se integra de vuelta con un PR de cierre al alcanzar la puerta de salida del hito.
+   - Las ramas de fase son efímeras: se eliminan tras el PR de cierre y no sustituyen a las ramas por tarea. Si el hito cabe en PRs independientes contra `main`, no se crea.
 3. **Criterios de aceptación = Definition of Done.** Una issue no se cierra con criterios sin cumplir. Si algo queda pendiente, se deja abierta y se reporta.
 4. **Aislamiento multi-organización.** Toda operación de tenant exige `TenantScope` derivado de la sesión. El `organization_id` nunca se acepta desde el cuerpo de la petición. Toda consulta nueva necesita un test cross-tenant que demuestre denegación.
 5. **Autorización en backend.** La UI puede ocultar, pero nunca decide. Cada endpoint declara el permiso que exige y tiene test de matriz rol × permiso.
