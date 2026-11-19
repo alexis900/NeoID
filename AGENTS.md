@@ -1,0 +1,94 @@
+# NeoID — Guía del repositorio
+
+NeoID es el sistema de identidad y acceso del ecosistema Neo: identidades globales, organizaciones, autenticación, autorización y federación OpenID Connect / OAuth 2.0.
+
+Lee este documento antes de proponer o implementar cambios. La documentación de arquitectura es el contrato; el código deberá cumplirla o actualizarla mediante un ADR.
+
+## Estado actual
+
+**Preimplementación.** El repositorio contiene únicamente arquitectura, modelo de datos, seguridad y roadmap aprobados. No existen todavía crates, migraciones ni frontend.
+
+## Reglas permanentes
+
+1. **Issue primero.** No se implementa nada sin una issue con objetivo y criterios de aceptación verificables. GitHub Issues es la fuente de verdad de planificación.
+2. **Rama por tarea.** Cada feature, fix, refactor, auditoría o cambio de arquitectura usa su propia rama (`feat/`, `fix/`, `refactor/`, `docs/`, `audit/`). No se trabaja directamente sobre `main`.
+3. **Criterios de aceptación = Definition of Done.** Una issue no se cierra con criterios sin cumplir. Si algo queda pendiente, se deja abierta y se reporta.
+4. **Aislamiento multi-organización.** Toda operación de tenant exige `TenantScope` derivado de la sesión. El `organization_id` nunca se acepta desde el cuerpo de la petición. Toda consulta nueva necesita un test cross-tenant que demuestre denegación.
+5. **Autorización en backend.** La UI puede ocultar, pero nunca decide. Cada endpoint declara el permiso que exige y tiene test de matriz rol × permiso.
+6. **Sin criptografía ni protocolos propietarios.** Argon2id, JOSE y los flujos estándar se implementan con librerías mantenidas. No se escriben primitivas criptográficas.
+7. **Fronteras de módulos.** Se respeta la dirección de dependencias de [modules.md](docs/architecture/modules.md). Un módulo no escribe tablas de otro. La violación rompe CI.
+8. **NeoUI no se duplica.** NeoID no declara primitivas propias de interfaz (`Button`, `Table`, `Dialog`, `Toast`, formularios). Los compuestos de negocio componen `@neoui/react`. Si un patrón se repite, se propone a NeoUI.
+9. **Exclusiones de alcance.** No se introduce LDAP, Kerberos, Active Directory, KDC, Group Policy, Netlogon ni servicios de directorio externos. Ver [scope.md](docs/scope.md).
+10. **Migraciones forward-only.** Numeradas, inmutables una vez publicadas. Los cambios destructivos usan expand/contract en releases distintas.
+11. **Versionado semántico.** `0.0.x` interno, `0.x.0` funcional, `1.0.0` estable. Ver [ADR-0005](docs/adr/0005-versioning-and-release.md).
+12. **Documentación viva.** Todo cambio de API pública, modelo de datos, seguridad o despliegue actualiza su documento o añade un ADR. El CHANGELOG se actualiza en el mismo PR.
+13. **Secretos fuera del repositorio.** Nunca se commitean claves, tokens, contraseñas ni ficheros `.env` reales. Los logs no contienen secretos ni PII innecesaria.
+14. **Idioma.** Documentación y textos de producto en español. Identificadores, nombres de tablas, columnas, permisos y código en inglés. La UI recibe todas las cadenas desde la aplicación, nunca desde NeoUI.
+
+## Mapa del repositorio
+
+```text
+crates/            Monolito modular (ver docs/architecture/modules.md)
+migrations/        SQL forward-only
+web/               Consola React + TypeScript
+deploy/            Docker, Compose, systemd, instalación Linux
+docs/              Arquitectura, seguridad, operación, ADRs
+```
+
+## Comandos previstos
+
+Aún no existen. Se definirán en el hito M1 y este documento se actualizará entonces. La intención es:
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo sqlx prepare --check
+cargo deny check
+pnpm --dir web lint && pnpm --dir web test && pnpm --dir web build
+```
+
+No se deben documentar comandos que no funcionen.
+
+## Commits
+
+Formato [Conventional Commits](https://www.conventionalcommits.org/es/v1.0.0/):
+
+```text
+<tipo>(<ámbito>): <descripción>
+```
+
+- **Tipos:** `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`, `security`, `revert`.
+- **Ámbitos:** `core`, `identity`, `orgs`, `groups`, `authn`, `authz`, `apps`, `oidc`, `audit`, `api`, `server`, `web`, `neoui`, `deploy`, `docs`.
+- Descripción en imperativo, minúscula y sin punto final; máximo 72 caracteres.
+- Cuerpo opcional: explica **qué** y **por qué**, no el cómo línea a línea.
+- Footer: `Refs #123`; `Closes #123` solo si se cumplen todos los criterios de aceptación; `BREAKING CHANGE:` cuando rompa compatibilidad.
+- Un commit, un cambio coherente. No se mezclan refactors con features ni formato con lógica.
+
+Ejemplos:
+
+```text
+feat(authn): add session revocation endpoint
+fix(oidc): reject reused authorization codes
+docs(adr): record multi-tenancy decision
+refactor(core): extract tenant scope newtype
+security(authn): equalize login timing for unknown users
+```
+
+La validación automática del mensaje se añadirá en M1 junto con la CI.
+
+## Antes de abrir un PR
+
+- [ ] La issue existe y está enlazada.
+- [ ] Tests añadidos o actualizados, incluido el caso cross-tenant si toca datos de organización.
+- [ ] Migración acompañada de test desde base vacía.
+- [ ] Auditoría emitida para acciones sensibles.
+- [ ] OpenAPI actualizado si cambia la API.
+- [ ] Documentación o ADR actualizado.
+- [ ] Sin secretos, tokens ni PII en código o logs.
+- [ ] CHANGELOG actualizado.
+- [ ] CI verde y criterios de aceptación marcados.
+
+## Seguridad
+
+El contrato de parámetros está en [controls.md](docs/security/controls.md) y el perfil de protocolo en [oidc-profile.md](docs/security/oidc-profile.md). Ante una duda de seguridad, se abre una issue `kind/security` antes de implementar.
