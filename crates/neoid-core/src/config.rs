@@ -1,0 +1,495 @@
+//! Configuration loading, environment overrides and fail-fast validation.
+//!
+//! Values come from a TOML file and may be overridden with `NEOID_*`
+//! environment variables. Invalid or insecure production settings are
+//! rejected before the server starts.
+
+use std::fmt;
+use std::net::SocketAddr;
+use std::path::Path as FsPath;
+
+use serde::Deserialize;
+use url::Url;
+
+/// Runtime environment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Environment {
+    /// Local development and tests.
+    Development,
+    /// Deployed service.
+    Production,
+}
+
+impl Environment {
+    /// Whether this environment applies production-only rules.
+    #[must_use]
+    pub fn is_production(self) -> bool {
+        matches!(self, Self::Production)
+    }
+}
+
+/// A configuration value that must never appear in logs.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    /// Creates a secret from a plain string.
+    #[must_use]
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    /// Borrows the plain value. Only use it where the value is consumed.
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+
+    /// Returns true when the secret is empty.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Length in bytes, safe to report in validation errors.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Secret(***)")
+    }
+}
+
+impl From<String> for Secret {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<&str> for Secret {
+    fn from(value: &str) -> Self {
+        Self(value.to_owned())
+    }
+}
+
+impl<'de> Deserialize<'de> for Secret {
+    fn deserialize<Deserializer>(deserializer: Deserializer) -> Result<Self, Deserializer::Error>
+    where
+        Deserializer: serde::Deserializer<'de>,
+    {
+        String::deserialize(deserializer).map(Self)
+    }
+}
+
+/// Database settings.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseConfig {
+    /// PostgreSQL connection string. Treated as a secret.
+    pub url: Secret,
+    /// Upper bound of pooled connections.
+    #[serde(default = "default_max_connections")]
+    pub max_connections: u32,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            url: Secret::default(),
+            max_connections: default_max_connections(),
+        }
+    }
+}
+
+fn default_max_connections() -> u32 {
+    10
+}
+
+/// Security settings.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecurityConfig {
+    /// Send cookies only over HTTPS. Required in production.
+    #[serde(default)]
+    pub cookie_secure: bool,
+    /// Key material for encrypting sensitive values at rest.
+    #[serde(default)]
+    pub master_key: Secret,
+    /// IP addresses or CIDR blocks allowed to set forwarding headers.
+    #[serde(default)]
+    pub trusted_proxies: Vec<String>,
+}
+
+/// Metrics settings.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetricsConfig {
+    /// Expose `/metrics`. Disabled by default.
+    #[serde(default)]
+    pub enabled: bool,
+}
+
+/// Validated application configuration.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// Runtime environment.
+    pub environment: Environment,
+    /// Public issuer identifier.
+    pub issuer: Url,
+    /// Address the HTTP server binds to.
+    pub listen: SocketAddr,
+    /// Database settings.
+    #[serde(default)]
+    pub database: DatabaseConfig,
+    /// Security settings.
+    #[serde(default)]
+    pub security: SecurityConfig,
+    /// Metrics settings.
+    #[serde(default)]
+    pub metrics: MetricsConfig,
+}
+
+/// Configuration failure. Never includes secret values.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    /// The file could not be read.
+    #[error("cannot read configuration at {path}: {source}")]
+    Read {
+        /// Path that was attempted.
+        path: String,
+        /// Underlying I/O error.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The file is not valid TOML or has the wrong shape.
+    #[error("cannot parse configuration: {0}")]
+    Parse(#[from] toml::de::Error),
+    /// A value parsed but violates a rule.
+    #[error("{field}: {reason}")]
+    Invalid {
+        /// Dotted field or variable name.
+        field: String,
+        /// Human-readable reason.
+        reason: String,
+    },
+    /// An environment override could not be parsed.
+    #[error("invalid value for {variable}")]
+    Environment {
+        /// Variable name.
+        variable: &'static str,
+    },
+}
+
+impl Config {
+    /// Reads, overrides, parses and validates configuration.
+    pub fn load(path: impl AsRef<FsPath>) -> Result<Self, ConfigError> {
+        let path = path.as_ref();
+        let content = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.display().to_string(),
+            source,
+        })?;
+        let mut config: Self = toml::from_str(&content)?;
+        config.apply_environment(|name| std::env::var(name).ok())?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Parses configuration from a TOML string without reading the environment.
+    pub fn from_toml(content: &str) -> Result<Self, ConfigError> {
+        let config: Self = toml::from_str(content)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Applies `NEOID_*` overrides using the given lookup function.
+    pub fn apply_environment(
+        &mut self,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<(), ConfigError> {
+        if let Some(value) = lookup("NEOID_ENVIRONMENT") {
+            self.environment = match value.as_str() {
+                "development" => Environment::Development,
+                "production" => Environment::Production,
+                _ => {
+                    return Err(ConfigError::Environment {
+                        variable: "NEOID_ENVIRONMENT",
+                    });
+                }
+            };
+        }
+        if let Some(value) = lookup("NEOID_ISSUER") {
+            self.issuer = value.parse().map_err(|_| ConfigError::Environment {
+                variable: "NEOID_ISSUER",
+            })?;
+        }
+        if let Some(value) = lookup("NEOID_LISTEN") {
+            self.listen = value.parse().map_err(|_| ConfigError::Environment {
+                variable: "NEOID_LISTEN",
+            })?;
+        }
+        if let Some(value) = lookup("NEOID_DATABASE_URL") {
+            self.database.url = Secret::new(value);
+        }
+        if let Some(value) = lookup("NEOID_DATABASE_MAX_CONNECTIONS") {
+            self.database.max_connections =
+                value.parse().map_err(|_| ConfigError::Environment {
+                    variable: "NEOID_DATABASE_MAX_CONNECTIONS",
+                })?;
+        }
+        if let Some(value) = lookup("NEOID_COOKIE_SECURE") {
+            self.security.cookie_secure = value.parse().map_err(|_| ConfigError::Environment {
+                variable: "NEOID_COOKIE_SECURE",
+            })?;
+        }
+        if let Some(value) = lookup("NEOID_MASTER_KEY") {
+            self.security.master_key = Secret::new(value);
+        }
+        if let Some(value) = lookup("NEOID_METRICS_ENABLED") {
+            self.metrics.enabled = value.parse().map_err(|_| ConfigError::Environment {
+                variable: "NEOID_METRICS_ENABLED",
+            })?;
+        }
+        if let Some(value) = lookup("NEOID_TRUSTED_PROXIES") {
+            self.security.trusted_proxies = value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_owned)
+                .collect();
+        }
+        Ok(())
+    }
+
+    /// Applies the rules that depend on the environment.
+    pub fn validate(&self) -> Result<(), ConfigError> {
+        let production = self.environment.is_production();
+
+        if production && self.issuer.scheme() != "https" {
+            return Err(invalid("issuer", "must use https in production"));
+        }
+        if self.issuer.cannot_be_a_base() || self.issuer.host().is_none() {
+            return Err(invalid("issuer", "must be an absolute URL with a host"));
+        }
+        if self.issuer.query().is_some() || self.issuer.fragment().is_some() {
+            return Err(invalid("issuer", "must not contain a query or fragment"));
+        }
+        if self.issuer.path().len() > 1 && self.issuer.path().ends_with('/') {
+            return Err(invalid("issuer", "must not end with a slash"));
+        }
+
+        if self.database.url.is_empty() {
+            return Err(invalid("database.url", "must not be empty"));
+        }
+        if !(self.database.url.expose().starts_with("postgres://")
+            || self.database.url.expose().starts_with("postgresql://"))
+        {
+            return Err(invalid("database.url", "must be a postgres:// URL"));
+        }
+        if self.database.max_connections == 0 {
+            return Err(invalid("database.max_connections", "must be at least 1"));
+        }
+
+        if production && !self.security.cookie_secure {
+            return Err(invalid(
+                "security.cookie_secure",
+                "must be true in production",
+            ));
+        }
+        if production && self.security.master_key.len() < 32 {
+            return Err(invalid(
+                "security.master_key",
+                "must be at least 32 bytes in production",
+            ));
+        }
+        for proxy in &self.security.trusted_proxies {
+            if !is_address_or_cidr(proxy) {
+                return Err(invalid(
+                    "security.trusted_proxies",
+                    "must contain IP addresses or CIDR blocks",
+                ));
+            }
+        }
+
+        Ok(())
+    }
+}
+
+fn invalid(field: &str, reason: &str) -> ConfigError {
+    ConfigError::Invalid {
+        field: field.to_owned(),
+        reason: reason.to_owned(),
+    }
+}
+
+fn is_address_or_cidr(value: &str) -> bool {
+    if value.parse::<std::net::IpAddr>().is_ok() {
+        return true;
+    }
+    let Some((address, prefix)) = value.split_once('/') else {
+        return false;
+    };
+    let Ok(address) = address.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    let Ok(prefix) = prefix.parse::<u8>() else {
+        return false;
+    };
+    match address {
+        std::net::IpAddr::V4(_) => prefix <= 32,
+        std::net::IpAddr::V6(_) => prefix <= 128,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Config, ConfigError, Environment, Secret};
+
+    const DEVELOPMENT: &str = r#"
+        environment = "development"
+        issuer = "http://localhost:8080"
+        listen = "127.0.0.1:8080"
+
+        [database]
+        url = "postgres://neoid:neoid@localhost:5432/neoid"
+    "#;
+
+    const PRODUCTION: &str = r#"
+        environment = "production"
+        issuer = "https://id.example.com"
+        listen = "0.0.0.0:8080"
+
+        [database]
+        url = "postgres://neoid:secret@db:5432/neoid"
+
+        [security]
+        cookie_secure = true
+        master_key = "0123456789abcdef0123456789abcdef"
+
+        [metrics]
+        enabled = true
+    "#;
+
+    fn production_with(change: impl FnOnce(&mut Config)) -> Result<Config, ConfigError> {
+        let mut config = Config::from_toml(PRODUCTION).expect("valid production config");
+        change(&mut config);
+        config.validate()?;
+        Ok(config)
+    }
+
+    #[test]
+    fn accepts_a_valid_development_config() {
+        let config = Config::from_toml(DEVELOPMENT).expect("valid");
+        assert_eq!(config.environment, Environment::Development);
+        assert_eq!(config.listen.port(), 8080);
+        assert_eq!(config.database.max_connections, 10);
+        assert!(!config.security.cookie_secure);
+    }
+
+    #[test]
+    fn accepts_a_valid_production_config() {
+        let config = Config::from_toml(PRODUCTION).expect("valid");
+        assert!(config.environment.is_production());
+        assert!(config.metrics.enabled);
+        assert_eq!(config.security.master_key.len(), 32);
+    }
+
+    #[test]
+    fn rejects_http_issuer_in_production() {
+        let error = production_with(|config| {
+            config.issuer = "http://id.example.com".parse().expect("url");
+        })
+        .expect_err("must fail");
+        assert!(error.to_string().contains("issuer"));
+    }
+
+    #[test]
+    fn rejects_insecure_cookies_in_production() {
+        let error =
+            production_with(|config| config.security.cookie_secure = false).expect_err("must fail");
+        assert!(error.to_string().contains("cookie_secure"));
+    }
+
+    #[test]
+    fn rejects_short_master_key_in_production() {
+        let error = production_with(|config| config.security.master_key = Secret::from("short"))
+            .expect_err("must fail");
+        assert!(error.to_string().contains("master_key"));
+    }
+
+    #[test]
+    fn rejects_non_postgres_database_urls() {
+        let error = production_with(|config| config.database.url = Secret::from("mysql://db"));
+        assert!(error.is_err());
+    }
+
+    #[test]
+    fn rejects_issuer_with_query() {
+        let error = production_with(|config| {
+            config.issuer = "https://id.example.com?debug=1".parse().expect("url");
+        })
+        .expect_err("must fail");
+        assert!(error.to_string().contains("query"));
+    }
+
+    #[test]
+    fn accepts_ip_addresses_and_cidr_blocks_as_proxies() {
+        production_with(|config| {
+            config.security.trusted_proxies =
+                vec!["10.0.0.1".to_owned(), "192.168.0.0/16".to_owned()];
+        })
+        .expect("valid proxies");
+
+        let error = production_with(|config| {
+            config.security.trusted_proxies = vec!["not-an-address".to_owned()];
+        })
+        .expect_err("must fail");
+        assert!(error.to_string().contains("trusted_proxies"));
+    }
+
+    #[test]
+    fn applies_environment_overrides() {
+        let mut config = Config::from_toml(DEVELOPMENT).expect("valid");
+        config
+            .apply_environment(|name| match name {
+                "NEOID_LISTEN" => Some("0.0.0.0:9090".to_owned()),
+                "NEOID_DATABASE_URL" => Some("postgres://user:pass@db/neoid".to_owned()),
+                "NEOID_TRUSTED_PROXIES" => Some("10.0.0.1, 10.0.0.0/8".to_owned()),
+                "NEOID_METRICS_ENABLED" => Some("true".to_owned()),
+                _ => None,
+            })
+            .expect("overrides apply");
+        config.validate().expect("still valid");
+
+        assert_eq!(config.listen.port(), 9090);
+        assert_eq!(
+            config.database.url.expose(),
+            "postgres://user:pass@db/neoid"
+        );
+        assert_eq!(config.security.trusted_proxies.len(), 2);
+        assert!(config.metrics.enabled);
+    }
+
+    #[test]
+    fn rejects_invalid_environment_override() {
+        let mut config = Config::from_toml(DEVELOPMENT).expect("valid");
+        let error = config
+            .apply_environment(|name| (name == "NEOID_COOKIE_SECURE").then(|| "maybe".to_owned()))
+            .expect_err("must fail");
+        assert!(matches!(error, ConfigError::Environment { .. }));
+    }
+
+    #[test]
+    fn never_prints_secrets() {
+        let config = Config::from_toml(PRODUCTION).expect("valid");
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("secret"), "{debug}");
+        assert!(!debug.contains("0123456789abcdef"), "{debug}");
+        assert!(debug.contains("Secret(***)"));
+    }
+}
