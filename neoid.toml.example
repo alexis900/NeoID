@@ -1,0 +1,22 @@
+# NeoID configuration example. Copy to neoid.toml and adjust.
+# Every value can be overridden with a NEOID_* environment variable:
+# NEOID_ENVIRONMENT, NEOID_ISSUER, NEOID_LISTEN, NEOID_DATABASE_URL,
+# NEOID_DATABASE_MAX_CONNECTIONS, NEOID_COOKIE_SECURE, NEOID_MASTER_KEY,
+# NEOID_METRICS_ENABLED, NEOID_TRUSTED_PROXIES (comma separated).
+
+environment = "development"
+issuer = "http://localhost:8080"
+listen = "127.0.0.1:8080"
+
+[database]
+url = "postgres://neoid:neoid@localhost:5432/neoid"
+max_connections = 10
+
+[security]
+cookie_secure = false
+# Empty in development. In production use at least 32 bytes from a secret manager.
+master_key = ""
+trusted_proxies = ["127.0.0.1/32"]
+
+[metrics]
+enabled = false
