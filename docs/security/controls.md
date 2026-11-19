@@ -1,0 +1,165 @@
+# Controles de seguridad
+
+Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revisión de seguridad.
+
+## Contraseñas
+
+| Control | Valor |
+|---|---|
+| Algoritmo | Argon2id |
+| Parámetros base | `m=19456 KiB`, `t=2`, `p=1` (OWASP) |
+| Calibración | 50–100 ms en hardware de referencia |
+| Almacenamiento | PHC string en `password_credentials` |
+| Rehash | Transparente al iniciar sesión si cambian parámetros |
+| Longitud mínima | 12 caracteres (configurable por organización, nunca menos de 10) |
+| Longitud máxima | 128 caracteres |
+| Lista de denegadas | Contraseñas comunes y datos del usuario |
+| Comparación | Constante, con hash dummy para usuarios inexistentes |
+| Enumeración | Mensaje y tiempo equivalentes |
+
+## Sesiones
+
+| Control | Valor |
+|---|---|
+| Token | 256 bits aleatorios, codificado base64url |
+| Almacenamiento | SHA-256 del token; nunca el token en claro |
+| Cookie | `__Host-neoid_session`: `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, sin `Domain` |
+| Desarrollo | Nombre alternativo con `Secure=false` explícito |
+| Idle | 30 min por defecto |
+| Absoluta | 12 h por defecto |
+| Organización | Configurable dentro de límites |
+| Rotación | En login, step-up, cambio de organización y elevación |
+| Revocación | Individual, por identidad y global |
+| Step-up | ≤5 min para operaciones sensibles |
+
+## MFA
+
+| Control | Valor |
+|---|---|
+| Algoritmo | TOTP RFC 6238 |
+| Periodo / dígitos | 30 s / 6 |
+| Ventana | ±1 paso |
+| Secreto | Cifrado AES-256-GCM con AAD del factor |
+| Replay | Rechazo si `step <= last_used_step` |
+| Recovery codes | 10 códigos de 128 bits, hash SHA-256, un solo uso |
+| Intentos | Rate limit y bloqueo temporal |
+| Desactivación | Requiere contraseña y step-up |
+
+## Recuperación
+
+- Token de 256 bits, hash en BD, un solo uso, 30 min.
+- Respuesta genérica siempre, exista o no la cuenta.
+- Revocación de todas las sesiones al completar.
+- Notificación al email primario y evento de auditoría.
+- Sin preguntas de seguridad.
+
+## Fuerza bruta
+
+| Control | Valor |
+|---|---|
+| Clave | Hash de identificador normalizado y de IP |
+| Ventana | 15 min deslizante |
+| Backoff | 1 s, 2 s, 4 s… máximo 30 s |
+| Bloqueo | Tras 10 fallos en 15 min, 15 min |
+| Alcance | Login, MFA, recuperación e invitaciones |
+| Respuesta | 429 con `Retry-After`, sin revelar existencia |
+
+A escala multi-instancia, los contadores viven en PostgreSQL. No se usa Redis en 0.x.
+
+## Tokens OAuth
+
+| Token | Formato | TTL | Revocación |
+|---|---|---|---|
+| Access | JWT RS256 `at+jwt` | 10 min | Denylist `jti` |
+| ID | JWT RS256 | 10 min | No aplica; vida corta |
+| Refresh | Opaco 256 bits | 30 días | Familia completa |
+| Code | Opaco 256 bits | 60 s | Un solo uso |
+
+- `aud` obligatorio y validado por el recurso.
+- `jti` único en access tokens.
+- Rotación de refresh en cada uso; reutilización revoca la familia.
+- Tokens nunca en URLs, logs ni referrer.
+
+## Clientes OAuth
+
+- Secretos de 256 bits, mostrados una vez, hash SHA-256 con pepper y comparación constante.
+- Clientes públicos sin secreto y PKCE obligatorio.
+- PKCE S256 obligatorio para todos los clientes.
+- Redirect URIs exactas, HTTPS salvo loopback, sin fragmentos ni comodines.
+- Sin registro dinámico de clientes.
+
+## Cookies y CSRF
+
+- `SameSite=Lax` en sesión; `Strict` donde no rompa el flujo.
+- Doble envío de token CSRF en mutaciones de consola.
+- Validación de `Origin` y `Sec-Fetch-Site`.
+- Sin mutaciones por `GET`.
+- `Content-Type: application/json` obligatorio en APIs de gestión.
+
+## Cabeceras
+
+```text
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'
+X-Content-Type-Options: nosniff
+Referrer-Policy: no-referrer
+Permissions-Policy: camera=(), microphone=(), geolocation=()
+Cache-Control: no-store  (login, token, userinfo, consentimiento)
+```
+
+Sin `unsafe-inline` ni `unsafe-eval`. Si se necesita un nonce, se genera por respuesta.
+
+## Claves de firma
+
+- RS256 2048 bits; `kid` en todas las cabeceras.
+- Estados `next`, `current`, `retired`.
+- JWKS publica `current` y `next`.
+- Rotación sin downtime; retirada tras el mayor TTL + skew (5 min).
+- Clave privada cifrada con `NEOID_MASTER_KEY` (32 bytes).
+- Master key desde fichero 0400 o Docker secret; nunca en BD ni en logs.
+- Backup de claves cifrado y probado.
+
+## Secretos y configuración
+
+- `secrecy` y `zeroize` para material sensible en memoria.
+- Redacción automática de tokens, contraseñas, TOTP y secretos en logs.
+- Configuración validada al arrancar: issuer, cookies seguras, longitud de master key, URL de BD, proxies de confianza.
+- Fallo rápido ante configuración insegura en producción.
+
+## Registro y auditoría
+
+Se auditan, como mínimo:
+
+```text
+auth.login.succeeded / auth.login.failed
+auth.mfa.enrolled / auth.mfa.verified / auth.mfa.failed
+auth.recovery.requested / auth.recovery.completed
+session.created / session.revoked / session.expired
+org.created / org.updated / org.archived
+member.invited / member.joined / member.updated / member.removed
+group.created / group.updated / group.deleted / group.member_added / group.member_removed
+role.created / role.updated / role.assigned / role.unassigned
+app.created / app.updated / client.created / client.secret_rotated / client.disabled
+oidc.code.issued / oidc.token.issued / oidc.refresh.reused / oidc.token.revoked
+key.rotated / key.retired
+access.denied
+```
+
+Cada evento incluye actor, organización, objetivo, resultado, IP, request ID y metadatos acotados. Sin secretos ni tokens.
+
+## Dependencias y cadena de suministro
+
+- `Cargo.lock` y `pnpm-lock.yaml` versionados.
+- `cargo-deny` (advisories, licencias, bans) y `cargo-audit` en CI.
+- Toolchain fijada en `rust-toolchain.toml`.
+- Imagen non-root, rootfs read-only, sin shell en producción.
+- SBOM en cada release.
+- Revisión de dependencias nuevas en el PR.
+
+## Respuesta a incidentes
+
+1. Revocar sesiones y familias de refresh afectadas.
+2. Rotar secretos de clientes comprometidos.
+3. Rotar claves de firma si hay sospecha de exposición.
+4. Exportar auditoría del periodo.
+5. Documentar causa, alcance y acciones en `docs/operations/incidents/`.
