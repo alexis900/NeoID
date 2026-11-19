@@ -6,7 +6,7 @@ Lee este documento antes de proponer o implementar cambios. La documentación de
 
 ## Estado actual
 
-**Preimplementación.** El repositorio contiene únicamente arquitectura, modelo de datos, seguridad y roadmap aprobados. No existen todavía crates, migraciones ni frontend.
+**M1 en curso.** Existen el workspace Cargo, los límites de módulos verificados en CI y la toolchain fijada. Todavía no hay migraciones, endpoints ni consola web.
 
 ## Reglas permanentes
 
@@ -34,23 +34,25 @@ crates/            Monolito modular (ver docs/architecture/modules.md)
 migrations/        SQL forward-only
 web/               Consola React + TypeScript
 deploy/            Docker, Compose, systemd, instalación Linux
+xtask/             Automatización del repositorio (check-arch)
 docs/              Arquitectura, seguridad, operación, ADRs
 ```
 
-## Comandos previstos
+## Comandos
 
-Aún no existen. Se definirán en el hito M1 y este documento se actualizará entonces. La intención es:
+La toolchain está fijada en `rust-toolchain.toml` (Rust 1.90). Desde la raíz:
 
 ```bash
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-cargo sqlx prepare --check
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace
+cargo xtask check-arch
 cargo deny check
-pnpm --dir web lint && pnpm --dir web test && pnpm --dir web build
 ```
 
-No se deben documentar comandos que no funcionen.
+`cargo xtask check-arch` compara `docs/architecture/modules.toml` con `cargo metadata`: falla ante una arista no declarada, un crate ausente o un ciclo.
+
+Cuando exista la consola web se añadirán los comandos de `pnpm --dir web` a esta lista. No se documentan comandos que no funcionen.
 
 ## Commits
 
