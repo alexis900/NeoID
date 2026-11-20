@@ -65,7 +65,7 @@ Variables de entorno del despliegue:
 
 ## Secretos
 
-Nada sensible se versiona. `scripts/dev-secrets.sh` genera una vez, con permisos `0600`:
+Nada sensible se versiona. `scripts/dev-secrets.sh` genera una vez. El directorio queda en `0700` y los ficheros en `0644`, porque Compose los monta directamente y el contenedor corre con el UID 65532:
 
 | Fichero | Contenido |
 |---|---|
