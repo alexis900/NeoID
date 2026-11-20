@@ -1,0 +1,20 @@
+# Decisiones de arquitectura
+
+Cada ADR registra una decisión con su contexto, alternativas y consecuencias. Una decisión aceptada solo se cambia con otro ADR que la sustituya.
+
+| ADR | Decisión | Estado |
+|---|---|---|
+| [0001](0001-modular-monolith.md) | Monolito modular con crates por dominio | Aceptado |
+| [0002](0002-multi-tenancy.md) | Multi-organización con esquema compartido | Aceptado |
+| [0003](0003-neoui-boundary.md) | Frontera con NeoUI | Aceptado |
+| [0004](0004-oidc-provider.md) | NeoID como proveedor OIDC | Aceptado |
+| [0005](0005-versioning-and-release.md) | Versionado y release | Aceptado |
+| [0006](0006-configuration-and-secrets.md) | Configuración validada y secretos por fichero | Aceptado |
+| [0007](0007-deployment-topology.md) | Despliegue en un host con Compose | Aceptado |
+
+## Convención
+
+- Numeración secuencial de cuatro dígitos y título en kebab-case.
+- Estados: propuesto, aceptado, sustituido o rechazado.
+- Fecha de la decisión, no de la última edición.
+- Un ADR sustituido conserva el texto y enlaza al que lo reemplaza.

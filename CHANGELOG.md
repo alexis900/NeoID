@@ -23,3 +23,5 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Compose con PostgreSQL sin puertos públicos, servicio de migración previo, Caddy con TLS automático y secretos por fichero.
 - Variables `NEOID_*_FILE` para leer configuración y secretos desde ficheros (Docker secrets, systemd `LoadCredential`).
 - Guía de despliegue, copias de seguridad, actualización y métricas previstas.
+- Guía de desarrollo local reproducible.
+- ADR-0006 (configuración y secretos) y ADR-0007 (topología de despliegue), con índice de ADRs.
