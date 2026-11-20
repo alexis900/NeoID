@@ -16,6 +16,18 @@ x-app: &app
   security_opt:
     - no-new-privileges:true
   user: "65532:65532"
+  environment:
+    NEOID_CONFIG: /etc/neoid/neoid.toml
+    NEOID_DATABASE_URL_FILE: /run/secrets/database_url
+    NEOID_MASTER_KEY_FILE: /run/secrets/master_key
+    NEOID_ISSUER: ${NEOID_ISSUER:-https://localhost}
+    NEOID_TRUSTED_PROXIES: 172.28.0.0/16
+    RUST_LOG: ${RUST_LOG:-info,tower_http=warn}
+  secrets:
+    - database_url
+    - master_key
+  volumes:
+    - ./deploy/neoid.toml:/etc/neoid/neoid.toml:ro
   restart: unless-stopped
   logging:
     driver: json-file
@@ -64,18 +76,6 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    environment:
-      NEOID_CONFIG: /etc/neoid/neoid.toml
-      NEOID_DATABASE_URL_FILE: /run/secrets/database_url
-      NEOID_MASTER_KEY_FILE: /run/secrets/master_key
-      NEOID_ISSUER: ${NEOID_ISSUER:-https://localhost}
-      NEOID_TRUSTED_PROXIES: 172.28.0.0/16
-      RUST_LOG: ${RUST_LOG:-info,tower_http=warn}
-    secrets:
-      - database_url
-      - master_key
-    volumes:
-      - ./deploy/neoid.toml:/etc/neoid/neoid.toml:ro
     networks:
       - internal
 
