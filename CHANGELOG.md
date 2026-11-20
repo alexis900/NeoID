@@ -19,6 +19,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Endpoints operativos `/healthz`, `/readyz` (base de datos y migraciones) y `/metrics` (Prometheus, desactivado por defecto).
 - Pool SQLx, migraciones forward-only ejecutadas con `neoid-server migrate` bajo advisory lock.
 - Subcomando `healthcheck` para imágenes sin shell y apagado ordenado con SIGTERM.
+- Una línea de log por petición con `request_id`, método, ruta, estado y latencia.
 - Imagen distroless sin shell, usuario `nonroot` y raíz de solo lectura.
 - Compose con PostgreSQL sin puertos públicos, servicio de migración previo, Caddy con TLS automático y secretos por fichero.
 - Variables `NEOID_*_FILE` para leer configuración y secretos desde ficheros (Docker secrets, systemd `LoadCredential`).
