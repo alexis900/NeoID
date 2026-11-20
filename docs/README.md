@@ -10,6 +10,7 @@ Punto de entrada a la documentación de NeoID.
 | [Repositorios](architecture/repositories.md) | Relación con NeoUI |
 | [Modelo de datos](architecture/data-model.md) | Esquema e invariantes |
 | [NeoUI](architecture/neoui.md) | Interfaz compartida desde cero |
+| [Despliegue](deployment.md) | Docker, Compose, secretos y operación |
 | [Modelo de amenazas](security/threat-model.md) | Activos y riesgos |
 | [Controles](security/controls.md) | Parámetros exigibles |
 | [Perfil OIDC](security/oidc-profile.md) | Superficie de protocolo |

@@ -1,0 +1,15 @@
+# Deployed configuration. Secrets arrive as environment files, not here:
+# NEOID_DATABASE_URL_FILE and NEOID_MASTER_KEY_FILE are Docker secrets.
+
+environment = "production"
+issuer = "https://localhost"
+listen = "0.0.0.0:8080"
+
+[database]
+max_connections = 10
+
+[security]
+cookie_secure = true
+
+[metrics]
+enabled = true

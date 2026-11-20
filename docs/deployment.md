@@ -1,0 +1,179 @@
+# Despliegue
+
+Guía del despliegue de referencia: un host Linux con Docker y Docker Compose. El objetivo es un único servidor; el escalado horizontal llega con la puerta de 1.0.
+
+```text
+Internet ──► Caddy (TLS, 80/443) ──► neoid:8080 ──► PostgreSQL
+```
+
+## Requisitos
+
+- Docker Engine 24 o superior con el plugin `docker compose`.
+- Puertos 80 y 443 libres.
+- DNS apuntando al host si se usa un dominio público.
+- 2 GB de RAM y 5 GB de disco como mínimo.
+
+## Arranque rápido
+
+```bash
+git clone https://github.com/alexis900/NeoID.git
+cd NeoID
+
+./scripts/dev-secrets.sh
+
+export NEOID_DOMAIN=localhost
+docker compose up -d --build
+```
+
+`docker compose up` ejecuta, en orden:
+
+1. `db`: PostgreSQL 17, sin puertos publicados.
+2. `migrate`: el mismo binario con el subcomando `migrate`. Aplica las migraciones y termina.
+3. `neoid`: el servidor. Solo arranca si las migraciones terminaron con éxito.
+4. `proxy`: Caddy, que publica 80 y 443.
+
+Comprobación:
+
+```bash
+docker compose ps            # neoid debe estar healthy
+curl -k https://localhost/healthz
+curl -k https://localhost/readyz
+```
+
+`-k` es necesario con `localhost` o una IP porque Caddy usa su CA interna. Con un dominio público el certificado es válido y no hace falta.
+
+## Dominio y TLS
+
+```bash
+export NEOID_DOMAIN=id.example.com
+export NEOID_ISSUER=https://id.example.com
+docker compose up -d
+```
+
+Caddy obtiene el certificado por ACME con los puertos 80 y 443 abiertos. El `issuer` debe coincidir exactamente con la URL pública: es el valor de `iss` en los tokens OIDC.
+
+Variables de entorno del despliegue:
+
+| Variable | Por defecto | Uso |
+|---|---|---|
+| `NEOID_DOMAIN` | `localhost` | Dirección del bloque de Caddy |
+| `NEOID_ISSUER` | `https://localhost` | Issuer OIDC; debe ser HTTPS |
+| `ACME_EMAIL` | vacío | Contacto para la cuenta ACME |
+| `NEOID_HTTP_PORT` | `80` | Puerto público de HTTP |
+| `NEOID_HTTPS_PORT` | `443` | Puerto público de HTTPS |
+| `RUST_LOG` | `info,tower_http=warn` | Filtro de logs |
+
+## Secretos
+
+Nada sensible se versiona. `scripts/dev-secrets.sh` genera una vez, con permisos `0600`:
+
+| Fichero | Contenido |
+|---|---|
+| `deploy/secrets/db_password` | Contraseña de PostgreSQL |
+| `deploy/secrets/database_url` | `postgres://neoid:...@db:5432/neoid` |
+| `deploy/secrets/master_key` | 32 bytes aleatorios en base64 |
+
+Compose los monta como secretos en `/run/secrets/` y la aplicación los lee mediante las variables `NEOID_DATABASE_URL_FILE` y `NEOID_MASTER_KEY_FILE`. Cualquier variable `NEOID_*` admite el sufijo `_FILE`, también en systemd con `LoadCredential`.
+
+En producción, rota el `master_key` solo con un procedimiento que recifre los datos dependientes; hasta que exista, trátalo como inmutable.
+
+## Volúmenes
+
+| Volumen | Contenido | Copia de seguridad |
+|---|---|---|
+| `neoid_db-data` | Datos de PostgreSQL | Obligatoria |
+| `neoid_caddy-data` | Certificados y clave de la CA | Recomendada |
+| `neoid_caddy-config` | Estado de Caddy | No |
+
+Copia de seguridad:
+
+```bash
+docker compose exec -T db pg_dump -U neoid -Fc neoid > neoid-$(date +%F).dump
+```
+
+Restauración sobre una base vacía:
+
+```bash
+docker compose stop neoid
+docker compose exec -T db pg_restore -U neoid -d neoid --clean --if-exists < neoid-2026-11-20.dump
+docker compose start neoid
+```
+
+## Migraciones y actualización
+
+Las migraciones son forward-only y van embebidas en el binario. Nunca se ejecutan desde `neoid serve`: el servicio `migrate` las aplica antes.
+
+```bash
+git pull
+docker compose build
+docker compose up -d
+```
+
+Compose vuelve a ejecutar `migrate`; si una migración falla, `neoid` no arranca y `/readyz` lo refleja. Para inspeccionar el estado:
+
+```bash
+docker compose run --rm migrate
+docker compose logs -f neoid
+```
+
+## Endurecimiento aplicado
+
+- Imagen distroless: sin shell, sin gestor de paquetes.
+- Usuario `nonroot` (65532) y `USER` explícito.
+- `read_only: true`, `tmpfs` para `/tmp`, `cap_drop: ALL`, `no-new-privileges`.
+- PostgreSQL sin puertos publicados; solo accesible en la red interna.
+- `/metrics` bloqueado en el proxy. Para recolectarlo, hazlo desde la red interna:
+
+```bash
+docker compose exec proxy wget -qO- http://neoid:8080/metrics
+```
+
+## Operación
+
+| Señal | Efecto |
+|---|---|
+| `SIGTERM` | Apagado ordenado: deja de aceptar conexiones y termina las peticiones en curso |
+| `GET /healthz` | Viveza; no toca la base de datos |
+| `GET /readyz` | Conexión a PostgreSQL y ausencia de migraciones fallidas |
+| `GET /metrics` | Contadores Prometheus (desactivado o bloqueado por defecto) |
+
+Los logs son JSON en stdout. Un `internal error` incluye el detalle solo en el log; la respuesta al cliente nunca lo expone.
+
+### Métricas
+
+Expuestas hoy:
+
+| Métrica | Tipo | Uso |
+|---|---|---|
+| `neoid_http_requests_total` | counter | Tráfico total |
+| `neoid_http_server_errors_total` | counter | Respuestas 5xx |
+| `neoid_readiness_failures_total` | counter | Fallos de `/readyz` |
+| `neoid_build_info` | gauge | Versión desplegada |
+
+Mínimas previstas para autenticación y OIDC, que se añadirán con sus hitos:
+
+| Métrica | Etiquetas | Uso |
+|---|---|---|
+| `neoid_authn_attempts_total` | `result` | Detección de fuerza bruta |
+| `neoid_sessions_active` | — | Sesiones vivas por instancia |
+| `neoid_oidc_authorization_total` | `result` | Autorizaciones emitidas o rechazadas |
+| `neoid_oidc_token_total` | `grant_type`, `result` | Canjes de token y errores |
+| `neoid_oidc_jwks_requests_total` | — | Consumo de claves públicas |
+
+Las etiquetas nunca contienen identificadores de usuario, tenant, cliente ni IP: solo valores acotados y de baja cardinalidad.
+
+## Problemas frecuentes
+
+| Síntoma | Causa habitual |
+|---|---|
+| `neoid` reinicia en bucle | `docker compose logs migrate`: migración fallida o `database_url` mal formado |
+| `/readyz` responde 500 | PostgreSQL no está healthy o hay una migración fallida |
+| Caddy no obtiene certificado | DNS sin apuntar al host, puertos 80/443 cerrados o dominio duplicado |
+| `permission denied` al leer un secreto | Fichero sin permisos de lectura para el usuario 65532 |
+| `neoid` no arranca y menciona `master_key` | Secreto ausente o de menos de 32 bytes en producción |
+
+## Referencias
+
+- [Arquitectura](architecture/overview.md): runtime y límites de confianza.
+- [Controles de seguridad](security/controls.md): parámetros exigibles.
+- [ADR-0001](adr/0001-modular-monolith.md): monolito modular.
