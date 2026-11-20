@@ -91,6 +91,10 @@ impl<'de> Deserialize<'de> for Secret {
 #[serde(deny_unknown_fields)]
 pub struct DatabaseConfig {
     /// PostgreSQL connection string. Treated as a secret.
+    ///
+    /// Optional in the file: deployments supply it through
+    /// `NEOID_DATABASE_URL` or `NEOID_DATABASE_URL_FILE`.
+    #[serde(default)]
     pub url: Secret,
     /// Upper bound of pooled connections.
     #[serde(default = "default_max_connections")]
@@ -574,6 +578,28 @@ mod tests {
         })
         .expect_err("must fail");
         assert!(matches!(error, ConfigError::SecretFile { .. }));
+    }
+
+    #[test]
+    fn accepts_a_database_url_from_the_environment() {
+        let content = r#"
+            environment = "production"
+            issuer = "https://id.example.com"
+            listen = "0.0.0.0:8080"
+
+            [security]
+            cookie_secure = true
+            master_key = "0123456789abcdef0123456789abcdef"
+        "#;
+        let mut config: Config = toml::from_str(content).expect("parses without a database");
+        assert!(config.database.url.is_empty());
+        config
+            .apply_environment(|name| {
+                (name == "NEOID_DATABASE_URL")
+                    .then(|| "postgres://neoid:secret@db:5432/neoid".to_owned())
+            })
+            .expect("override");
+        config.validate().expect("valid");
     }
 
     #[test]
