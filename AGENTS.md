@@ -52,6 +52,23 @@ cargo deny check
 
 `cargo xtask check-arch` compara `docs/architecture/modules.toml` con `cargo metadata`: falla ante una arista no declarada, un crate ausente o un ciclo.
 
+Con PostgreSQL en marcha y un `neoid.toml` válido:
+
+```bash
+cargo run -p neoid-server -- migrate
+cargo run -p neoid-server -- serve
+```
+
+Despliegue local con imagen y proxy:
+
+```bash
+./scripts/dev-secrets.sh
+docker compose up -d --build
+docker compose ps
+```
+
+La guía completa está en [docs/development.md](docs/development.md) y [docs/deployment.md](docs/deployment.md).
+
 Cuando exista la consola web se añadirán los comandos de `pnpm --dir web` a esta lista. No se documentan comandos que no funcionen.
 
 ## Commits
