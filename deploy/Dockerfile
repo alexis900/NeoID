@@ -1,0 +1,32 @@
+# syntax=docker/dockerfile:1
+
+# Build the release binary. `sqlx::migrate!` embeds migrations, so the runtime
+# image needs no filesystem access for them.
+FROM rust:1.90-slim AS builder
+
+WORKDIR /src
+
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates ./crates
+COPY migrations ./migrations
+COPY xtask ./xtask
+
+RUN cargo build --release --locked -p neoid-server
+
+# Runtime: distroless has a C library and CA roots but no shell or package
+# manager. The binary runs as an unprivileged user with a read-only rootfs.
+FROM gcr.io/distroless/cc-debian12:nonroot
+
+COPY --from=builder /src/target/release/neoid-server /usr/local/bin/neoid-server
+
+ENV NEOID_CONFIG=/etc/neoid/neoid.toml
+
+USER nonroot:nonroot
+EXPOSE 8080
+
+# No shell in the image: the binary probes its own /healthz endpoint.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["/usr/local/bin/neoid-server", "healthcheck"]
+
+ENTRYPOINT ["/usr/local/bin/neoid-server"]
+CMD ["serve"]

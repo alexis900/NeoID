@@ -1,0 +1,10 @@
+target
+.git
+.github
+deploy/secrets
+docs
+scripts
+test
+*.md
+!Cargo.toml
+!Cargo.lock
