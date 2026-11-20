@@ -1,0 +1,132 @@
+//! Router behavior that does not require a live database.
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use neoid_api::{AppState, router};
+use sqlx::postgres::PgPoolOptions;
+use tower::ServiceExt;
+
+fn state(metrics_enabled: bool) -> AppState {
+    let pool = PgPoolOptions::new()
+        .connect_lazy("postgres://neoid:neoid@127.0.0.1:1/neoid")
+        .expect("lazy pool");
+    AppState::new(pool, metrics_enabled)
+}
+
+async fn body_of(response: axum::response::Response) -> String {
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    String::from_utf8(bytes.to_vec()).expect("utf8")
+}
+
+#[tokio::test]
+async fn healthz_is_independent_from_the_database() {
+    let response = router(state(false))
+        .oneshot(
+            Request::get("/healthz")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_of(response).await, "ok");
+}
+
+#[tokio::test]
+async fn sets_a_request_id_and_propagates_incoming_ones() {
+    let response = router(state(false))
+        .oneshot(
+            Request::get("/healthz")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert!(response.headers().contains_key("x-request-id"));
+
+    let response = router(state(false))
+        .oneshot(
+            Request::get("/healthz")
+                .header("x-request-id", "test-request-id")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(
+        response
+            .headers()
+            .get("x-request-id")
+            .and_then(|value| value.to_str().ok()),
+        Some("test-request-id")
+    );
+}
+
+#[tokio::test]
+async fn unknown_routes_return_problem_json() {
+    let response = router(state(false))
+        .oneshot(Request::get("/nope").body(Body::empty()).expect("request"))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("application/problem+json")
+    );
+    let body = body_of(response).await;
+    assert!(body.contains("urn:neoid:not-found"), "{body}");
+}
+
+#[tokio::test]
+async fn metrics_are_hidden_unless_enabled() {
+    let response = router(state(false))
+        .oneshot(
+            Request::get("/metrics")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let response = router(state(true))
+        .oneshot(
+            Request::get("/metrics")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_of(response).await;
+    assert!(body.contains("neoid_http_requests_total"), "{body}");
+}
+
+#[tokio::test]
+async fn readiness_fails_when_the_database_is_unreachable() {
+    let response = router(state(false))
+        .oneshot(
+            Request::get("/readyz")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("application/problem+json")
+    );
+}

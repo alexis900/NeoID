@@ -15,3 +15,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Workspace Cargo con los doce crates del monolito modular y toolchain fijada en Rust 1.90.
 - `cargo xtask check-arch`: límites de módulos y ciclos verificados contra `cargo metadata`.
 - CI de backend, arquitectura, dependencias y Conventional Commits.
+- API Axum con errores `application/problem+json` (RFC 9457), identificador de petición UUIDv7, timeouts y captura de pánicos.
+- Endpoints operativos `/healthz`, `/readyz` (base de datos y migraciones) y `/metrics` (Prometheus, desactivado por defecto).
+- Pool SQLx, migraciones forward-only ejecutadas con `neoid-server migrate` bajo advisory lock.
+- Subcomando `healthcheck` para imágenes sin shell y apagado ordenado con SIGTERM.

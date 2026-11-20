@@ -1,5 +1,98 @@
 //! NeoID server binary.
 
-fn main() {
-    eprintln!("neoid-server is not implemented yet; see docs/roadmap.md (M1).");
+mod db;
+mod healthcheck;
+mod telemetry;
+
+use std::process::ExitCode;
+
+use anyhow::{Context, Result};
+use neoid_api::{AppState, router};
+use neoid_core::Config;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("neoid-server: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<()> {
+    let command = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "serve".to_owned());
+    match command.as_str() {
+        "serve" => serve().await,
+        "migrate" => migrate().await,
+        "healthcheck" => healthcheck::run(),
+        other => anyhow::bail!("unknown command {other:?}; expected serve, migrate or healthcheck"),
+    }
+}
+
+fn load_config() -> Result<Config> {
+    let path = std::env::var("NEOID_CONFIG").unwrap_or_else(|_| "neoid.toml".to_owned());
+    Config::load(&path).with_context(|| format!("invalid configuration at {path}"))
+}
+
+async fn serve() -> Result<()> {
+    telemetry::init();
+    let config = load_config()?;
+    let pool = db::connect(&config).await?;
+    let state = AppState::new(pool, config.metrics.enabled);
+    let app = router(state);
+
+    let listener = tokio::net::TcpListener::bind(config.listen)
+        .await
+        .with_context(|| format!("cannot bind {}", config.listen))?;
+    tracing::info!(
+        listen = %config.listen,
+        issuer = %config.issuer,
+        environment = ?config.environment,
+        metrics = config.metrics.enabled,
+        "neoid-server listening"
+    );
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .context("server failed")
+}
+
+async fn migrate() -> Result<()> {
+    telemetry::init();
+    let config = load_config()?;
+    let pool = db::connect(&config).await?;
+    db::migrate(&pool).await?;
+    tracing::info!("migrations applied");
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        tokio::signal::ctrl_c()
+            .await
+            .expect("cannot install Ctrl+C handler");
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("cannot install SIGTERM handler")
+            .recv()
+            .await;
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        () = ctrl_c => {},
+        () = terminate => {},
+    }
+
+    tracing::info!("shutdown signal received");
 }
