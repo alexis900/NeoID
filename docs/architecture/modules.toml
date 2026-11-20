@@ -32,4 +32,5 @@ neoid-api = [
     "neoid-oidc",
     "neoid-audit",
 ]
-neoid-server = ["neoid-api"]
+# Composition root: reads configuration and mounts the API router.
+neoid-server = ["neoid-api", "neoid-core"]

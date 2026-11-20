@@ -6,7 +6,7 @@ Lee este documento antes de proponer o implementar cambios. La documentación de
 
 ## Estado actual
 
-**M1 en curso.** Existen el workspace Cargo, los límites de módulos verificados en CI y la toolchain fijada. Todavía no hay migraciones, endpoints ni consola web.
+**M1 en curso.** Existen el workspace Cargo, la configuración validada, el pool SQLx con migraciones, los endpoints operativos y la toolchain fijada. Todavía no hay endpoints de dominio ni consola web.
 
 ## Reglas permanentes
 

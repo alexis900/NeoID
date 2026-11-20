@@ -1,1 +1,13 @@
 //! HTTP API surface: routing, extractors, problem responses and `OpenAPI`.
+
+pub mod error;
+pub mod metrics;
+pub mod problem;
+pub mod request_id;
+pub mod routes;
+pub mod state;
+
+pub use error::{ApiError, ApiResult};
+pub use problem::ProblemDetails;
+pub use routes::router;
+pub use state::AppState;
