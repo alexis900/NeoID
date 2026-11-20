@@ -178,6 +178,17 @@ pub enum ConfigError {
         /// Human-readable reason.
         reason: String,
     },
+    /// A `*_FILE` secret could not be read.
+    #[error("cannot read {variable} from {path}: {source}")]
+    SecretFile {
+        /// Variable whose value comes from a file.
+        variable: &'static str,
+        /// File that was attempted.
+        path: String,
+        /// Underlying I/O error.
+        #[source]
+        source: std::io::Error,
+    },
     /// An environment override could not be parsed.
     #[error("invalid value for {variable}")]
     Environment {
@@ -195,7 +206,8 @@ impl Config {
             source,
         })?;
         let mut config: Self = toml::from_str(&content)?;
-        config.apply_environment(|name| std::env::var(name).ok())?;
+        let overrides = read_environment()?;
+        config.apply_environment(|name| overrides.get(name).cloned())?;
         config.validate()?;
         Ok(config)
     }
@@ -318,6 +330,54 @@ impl Config {
 
         Ok(())
     }
+}
+
+/// Environment variables understood by [`Config::apply_environment`].
+const ENVIRONMENT_VARIABLES: &[&str] = &[
+    "NEOID_ENVIRONMENT",
+    "NEOID_ISSUER",
+    "NEOID_LISTEN",
+    "NEOID_DATABASE_URL",
+    "NEOID_DATABASE_MAX_CONNECTIONS",
+    "NEOID_COOKIE_SECURE",
+    "NEOID_MASTER_KEY",
+    "NEOID_METRICS_ENABLED",
+    "NEOID_TRUSTED_PROXIES",
+];
+
+/// Reads every override from the process environment.
+///
+/// A variable may be replaced by a `_FILE` companion holding the value, which
+/// is how Docker secrets and systemd `LoadCredential` pass secrets without
+/// exposing them in `docker inspect` or the environment.
+fn read_environment() -> Result<std::collections::BTreeMap<&'static str, String>, ConfigError> {
+    resolve_environment(
+        |name| std::env::var(name).ok(),
+        |path| std::fs::read_to_string(path),
+    )
+}
+
+fn resolve_environment(
+    lookup: impl Fn(&str) -> Option<String>,
+    read_file: impl Fn(&str) -> Result<String, std::io::Error>,
+) -> Result<std::collections::BTreeMap<&'static str, String>, ConfigError> {
+    let mut values = std::collections::BTreeMap::new();
+    for &variable in ENVIRONMENT_VARIABLES {
+        if let Some(value) = lookup(variable) {
+            values.insert(variable, value);
+            continue;
+        }
+        let file_variable = format!("{variable}_FILE");
+        if let Some(path) = lookup(&file_variable) {
+            let value = read_file(&path).map_err(|source| ConfigError::SecretFile {
+                variable,
+                path: path.clone(),
+                source,
+            })?;
+            values.insert(variable, value.trim_end_matches(['\n', '\r']).to_owned());
+        }
+    }
+    Ok(values)
 }
 
 fn invalid(field: &str, reason: &str) -> ConfigError {
@@ -482,6 +542,38 @@ mod tests {
             .apply_environment(|name| (name == "NEOID_COOKIE_SECURE").then(|| "maybe".to_owned()))
             .expect_err("must fail");
         assert!(matches!(error, ConfigError::Environment { .. }));
+    }
+
+    #[test]
+    fn reads_overrides_from_files() {
+        let lookup = |name: &str| match name {
+            "NEOID_DATABASE_URL_FILE" => Some("/run/secrets/database_url".to_owned()),
+            "NEOID_MASTER_KEY_FILE" => Some("/run/secrets/master_key".to_owned()),
+            _ => None,
+        };
+        let read = |path: &str| {
+            Ok(if path.ends_with("database_url") {
+                "postgres://neoid:secret@db:5432/neoid\n".to_owned()
+            } else {
+                "0123456789abcdef0123456789abcdef".to_owned()
+            })
+        };
+        let values = super::resolve_environment(lookup, read).expect("resolves");
+        assert_eq!(
+            values.get("NEOID_DATABASE_URL").map(String::as_str),
+            Some("postgres://neoid:secret@db:5432/neoid")
+        );
+        assert_eq!(values.get("NEOID_MASTER_KEY").map(String::len), Some(32));
+    }
+
+    #[test]
+    fn reports_unreadable_secret_files() {
+        let lookup = |name: &str| (name == "NEOID_MASTER_KEY_FILE").then(|| "/missing".to_owned());
+        let error = super::resolve_environment(lookup, |_| {
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        })
+        .expect_err("must fail");
+        assert!(matches!(error, ConfigError::SecretFile { .. }));
     }
 
     #[test]

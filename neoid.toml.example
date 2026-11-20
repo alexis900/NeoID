@@ -3,6 +3,9 @@
 # NEOID_ENVIRONMENT, NEOID_ISSUER, NEOID_LISTEN, NEOID_DATABASE_URL,
 # NEOID_DATABASE_MAX_CONNECTIONS, NEOID_COOKIE_SECURE, NEOID_MASTER_KEY,
 # NEOID_METRICS_ENABLED, NEOID_TRUSTED_PROXIES (comma separated).
+#
+# Any variable may be replaced by a <VARIABLE>_FILE companion pointing to a
+# file, which is how Docker secrets and systemd LoadCredential are consumed.
 
 environment = "development"
 issuer = "http://localhost:8080"

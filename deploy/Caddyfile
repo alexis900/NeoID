@@ -1,0 +1,28 @@
+# Caddy front door. The site address is the public issuer host.
+#
+# - localhost and IP addresses get a certificate from Caddy's internal CA.
+# - Public domain names get an ACME certificate automatically; publish ports
+#   80 and 443 and point DNS at the host.
+# - /metrics is not exposed publicly; scrape the app container from inside
+#   the compose network.
+
+{
+	admin off
+}
+
+{$NEOID_DOMAIN:localhost} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	@metrics path /metrics
+	respond @metrics 404
+
+	reverse_proxy neoid:8080
+}
