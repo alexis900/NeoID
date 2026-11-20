@@ -30,6 +30,8 @@ if [[ ! -s "$directory/master_key" ]]; then
   echo "created $directory/master_key"
 fi
 
-chmod 600 "$directory"/*
+# Compose bind-mounts these files, so the container user (65532) must be able
+# to read them. The directory itself stays 0700, which protects them on the host.
+chmod 644 "$directory"/*
 
 echo "secrets ready in $directory"
