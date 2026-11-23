@@ -12,6 +12,7 @@ Internet ──► Caddy (TLS, 80/443) ──► neoid:8080 ──► PostgreSQL
 - Puertos 80 y 443 libres.
 - DNS apuntando al host si se usa un dominio público.
 - 2 GB de RAM y 5 GB de disco como mínimo.
+- Arquitectura `linux/amd64`. No se publican imágenes ARM en M1; el build la fija explícitamente.
 
 ## Arranque rápido
 
