@@ -109,6 +109,21 @@ cargo deny check
 
 Los tests no necesitan PostgreSQL: el router usa un pool perezoso y la configuración se prueba con TOML en memoria.
 
+## Integración continua
+
+Cada push a `main` o `dev/**` y cada PR ejecutan:
+
+| Job | Qué comprueba | Tiempo orientativo |
+|---|---|---|
+| `architecture` | `cargo xtask check-arch` | 15–25 s |
+| `backend` | `fmt`, `clippy -D warnings`, tests | 30–45 s |
+| `database` | Migración desde base vacía, idempotencia y `/readyz` sobre PostgreSQL 17 | ~1 min 45 s |
+| `dependencies` | `cargo deny check` (advisories, licencias, bans) | 20–25 s |
+| `image` | Build de `deploy/Dockerfile` con caché | 3–5 min |
+| `commits` | Conventional Commits del PR | 5–7 s |
+
+En total, unos 5 minutos en frío y menos con la caché de Rust y de capas. El job `image` es el más lento porque compila en release; no bloquea el resto.
+
 ### Entorno sin enlazador C
 
 Si el host no tiene `cc` (por ejemplo, un contenedor mínimo sin `build-essential`), ejecuta lo mismo dentro de Rust:
