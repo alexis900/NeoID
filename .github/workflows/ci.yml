@@ -37,8 +37,64 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@v1
       - uses: taiki-e/install-action@v2
         with:
-          tool: cargo-deny
+          tool: cargo-deny,cargo-audit
       - run: cargo deny check
+      - run: cargo audit
+
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: neoid
+          POSTGRES_DB: neoid
+          # Ephemeral CI database, reachable only from the job: trust auth and
+          # no password means there is no credential to leak or rotate.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U neoid -d neoid"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+      - uses: Swatinem/rust-cache@v2
+      - name: Write CI configuration
+        run: |
+          cat > ci.toml <<'EOF'
+          environment = "development"
+          issuer = "http://localhost:8080"
+          listen = "127.0.0.1:8080"
+
+          [database]
+          url = "postgres://neoid@localhost:5432/neoid"
+          EOF
+      - name: Migrate an empty database
+        env:
+          NEOID_CONFIG: ci.toml
+        run: cargo run -p neoid-server -- migrate
+      - name: Repeat the migration to prove it is idempotent
+        env:
+          NEOID_CONFIG: ci.toml
+        run: cargo run -p neoid-server -- migrate
+      - name: Readiness after migrating
+        env:
+          NEOID_CONFIG: ci.toml
+        run: |
+          cargo run -p neoid-server -- serve &
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/readyz; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "readiness never became healthy" >&2
+          exit 1
 
   image:
     runs-on: ubuntu-latest
@@ -49,6 +105,7 @@ jobs:
         with:
           context: .
           file: deploy/Dockerfile
+          platforms: linux/amd64
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
