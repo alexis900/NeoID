@@ -4,3 +4,9 @@ body {
   color: var(--neo-text-primary);
   font-family: var(--neo-font-sans);
 }
+
+.neo-auth {
+  max-width: 28rem;
+  margin: 10vh auto;
+  padding: var(--neo-space-6);
+}

@@ -18,7 +18,17 @@ export type Invitation = {
   email: string;
 };
 
+export type AuthSession = {
+  identityId: string;
+  organizationId: string | null;
+};
+
 export interface ApiClient {
+  currentSession(): Promise<AuthSession | null>;
+  login(email: string, password: string): Promise<void>;
+  logout(): Promise<void>;
+  requestPasswordReset(email: string): Promise<void>;
+  confirmPasswordReset(token: string, password: string): Promise<void>;
   listOrganizations(): Promise<Organization[]>;
   listMembers(organizationId: string): Promise<Member[]>;
   listInvitations(organizationId: string): Promise<Invitation[]>;

@@ -10,6 +10,11 @@ export default defineConfig({
       '@neoui/tokens': `${root}vendor/neoui/packages/tokens/src/index.ts`,
     },
   },
+  server: {
+    proxy: {
+      '/v1': 'http://127.0.0.1:8080',
+    },
+  },
   build: {
     outDir: 'dist',
     emptyOutDir: true,
