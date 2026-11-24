@@ -27,6 +27,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Tests de integración contra PostgreSQL real en el job `database`.
 - PostgreSQL con TLS obligatorio y roles separados: `neoid_owner` para migraciones y `neoid_app` con DML acotado.
 - Timeouts de sentencia, lock y transacción idle en cada conexión de la aplicación.
+- Imagen de PostgreSQL fijada por digest, límites de memoria/CPU y logs acotados.
+- Backups cifrados con checksum, guion de restauración verificada y comando `cleanup` para tokens caducados.
 - Imagen distroless sin shell, usuario `nonroot` y raíz de solo lectura.
 - Compose con PostgreSQL sin puertos públicos, servicio de migración previo, Caddy con TLS automático y secretos por fichero.
 - Variables `NEOID_*_FILE` para leer configuración y secretos desde ficheros (Docker secrets, systemd `LoadCredential`).
