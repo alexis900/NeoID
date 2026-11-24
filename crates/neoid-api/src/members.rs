@@ -106,7 +106,9 @@ pub async fn invite_member(
 pub async fn revoke_invitation(
     scope: TenantScope,
     State(state): State<AppState>,
-    axum::extract::Path(parameters): axum::extract::Path<std::collections::HashMap<String, String>>,
+    axum::extract::Path(parameters): axum::extract::Path<
+        std::collections::BTreeMap<String, String>,
+    >,
 ) -> ApiResult<StatusCode> {
     let invitation_id = parameters
         .get("invitation_id")
