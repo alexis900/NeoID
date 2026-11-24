@@ -1,0 +1,6 @@
+body {
+  margin: 0;
+  background: var(--neo-surface-canvas);
+  color: var(--neo-text-primary);
+  font-family: var(--neo-font-sans);
+}

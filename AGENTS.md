@@ -70,7 +70,15 @@ docker compose ps
 
 La guía completa está en [docs/development.md](docs/development.md) y [docs/deployment.md](docs/deployment.md).
 
-Cuando exista la consola web se añadirán los comandos de `pnpm --dir web` a esta lista. No se documentan comandos que no funcionen.
+Consola web (NeoUI fijado por submódulo al tag `0.1.0`):
+
+```bash
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web build
+pnpm --dir web test
+```
+
+La consola usa un adaptador en memoria hasta que M3 aporte sesión; no decide autorización. No se documentan comandos que no funcionen.
 
 ## Commits
 

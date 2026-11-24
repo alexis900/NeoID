@@ -11,7 +11,7 @@ Guía reproducible para trabajar en NeoID sin desplegar nada.
 | Docker + Compose | 24+ | Opcional, para el despliegue completo |
 | Git | reciente | — |
 
-No hace falta Node ni pnpm: la consola web llegará en un hito posterior.
+La consola web vive en `web/` y usa Node 22 con pnpm 11; NeoUI se consume como submódulo fijado al tag `0.1.0`.
 
 ## Primer arranque
 
@@ -23,6 +23,18 @@ cargo build --workspace
 ```
 
 `cargo` descarga la toolchain y las dependencias fijadas en `Cargo.lock`.
+
+## Consola web
+
+```bash
+git submodule update --init --recursive
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web dev       # servidor de desarrollo
+pnpm --dir web build     # build estático
+pnpm --dir web test      # tests y axe
+```
+
+Hasta M3 la consola usa `web/src/api/mock.ts`; la autorización siempre se decide en el backend.
 
 ## Base de datos
 

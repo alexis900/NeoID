@@ -1,0 +1,18 @@
+# NeoID web
+
+Consola de NeoID sobre NeoUI 0.1.
+
+- React 19 + TypeScript + Vite.
+- NeoUI se consume como submódulo en `vendor/neoui`, fijado al tag `0.1.0`; no se copian componentes.
+- El adaptador `src/api/mock.ts` imita la API hasta que M3 aporte sesión. La autorización real vive en el backend.
+- Sin router: la organización activa es estado de la aplicación.
+
+```bash
+git submodule update --init --recursive
+pnpm install --frozen-lockfile
+pnpm dev
+pnpm build
+pnpm test
+```
+
+`pnpm test` renderiza la consola en jsdom y ejecuta axe (sin violaciones críticas ni serias) además de comprobar los estados de carga, error y vacío.
