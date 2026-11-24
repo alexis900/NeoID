@@ -11,7 +11,7 @@ Guía reproducible para trabajar en NeoID sin desplegar nada.
 | Docker + Compose | 24+ | Opcional, para el despliegue completo |
 | Git | reciente | — |
 
-La consola web vive en `web/` y usa Node 22 con pnpm 11; NeoUI se consume como submódulo fijado al tag `0.1.0`.
+La consola web vive en `web/` y usa Node 24 con pnpm 11; NeoUI se consume como submódulo fijado al tag `0.1.0`.
 
 ## Primer arranque
 
