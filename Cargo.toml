@@ -11,9 +11,12 @@ publish = false
 [workspace.dependencies]
 anyhow = "1"
 axum = "0.8"
+base64 = "0.22"
 neoid-api = { path = "crates/neoid-api" }
 neoid-core = { path = "crates/neoid-core" }
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+getrandom = "0.3"
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = [
     "runtime-tokio",
