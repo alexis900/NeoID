@@ -307,6 +307,20 @@ impl Config {
         {
             return Err(invalid("database.url", "must be a postgres:// URL"));
         }
+        if production {
+            let url = Url::parse(self.database.url.expose())
+                .map_err(|_| invalid("database.url", "must be a valid URL"))?;
+            let ssl_mode = url
+                .query_pairs()
+                .find(|(key, _)| key == "sslmode")
+                .map(|(_, value)| value.into_owned());
+            if !matches!(ssl_mode.as_deref(), Some("verify-full" | "verify-ca")) {
+                return Err(invalid(
+                    "database.url",
+                    "must use sslmode=verify-full or verify-ca in production",
+                ));
+            }
+        }
         if self.database.max_connections == 0 {
             return Err(invalid("database.max_connections", "must be at least 1"));
         }
@@ -429,7 +443,7 @@ mod tests {
         listen = "0.0.0.0:8080"
 
         [database]
-        url = "postgres://neoid:secret@db:5432/neoid"
+        url = "postgres://neoid:secret@db:5432/neoid?sslmode=verify-full"
 
         [security]
         cookie_secure = true
@@ -484,6 +498,15 @@ mod tests {
         let error = production_with(|config| config.security.master_key = Secret::from("short"))
             .expect_err("must fail");
         assert!(error.to_string().contains("master_key"));
+    }
+
+    #[test]
+    fn rejects_plaintext_database_connections_in_production() {
+        let error = production_with(|config| {
+            config.database.url = Secret::from("postgres://neoid:secret@db:5432/neoid");
+        })
+        .expect_err("must fail");
+        assert!(error.to_string().contains("sslmode"), "{error}");
     }
 
     #[test]
@@ -596,7 +619,7 @@ mod tests {
         config
             .apply_environment(|name| {
                 (name == "NEOID_DATABASE_URL")
-                    .then(|| "postgres://neoid:secret@db:5432/neoid".to_owned())
+                    .then(|| "postgres://neoid:secret@db:5432/neoid?sslmode=verify-full".to_owned())
             })
             .expect("override");
         config.validate().expect("valid");

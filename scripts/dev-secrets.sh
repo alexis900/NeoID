@@ -9,29 +9,35 @@ chmod 700 "$directory"
 
 umask 077
 
-random_bytes() {
+random_hex() {
+  od -An -tx1 -N "$1" /dev/urandom | tr -d ' \n'
+}
+
+random_base64() {
   head -c "$1" /dev/urandom | base64 | tr -d '\n='
 }
 
-if [[ ! -s "$directory/db_password" ]]; then
-  random_bytes 32 >"$directory/db_password"
-  echo "created $directory/db_password"
-fi
+create() {
+  local name="$1" value="$2"
+  if [[ ! -s "$directory/$name" ]]; then
+    printf '%s' "$value" >"$directory/$name"
+    echo "created $directory/$name"
+  fi
+}
 
-if [[ ! -s "$directory/database_url" ]]; then
-  printf 'postgres://neoid:%s@db:5432/neoid' "$(cat "$directory/db_password")" \
-    >"$directory/database_url"
-  echo "created $directory/database_url"
-fi
+create bootstrap_password "$(random_hex 32)"
+create owner_password "$(random_hex 32)"
+create app_password "$(random_hex 32)"
+create master_key "$(random_base64 32)"
 
-if [[ ! -s "$directory/master_key" ]]; then
-  # 32 random bytes, base64-encoded: well above the 32-byte production minimum.
-  random_bytes 32 >"$directory/master_key"
-  echo "created $directory/master_key"
-fi
+create database_url \
+  "postgres://neoid_app:$(cat "$directory/app_password")@db:5432/neoid?sslmode=verify-full&sslrootcert=/certs/ca.crt"
 
-# Compose bind-mounts these files, so the container user (65532) must be able
-# to read them. The directory itself stays 0700, which protects them on the host.
+create migration_database_url \
+  "postgres://neoid_owner:$(cat "$directory/owner_password")@db:5432/neoid?sslmode=verify-full&sslrootcert=/certs/ca.crt"
+
+# Compose bind-mounts these files, so the container users must be able to read
+# them. The directory itself stays 0700, which protects them on the host.
 chmod 644 "$directory"/*
 
 echo "secrets ready in $directory"
