@@ -284,3 +284,78 @@ async fn resolves_and_switches_only_active_memberships() {
     .expect("audit count");
     assert_eq!(audited, 1);
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn scoped_queries_do_not_cross_tenants() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let mailer = Arc::new(CapturingMailer::default());
+    let memberships = MembershipService::new(pool.clone(), mailer.clone());
+    let (identity_id, email) = verified_identity(&pool).await;
+
+    let first = organization(&organizations).await;
+    let second = organization(&organizations).await;
+    memberships
+        .invite(first, &email, None)
+        .await
+        .expect("invite");
+    memberships
+        .accept(&mailer.last_token(), identity_id)
+        .await
+        .expect("accept");
+
+    let scope = memberships
+        .resolve_tenant(identity_id, first, None)
+        .await
+        .expect("scope first");
+    let members = memberships.list_members(&scope).await.expect("members");
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].identity_id, identity_id);
+
+    let other_invitation =
+        EmailAddress::parse(&format!("pending-{}@example.com", Uuid::now_v7())).expect("email");
+    memberships
+        .invite(second, &other_invitation, None)
+        .await
+        .expect("invite second");
+    assert!(
+        memberships
+            .list_pending_invitations(&scope)
+            .await
+            .expect("first")
+            .is_empty()
+    );
+
+    let second_scope = memberships
+        .resolve_tenant(identity_id, second, None)
+        .await
+        .expect_err("not a member of second");
+    assert!(matches!(second_scope, MembershipError::NotAMember));
+
+    // A member of the second organization would see only its invitation.
+    let (other_identity, _) = verified_identity(&pool).await;
+    let scope_second = {
+        // Insert the membership directly to isolate the scoped-query behavior.
+        sqlx::query(
+            "INSERT INTO memberships (id, organization_id, identity_id, status, joined_at)
+             VALUES ($1, $2, $3, 'active', now())",
+        )
+        .bind(Uuid::now_v7())
+        .bind(second)
+        .bind(other_identity)
+        .execute(&pool)
+        .await
+        .expect("second membership");
+        memberships
+            .resolve_tenant(other_identity, second, None)
+            .await
+            .expect("scope second")
+    };
+    let pending = memberships
+        .list_pending_invitations(&scope_second)
+        .await
+        .expect("pending");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].email, other_invitation.original());
+}

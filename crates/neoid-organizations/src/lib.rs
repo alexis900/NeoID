@@ -5,7 +5,9 @@ pub mod policy;
 pub mod service;
 pub mod slug;
 
-pub use membership::{MembershipError, MembershipService, MembershipStatus, TenantScope};
+pub use membership::{
+    Member, MembershipError, MembershipService, MembershipStatus, PendingInvitation, TenantScope,
+};
 pub use policy::{OrganizationPolicy, PolicyError};
 pub use service::{
     NewOrganization, Organization, OrganizationError, OrganizationService, OrganizationStatus,
