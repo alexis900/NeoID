@@ -6,7 +6,7 @@ use sqlx::PgPool;
 
 use neoid_authn::{AuthnService, SessionConfig, ThrottleConfig};
 use neoid_identity::DiscardingMailer;
-use neoid_organizations::MembershipService;
+use neoid_organizations::{MembershipService, OrganizationService};
 
 use crate::metrics::Metrics;
 
@@ -17,6 +17,7 @@ pub struct AppState {
     metrics: Arc<Metrics>,
     metrics_enabled: bool,
     memberships: MembershipService,
+    organizations: OrganizationService,
     auth: AuthnService,
     cookie_secure: bool,
 }
@@ -26,6 +27,7 @@ impl AppState {
     #[must_use]
     pub fn new(pool: PgPool, metrics_enabled: bool) -> Self {
         let memberships = MembershipService::new(pool.clone(), Arc::new(DiscardingMailer));
+        let organizations = OrganizationService::new(pool.clone());
         let auth = AuthnService::new(
             pool.clone(),
             Arc::new(DiscardingMailer),
@@ -37,6 +39,7 @@ impl AppState {
             metrics: Arc::new(Metrics::default()),
             metrics_enabled,
             memberships,
+            organizations,
             auth,
             cookie_secure: false,
         }
@@ -65,6 +68,12 @@ impl AppState {
     pub fn with_cookie_secure(mut self, secure: bool) -> Self {
         self.cookie_secure = secure;
         self
+    }
+
+    /// Organization service.
+    #[must_use]
+    pub fn organizations(&self) -> &OrganizationService {
+        &self.organizations
     }
 
     /// Authentication service.

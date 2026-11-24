@@ -51,7 +51,14 @@ export const httpClient: ApiClient = {
     if (!response.ok) throw new Error('No se pudo cambiar la contraseña');
   },
   async listOrganizations() {
-    throw new Error('Not implemented until organization listing lands');
+    const body = await json<Array<{ id: string; slug: string; name: string }>>(
+      '/v1/auth/organizations',
+    );
+    return body.map((organization) => ({
+      id: organization.id,
+      slug: organization.slug,
+      name: organization.name,
+    }));
   },
   async listMembers(organizationId) {
     return json<Member[]>(`/v1/organizations/${organizationId}/members`);

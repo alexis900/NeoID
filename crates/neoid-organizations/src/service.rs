@@ -54,6 +54,17 @@ pub struct Organization {
     pub policy: OrganizationPolicy,
 }
 
+/// Summary of an organization for navigation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrganizationSummary {
+    /// Identifier.
+    pub id: Uuid,
+    /// Public slug.
+    pub slug: String,
+    /// Display name.
+    pub name: String,
+}
+
 /// Data required to create an organization.
 #[derive(Debug, Clone)]
 pub struct NewOrganization {
@@ -142,6 +153,33 @@ impl OrganizationService {
             status: OrganizationStatus::Active,
             policy,
         })
+    }
+
+    /// Lists organizations where the identity has an active membership.
+    pub async fn active_for_identity(
+        &self,
+        identity_id: Uuid,
+    ) -> Result<Vec<OrganizationSummary>, OrganizationError> {
+        let rows = sqlx::query(
+            "SELECT o.id, o.slug, o.name
+               FROM organizations o
+               JOIN memberships m ON m.organization_id = o.id
+              WHERE m.identity_id = $1 AND m.status = 'active'
+              ORDER BY o.name",
+        )
+        .bind(identity_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                Ok(OrganizationSummary {
+                    id: row.try_get("id")?,
+                    slug: row.try_get("slug")?,
+                    name: row.try_get("name")?,
+                })
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?)
     }
 
     /// Looks up an organization by slug.
