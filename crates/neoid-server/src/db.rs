@@ -19,13 +19,15 @@ pub async fn connect(config: &Config) -> Result<PgPool> {
         .acquire_timeout(ACQUIRE_TIMEOUT)
         .after_connect(|connection, _metadata| {
             Box::pin(async move {
-                sqlx::query(&format!(
-                    "SET statement_timeout = {STATEMENT_TIMEOUT_MS};
-                     SET lock_timeout = {LOCK_TIMEOUT_MS};
-                     SET idle_in_transaction_session_timeout = {IDLE_TRANSACTION_TIMEOUT_MS}"
-                ))
-                .execute(connection)
-                .await?;
+                for statement in [
+                    format!("SET statement_timeout = {STATEMENT_TIMEOUT_MS}"),
+                    format!("SET lock_timeout = {LOCK_TIMEOUT_MS}"),
+                    format!(
+                        "SET idle_in_transaction_session_timeout = {IDLE_TRANSACTION_TIMEOUT_MS}"
+                    ),
+                ] {
+                    sqlx::query(&statement).execute(&mut *connection).await?;
+                }
                 Ok(())
             })
         })
