@@ -22,7 +22,13 @@ import {
   useToast,
 } from '@neoui/react';
 import type { TableColumn } from '@neoui/react';
-import type { ApiClient, Member, MemberStatus, Organization } from './api/types.js';
+import type {
+  ApiClient,
+  Invitation,
+  Member,
+  MemberStatus,
+  Organization,
+} from './api/types.js';
 
 const statusTone: Record<MemberStatus, 'success' | 'warning' | 'danger'> = {
   active: 'success',
@@ -43,6 +49,39 @@ const columns: TableColumn<Member>[] = [
       <Badge tone={statusTone[member.status]}>{statusLabel[member.status]}</Badge>
     ) },
 ];
+
+export function InvitationsSection({
+  invitations,
+  onRevoke,
+}: {
+  invitations: Invitation[] | null;
+  onRevoke: (invitation: Invitation) => void;
+}) {
+  if (invitations === null) return <LoadingState label="Cargando invitaciones" />;
+  if (invitations.length === 0) {
+    return <p>No hay invitaciones pendientes.</p>;
+  }
+  const columns: TableColumn<Invitation>[] = [
+    { key: 'email', header: 'Correo' },
+    {
+      key: 'actions',
+      header: 'Acciones',
+      render: (invitation) => (
+        <Button variant="tertiary" size="sm" onClick={() => onRevoke(invitation)}>
+          Revocar
+        </Button>
+      ),
+    },
+  ];
+  return (
+    <Table
+      rows={invitations}
+      columns={columns}
+      getRowId={(invitation) => invitation.id}
+      caption="Invitaciones pendientes"
+    />
+  );
+}
 
 export function MembersSection({
   members,
@@ -66,6 +105,7 @@ function Shell({ client }: { client: ApiClient }) {
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [members, setMembers] = useState<Member[] | null>(null);
+  const [invitations, setInvitations] = useState<Invitation[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [email, setEmail] = useState('');
@@ -90,23 +130,45 @@ function Shell({ client }: { client: ApiClient }) {
     if (!organization) return;
     let active = true;
     setMembers(null);
+    setInvitations(null);
     setError(null);
-    client
-      .listMembers(organization.id)
-      .then((result) => active && setMembers(result))
+    Promise.all([
+      client.listMembers(organization.id),
+      client.listInvitations(organization.id),
+    ])
+      .then(([memberList, invitationList]) => {
+        if (!active) return;
+        setMembers(memberList);
+        setInvitations(invitationList);
+      })
       .catch(() => active && setError('No se pudieron cargar los miembros'));
     return () => {
       active = false;
     };
   }, [client, organization]);
 
+  async function revokeInvitation(invitation: Invitation) {
+    if (!organization) return;
+    try {
+      await client.revoke(organization.id, invitation.id);
+      setInvitations(await client.listInvitations(organization.id));
+      notify({ title: 'Invitación revocada', tone: 'success' });
+    } catch {
+      notify({ title: 'No se pudo revocar', tone: 'error' });
+    }
+  }
+
   async function submitInvitation() {
     if (!organization) return;
     setPending(true);
     try {
       await client.invite(organization.id, email.trim());
-      const refreshed = await client.listMembers(organization.id);
-      setMembers(refreshed);
+      const [memberList, invitationList] = await Promise.all([
+        client.listMembers(organization.id),
+        client.listInvitations(organization.id),
+      ]);
+      setMembers(memberList);
+      setInvitations(invitationList);
       setInviteOpen(false);
       setEmail('');
       notify({ title: 'Invitación enviada', tone: 'success' });
@@ -164,6 +226,10 @@ function Shell({ client }: { client: ApiClient }) {
             }
           />
           <MembersSection members={members} error={error} loading={members === null && !error} />
+          <Stack gap={3}>
+            <h2>Invitaciones pendientes</h2>
+            <InvitationsSection invitations={invitations} onRevoke={revokeInvitation} />
+          </Stack>
         </Stack>
       </AppShell>
 
