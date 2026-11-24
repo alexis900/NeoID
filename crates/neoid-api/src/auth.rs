@@ -192,6 +192,39 @@ pub async fn switch_organization(
     Ok(response)
 }
 
+/// Lists organizations of the current identity.
+pub async fn list_organizations(
+    State(state): State<AppState>,
+    identity: CurrentIdentity,
+) -> ApiResult<Json<Vec<OrganizationResponse>>> {
+    let organizations = state
+        .organizations()
+        .active_for_identity(identity.0)
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
+    Ok(Json(
+        organizations
+            .into_iter()
+            .map(|organization| OrganizationResponse {
+                id: organization.id,
+                slug: organization.slug,
+                name: organization.name,
+            })
+            .collect(),
+    ))
+}
+
+/// Organization summary for navigation.
+#[derive(Debug, Serialize)]
+pub struct OrganizationResponse {
+    /// Identifier.
+    pub id: Uuid,
+    /// Public slug.
+    pub slug: String,
+    /// Display name.
+    pub name: String,
+}
+
 /// Revokes every session of the current identity.
 pub async fn revoke_all(
     State(state): State<AppState>,

@@ -11,5 +11,6 @@ pub use membership::{
 pub use policy::{OrganizationPolicy, PolicyError};
 pub use service::{
     NewOrganization, Organization, OrganizationError, OrganizationService, OrganizationStatus,
+    OrganizationSummary,
 };
 pub use slug::{Slug, SlugError};
