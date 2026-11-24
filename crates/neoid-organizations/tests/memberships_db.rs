@@ -1,0 +1,286 @@
+//! Database-backed membership and invitation tests.
+//!
+//! `TEST_DATABASE_URL=... cargo test -p neoid-organizations -- --ignored`
+
+use std::sync::{Arc, Mutex};
+
+use neoid_identity::{EmailAddress, IdentityService, Mailer, MailerError, Registration};
+use neoid_organizations::{
+    MembershipError, MembershipService, MembershipStatus, NewOrganization, OrganizationPolicy,
+    OrganizationService, Slug,
+};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use uuid::Uuid;
+
+#[derive(Default)]
+struct CapturingMailer {
+    invitations: Mutex<Vec<(String, String)>>,
+}
+
+impl Mailer for CapturingMailer {
+    fn send_verification(&self, _to: &str, _token: &str) -> Result<(), MailerError> {
+        Ok(())
+    }
+
+    fn send_invitation(
+        &self,
+        to: &str,
+        token: &str,
+        _organization: &str,
+    ) -> Result<(), MailerError> {
+        self.invitations
+            .lock()
+            .expect("mailer lock")
+            .push((to.to_owned(), token.to_owned()));
+        Ok(())
+    }
+}
+
+impl CapturingMailer {
+    fn last_token(&self) -> String {
+        self.invitations
+            .lock()
+            .expect("mailer lock")
+            .last()
+            .expect("an invitation")
+            .1
+            .clone()
+    }
+}
+
+async fn pool() -> PgPool {
+    let url = std::env::var("TEST_DATABASE_URL")
+        .expect("TEST_DATABASE_URL must point to a migrated PostgreSQL database");
+    PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await
+        .expect("connect to PostgreSQL")
+}
+
+async fn organization(service: &OrganizationService) -> Uuid {
+    service
+        .create(NewOrganization {
+            slug: Slug::parse(&format!("org-{}", Uuid::now_v7())).expect("slug"),
+            name: "Acme".to_owned(),
+            policy: OrganizationPolicy::default(),
+        })
+        .await
+        .expect("organization")
+        .id
+}
+
+async fn verified_identity(pool: &PgPool) -> (Uuid, EmailAddress) {
+    let email =
+        EmailAddress::parse(&format!("user-{}@example.com", Uuid::now_v7())).expect("email");
+    let identity = IdentityService::new(pool.clone(), Arc::new(CapturingMailer::default()));
+    let id = identity
+        .register(Registration::new(email.clone()))
+        .await
+        .expect("identity");
+    // Mark the email as verified directly: mail delivery is out of scope here.
+    sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .expect("verify");
+    (id, email)
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn one_identity_joins_two_organizations_without_duplication() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let mailer = Arc::new(CapturingMailer::default());
+    let memberships = MembershipService::new(pool.clone(), mailer.clone());
+    let (identity_id, email) = verified_identity(&pool).await;
+
+    for _ in 0..2 {
+        let organization_id = organization(&organizations).await;
+        memberships
+            .invite(organization_id, &email, None)
+            .await
+            .expect("invite");
+        memberships
+            .accept(&mailer.last_token(), identity_id)
+            .await
+            .expect("accept");
+
+        assert_eq!(
+            memberships
+                .membership_status(organization_id, identity_id)
+                .await
+                .expect("status"),
+            Some(MembershipStatus::Active)
+        );
+    }
+
+    let identities: i64 = sqlx::query_scalar("SELECT count(*) FROM identities WHERE id = $1")
+        .bind(identity_id)
+        .fetch_one(&pool)
+        .await
+        .expect("count");
+    assert_eq!(identities, 1);
+
+    let active = memberships
+        .active_organizations(identity_id)
+        .await
+        .expect("active");
+    assert_eq!(active.len(), 2);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn rejects_live_duplicate_invitations() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let mailer = Arc::new(CapturingMailer::default());
+    let memberships = MembershipService::new(pool.clone(), mailer);
+    let (_, email) = verified_identity(&pool).await;
+    let organization_id = organization(&organizations).await;
+
+    memberships
+        .invite(organization_id, &email, None)
+        .await
+        .expect("first");
+    let error = memberships
+        .invite(organization_id, &email, None)
+        .await
+        .expect_err("duplicate");
+    assert!(matches!(error, MembershipError::AlreadyInvited), "{error}");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn rejects_expired_revoked_and_mismatched_invitations() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let mailer = Arc::new(CapturingMailer::default());
+    let memberships = MembershipService::new(pool.clone(), mailer.clone());
+    let (identity_id, email) = verified_identity(&pool).await;
+    let organization_id = organization(&organizations).await;
+
+    let invitation_id = memberships
+        .invite(organization_id, &email, None)
+        .await
+        .expect("invite");
+    let token = mailer.last_token();
+    sqlx::query(
+        "UPDATE organization_invitations SET expires_at = now() - interval '1 second' WHERE id = $1",
+    )
+    .bind(invitation_id)
+    .execute(&pool)
+    .await
+    .expect("expire");
+    let error = memberships
+        .accept(&token, identity_id)
+        .await
+        .expect_err("expired");
+    assert!(
+        matches!(error, MembershipError::InvalidInvitation),
+        "{error}"
+    );
+
+    let invitation_id = memberships
+        .invite(organization_id, &email, None)
+        .await
+        .expect("reinvite");
+    memberships
+        .revoke(organization_id, invitation_id)
+        .await
+        .expect("revoke");
+    let error = memberships
+        .accept(&mailer.last_token(), identity_id)
+        .await
+        .expect_err("revoked");
+    assert!(
+        matches!(error, MembershipError::InvalidInvitation),
+        "{error}"
+    );
+
+    let other =
+        EmailAddress::parse(&format!("other-{}@example.com", Uuid::now_v7())).expect("email");
+    let invitation_id = memberships
+        .invite(organization_id, &other, None)
+        .await
+        .expect("invite");
+    let error = memberships
+        .accept(&mailer.last_token(), identity_id)
+        .await
+        .expect_err("mismatch");
+    assert!(matches!(error, MembershipError::EmailMismatch), "{error}");
+    let _ = invitation_id;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn resolves_and_switches_only_active_memberships() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let mailer = Arc::new(CapturingMailer::default());
+    let memberships = MembershipService::new(pool.clone(), mailer.clone());
+    let (identity_id, email) = verified_identity(&pool).await;
+
+    let organization_id = organization(&organizations).await;
+    memberships
+        .invite(organization_id, &email, None)
+        .await
+        .expect("invite");
+    memberships
+        .accept(&mailer.last_token(), identity_id)
+        .await
+        .expect("accept");
+
+    let scope = memberships
+        .resolve_tenant(identity_id, organization_id, Some("req-resolve"))
+        .await
+        .expect("member");
+    assert_eq!(scope.organization_id(), organization_id);
+
+    let switched = memberships
+        .switch_organization(identity_id, organization_id, Some("req-switch"))
+        .await
+        .expect("switch");
+    assert_eq!(switched.organization_id(), organization_id);
+
+    let foreign = organization(&organizations).await;
+    let error = memberships
+        .resolve_tenant(identity_id, foreign, Some("req-denied"))
+        .await
+        .expect_err("foreign");
+    assert!(matches!(error, MembershipError::NotAMember), "{error}");
+
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events
+          WHERE organization_id = $1 AND outcome = 'denied' AND request_id = 'req-denied'",
+    )
+    .bind(foreign)
+    .fetch_one(&pool)
+    .await
+    .expect("audit count");
+    assert_eq!(audited, 1);
+
+    sqlx::query("UPDATE memberships SET status = 'suspended' WHERE organization_id = $1")
+        .bind(organization_id)
+        .execute(&pool)
+        .await
+        .expect("suspend");
+    let error = memberships
+        .switch_organization(identity_id, organization_id, Some("req-suspended"))
+        .await
+        .expect_err("suspended");
+    assert!(matches!(error, MembershipError::NotAMember), "{error}");
+
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events
+          WHERE organization_id = $1 AND action = 'tenant.switch'
+            AND outcome = 'denied' AND request_id = 'req-suspended'",
+    )
+    .bind(organization_id)
+    .fetch_one(&pool)
+    .await
+    .expect("audit count");
+    assert_eq!(audited, 1);
+}

@@ -7,7 +7,7 @@
 [modules]
 neoid-core = []
 neoid-identity = ["neoid-core"]
-neoid-organizations = ["neoid-core"]
+neoid-organizations = ["neoid-core", "neoid-identity", "neoid-audit"]
 neoid-groups = ["neoid-core", "neoid-organizations"]
 neoid-authn = ["neoid-core", "neoid-identity", "neoid-organizations", "neoid-authz"]
 neoid-authz = ["neoid-core", "neoid-identity", "neoid-organizations", "neoid-groups"]
