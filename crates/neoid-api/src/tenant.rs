@@ -22,13 +22,18 @@ impl FromRequestParts<AppState> for CurrentIdentity {
 
     async fn from_request_parts(
         parts: &mut Parts,
-        _state: &AppState,
+        state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        parts
-            .extensions
-            .get::<Self>()
-            .copied()
-            .ok_or(ApiError::Unauthorized)
+        if let Some(identity) = parts.extensions.get::<Self>().copied() {
+            return Ok(identity);
+        }
+        let token = crate::auth::session_token(&parts.headers).ok_or(ApiError::Unauthorized)?;
+        let session = state
+            .auth()
+            .session(&token)
+            .await
+            .map_err(|_| ApiError::Unauthorized)?;
+        Ok(Self(session.identity_id))
     }
 }
 
