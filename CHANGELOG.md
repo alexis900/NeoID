@@ -21,7 +21,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Subcomando `healthcheck` para imágenes sin shell y apagado ordenado con SIGTERM.
 - Una línea de log por petición con `request_id`, método, ruta, estado y latencia.
 - Contrato OpenAPI 3.1 generado desde los handlers, servido en `/openapi.json` y verificado sin drift en CI.
-- `cargo audit` junto a `cargo-deny`, con la única exclusión documentada de `rsa` (driver MySQL deshabilitado).
+- `cargo audit` junto a `cargo-deny`, con las exclusiones documentadas de drivers sqlx deshabilitados.
+- Identidades globales con email normalizado, email primario único y verificación por token hasheado de un solo uso.
+- Organizaciones con slug inmutable, políticas de sesión/contraseña validadas y estados de ciclo de vida.
+- Tests de integración contra PostgreSQL real en el job `database`.
 - Imagen distroless sin shell, usuario `nonroot` y raíz de solo lectura.
 - Compose con PostgreSQL sin puertos públicos, servicio de migración previo, Caddy con TLS automático y secretos por fichero.
 - Variables `NEOID_*_FILE` para leer configuración y secretos desde ficheros (Docker secrets, systemd `LoadCredential`).
