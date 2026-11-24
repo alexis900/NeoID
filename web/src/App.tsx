@@ -301,7 +301,7 @@ function Shell({ client }: { client: ApiClient }) {
           <Header
             breadcrumb={<span>NeoID</span>}
             user={
-              <Menu label="AL" triggerLabel="Cuenta de usuario">
+              <Menu label="AL" triggerLabel="Cuenta de usuario" align="end">
                 <MenuItem
                   onSelect={() => {
                     client.logout().finally(() => window.location.reload());
