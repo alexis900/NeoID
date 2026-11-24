@@ -47,6 +47,10 @@ pub fn router(state: AppState) -> Router {
             post(crate::auth::revoke_all),
         )
         .route(
+            "/v1/auth/organizations",
+            get(crate::auth::list_organizations),
+        )
+        .route(
             "/v1/organizations/{organization_id}/members",
             get(crate::members::list_members),
         )
