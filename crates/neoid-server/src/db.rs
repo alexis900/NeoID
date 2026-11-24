@@ -8,12 +8,27 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
 const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
+const STATEMENT_TIMEOUT_MS: u64 = 15_000;
+const LOCK_TIMEOUT_MS: u64 = 5_000;
+const IDLE_TRANSACTION_TIMEOUT_MS: u64 = 30_000;
 
 /// Opens a pooled connection to PostgreSQL.
 pub async fn connect(config: &Config) -> Result<PgPool> {
     PgPoolOptions::new()
         .max_connections(config.database.max_connections)
         .acquire_timeout(ACQUIRE_TIMEOUT)
+        .after_connect(|connection, _metadata| {
+            Box::pin(async move {
+                sqlx::query(&format!(
+                    "SET statement_timeout = {STATEMENT_TIMEOUT_MS};
+                     SET lock_timeout = {LOCK_TIMEOUT_MS};
+                     SET idle_in_transaction_session_timeout = {IDLE_TRANSACTION_TIMEOUT_MS}"
+                ))
+                .execute(connection)
+                .await?;
+                Ok(())
+            })
+        })
         .connect(config.database.url.expose())
         .await
         .context("cannot connect to PostgreSQL")

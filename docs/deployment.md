@@ -28,7 +28,8 @@ docker compose up -d --build
 
 `docker compose up` ejecuta, en orden:
 
-1. `db`: PostgreSQL 17, sin puertos publicados.
+0. `certs`: genera una CA interna y el certificado de `db` si no existen.
+1. `db`: PostgreSQL 17 con TLS obligatorio, sin puertos publicados.
 2. `migrate`: el mismo binario con el subcomando `migrate`. Aplica las migraciones y termina.
 3. `neoid`: el servidor. Solo arranca si las migraciones terminaron con éxito.
 4. `proxy`: Caddy, que publica 80 y 443.
@@ -70,9 +71,22 @@ Nada sensible se versiona. `scripts/dev-secrets.sh` genera una vez. El directori
 
 | Fichero | Contenido |
 |---|---|
-| `deploy/secrets/db_password` | Contraseña de PostgreSQL |
-| `deploy/secrets/database_url` | `postgres://neoid:...@db:5432/neoid` |
+| `deploy/secrets/bootstrap_password` | Contraseña del rol de bootstrap (solo init) |
+| `deploy/secrets/owner_password` | Contraseña de `neoid_owner` (DDL y migraciones) |
+| `deploy/secrets/app_password` | Contraseña de `neoid_app` (DML del servidor) |
+| `deploy/secrets/database_url` | URL de la aplicación con `sslmode=verify-full` |
+| `deploy/secrets/migration_database_url` | URL del owner para `migrate` |
 | `deploy/secrets/master_key` | 32 bytes aleatorios en base64 |
+
+### Roles de base de datos
+
+La aplicación nunca usa el rol de bootstrap. `neoid_owner` es dueño de la base y del esquema y ejecuta las migraciones; `neoid_app` solo tiene `SELECT`, `INSERT`, `UPDATE` y `DELETE` sobre las tablas y `USAGE`/`SELECT` sobre secuencias. No puede crear, alterar ni borrar objetos. Los privilegios por defecto se aplican a las tablas que creen las migraciones futuras.
+
+Los roles se crean al inicializar un volumen vacío. Si actualizas una instalación anterior, recrea el volumen (`docker compose down -v`) antes de arrancar.
+
+### TLS interno
+
+`certs` genera una CA propia y un certificado con `SAN=DNS:db`. PostgreSQL arranca con `ssl=on` y la aplicación exige `sslmode=verify-full` con `sslrootcert=/certs/ca.crt`; en producción la configuración rechaza cualquier URL sin `verify-full` o `verify-ca`. Los certificados viven en el volumen `neoid_db-certs` y no se versionan.
 
 Compose los monta como secretos en `/run/secrets/` y la aplicación los lee mediante las variables `NEOID_DATABASE_URL_FILE` y `NEOID_MASTER_KEY_FILE`. Cualquier variable `NEOID_*` admite el sufijo `_FILE`, también en systemd con `LoadCredential`.
 
@@ -83,13 +97,14 @@ En producción, rota el `master_key` solo con un procedimiento que recifre los d
 | Volumen | Contenido | Copia de seguridad |
 |---|---|---|
 | `neoid_db-data` | Datos de PostgreSQL | Obligatoria |
+| `neoid_db-certs` | CA y certificado del servidor | Recomendada |
 | `neoid_caddy-data` | Certificados y clave de la CA | Recomendada |
 | `neoid_caddy-config` | Estado de Caddy | No |
 
 Copia de seguridad:
 
 ```bash
-docker compose exec -T db pg_dump -U neoid -Fc neoid > neoid-$(date +%F).dump
+docker compose exec -T db pg_dump -U neoid_owner -Fc neoid > neoid-$(date +%F).dump
 ```
 
 Restauración sobre una base vacía:
@@ -168,7 +183,8 @@ Las etiquetas nunca contienen identificadores de usuario, tenant, cliente ni IP:
 
 | Síntoma | Causa habitual |
 |---|---|
-| `neoid` reinicia en bucle | `docker compose logs migrate`: migración fallida o `database_url` mal formado |
+| `neoid` reinicia en bucle | `docker compose logs migrate`: migración fallida, `database_url` mal formado o certificado no válido |
+| `permission denied for schema public` | El volumen se creó con el esquema anterior sin roles; `docker compose down -v` y volver a arrancar |
 | `/readyz` responde 500 | PostgreSQL no está healthy o hay una migración fallida |
 | Caddy no obtiene certificado | DNS sin apuntar al host, puertos 80/443 cerrados o dominio duplicado |
 | `permission denied` al leer un secreto | Fichero sin permisos de lectura para el usuario 65532 |
