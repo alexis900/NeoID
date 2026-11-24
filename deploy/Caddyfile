@@ -24,5 +24,11 @@
 	@metrics path /metrics
 	respond @metrics 404
 
+	handle_path /app/* {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
 	reverse_proxy neoid:8080
 }
