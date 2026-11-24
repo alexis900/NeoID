@@ -82,6 +82,9 @@ mod tests {
         assert!(rendered.contains("neoid_http_requests_total 2"));
         assert!(rendered.contains("neoid_http_server_errors_total 1"));
         assert!(rendered.contains("neoid_readiness_failures_total 1"));
-        assert!(rendered.contains("neoid_build_info{version=\"0.0.1\"} 1"));
+        assert!(rendered.contains(&format!(
+            "neoid_build_info{{version=\"{}\"}} 1",
+            env!("CARGO_PKG_VERSION")
+        )));
     }
 }
