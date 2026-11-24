@@ -6,7 +6,7 @@ Lee este documento antes de proponer o implementar cambios. La documentación de
 
 ## Estado actual
 
-**M2 completado (0.0.1).** Existen identidades globales, emails verificados, organizaciones, membresías, invitaciones, `TenantScope` con auditoría de denegaciones y una consola web sobre NeoUI 0.1. M3 introduce autenticación, sesiones y recuperación.
+**M3 completado (0.2.0).** Existen identidades globales, organizaciones, membresías, `TenantScope` auditado, autenticación Argon2id, sesiones con revocación y rotación, recuperación por email, throttle y consola con login.
 
 ## Reglas permanentes
 
