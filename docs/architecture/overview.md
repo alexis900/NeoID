@@ -27,9 +27,9 @@ El detalle de responsabilidades y dependencias está en [modules.md](modules.md)
 
 | Módulo | Responsabilidad |
 |---|---|
-| `core` | Tipos base, errores, configuración, secretos, `TenantScope`, auditoría como trait |
+| `core` | Tipos base, errores, configuración, secretos, auditoría como trait |
 | `identity` | Identidad global, emails, credenciales, factores |
-| `organizations` | Organizaciones, membresías, invitaciones |
+| `organizations` | Organizaciones, membresías, invitaciones, `TenantScope` |
 | `groups` | Grupos y composición |
 | `authn` | Login, sesiones, recuperación, throttle, MFA |
 | `authz` | Permisos, roles y evaluación |

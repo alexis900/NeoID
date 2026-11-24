@@ -5,7 +5,7 @@ El backend es un monolito modular: un binario, varios crates, límites verificad
 ## Dirección de dependencias
 
 ```text
-core            Tipos base, errores, config, secretos, TenantScope, AuditSink
+core            Tipos base, errores, config, secretos, AuditSink
 │
 ├── identity         Identidad global, emails, credenciales, factores
 ├── organizations    Organizaciones, membresías, invitaciones
@@ -27,7 +27,6 @@ Una flecha significa «puede depender de». Las dependencias no declaradas está
 
 - Identificadores tipados, tiempo, paginación, errores de dominio.
 - Configuración validada y secretos.
-- `TenantScope`: organización + membresía + permisos efectivos.
 - Trait `AuditSink` y tipos de evento.
 - Utilidades de hash, tokens opacos y comparación constante.
 - **No depende de** `axum`, `sqlx` ni de ningún dominio.
@@ -86,6 +85,12 @@ Una flecha significa «puede depender de». Las dependencias no declaradas está
 - **Posee:** `audit_events`.
 - Implementa `AuditSink`; el resto de módulos no inserta directamente.
 
+### `organizations`
+
+- Organizaciones, membresías e invitaciones.
+- `TenantScope`: organización activa, construible solo tras resolver una membresía activa.
+- Auditoría de denegaciones de ámbito.
+
 ### `api`
 
 - Routers Axum, DTOs, validación de entrada, middleware.
@@ -116,9 +121,9 @@ Una flecha significa «puede depender de». Las dependencias no declaradas está
 
 | Módulo | Tests mínimos |
 |---|---|
-| `core` | TenantScope, configuración, tokens opacos |
+| `core` | Configuración, tokens opacos |
 | `identity` | Normalización de email, unicidad, verificación |
-| `organizations` | Invitaciones, membresías, aislamiento |
+| `organizations` | Invitaciones, membresías, `TenantScope`, aislamiento |
 | `groups` | Coherencia de organización en composición |
 | `authn` | Contraseña, sesión, throttle, TOTP, replay |
 | `authz` | Matriz rol × permiso, no amplificación, último owner |
