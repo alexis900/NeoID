@@ -47,7 +47,12 @@ impl PasswordPolicy {
     }
 
     /// Validates a candidate against length, denylist and personal data.
-    pub fn validate(&self, password: &str, email: &str, display_name: &str) -> Result<(), &'static str> {
+    pub fn validate(
+        &self,
+        password: &str,
+        email: &str,
+        display_name: &str,
+    ) -> Result<(), &'static str> {
         let length = password.chars().count();
         if length < usize::from(self.min_length) {
             return Err("password is too short");
@@ -101,17 +106,12 @@ pub fn verify(phc: &str, password: &str) -> bool {
 /// Rehashes when the stored parameters differ from the current ones.
 pub fn rehash_if_needed(phc: &str, password: &str) -> Option<String> {
     let parsed = PasswordHash::new(phc).ok()?;
-    let current = argon2();
-    let params = parsed.params;
+    let params = Params::try_from(&parsed).ok()?;
     let same = params.m_cost() == 19_456
         && params.t_cost() == 2
         && params.p_cost() == 1
-        && parsed.algorithm == current.algorithm;
-    if same {
-        None
-    } else {
-        hash(password).ok()
-    }
+        && parsed.algorithm == Algorithm::Argon2id.into();
+    if same { None } else { hash(password).ok() }
 }
 
 #[cfg(test)]
@@ -131,12 +131,16 @@ mod tests {
         let policy = PasswordPolicy::default();
         assert!(policy.validate("short", "a@b.test", "").is_err());
         assert!(policy.validate("password", "a@b.test", "").is_err());
-        assert!(policy
-            .validate("adas-secret-value", "ada@example.com", "Ada")
-            .is_err());
-        assert!(policy
-            .validate("correct horse battery staple", "ada@example.com", "Ada")
-            .is_ok());
+        assert!(
+            policy
+                .validate("adas-secret-value", "ada@example.com", "Ada")
+                .is_err()
+        );
+        assert!(
+            policy
+                .validate("correct horse battery staple", "ada@example.com", "Ada")
+                .is_ok()
+        );
     }
 
     #[test]

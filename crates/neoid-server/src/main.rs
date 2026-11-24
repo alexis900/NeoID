@@ -50,7 +50,8 @@ async fn serve() -> Result<()> {
     telemetry::init();
     let config = load_config()?;
     let pool = db::connect(&config).await?;
-    let state = AppState::new(pool, config.metrics.enabled);
+    let state = AppState::new(pool, config.metrics.enabled)
+        .with_cookie_secure(config.security.cookie_secure);
     let app = router(state);
 
     let listener = tokio::net::TcpListener::bind(config.listen)

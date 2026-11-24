@@ -15,6 +15,7 @@ axum = "0.8"
 base64 = "0.22"
 neoid-api = { path = "crates/neoid-api" }
 neoid-audit = { path = "crates/neoid-audit" }
+neoid-authn = { path = "crates/neoid-authn" }
 neoid-core = { path = "crates/neoid-core" }
 neoid-identity = { path = "crates/neoid-identity" }
 neoid-organizations = { path = "crates/neoid-organizations" }

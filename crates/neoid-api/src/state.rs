@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use sqlx::PgPool;
 
+use neoid_authn::{AuthnService, SessionConfig, ThrottleConfig};
 use neoid_identity::DiscardingMailer;
 use neoid_organizations::MembershipService;
 
@@ -16,6 +17,8 @@ pub struct AppState {
     metrics: Arc<Metrics>,
     metrics_enabled: bool,
     memberships: MembershipService,
+    auth: AuthnService,
+    cookie_secure: bool,
 }
 
 impl AppState {
@@ -23,11 +26,19 @@ impl AppState {
     #[must_use]
     pub fn new(pool: PgPool, metrics_enabled: bool) -> Self {
         let memberships = MembershipService::new(pool.clone(), Arc::new(DiscardingMailer));
+        let auth = AuthnService::new(
+            pool.clone(),
+            Arc::new(DiscardingMailer),
+            SessionConfig::default(),
+            ThrottleConfig::default(),
+        );
         Self {
             pool,
             metrics: Arc::new(Metrics::default()),
             metrics_enabled,
             memberships,
+            auth,
+            cookie_secure: false,
         }
     }
 
@@ -47,6 +58,25 @@ impl AppState {
     #[must_use]
     pub fn memberships(&self) -> &MembershipService {
         &self.memberships
+    }
+
+    /// Enables `Secure` cookies and the `__Host-` prefix.
+    #[must_use]
+    pub fn with_cookie_secure(mut self, secure: bool) -> Self {
+        self.cookie_secure = secure;
+        self
+    }
+
+    /// Authentication service.
+    #[must_use]
+    pub fn auth(&self) -> &AuthnService {
+        &self.auth
+    }
+
+    /// Whether cookies must be `Secure`.
+    #[must_use]
+    pub fn cookie_secure(&self) -> bool {
+        self.cookie_secure
     }
 
     /// Whether `/metrics` is exposed.

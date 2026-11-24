@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use neoid_identity::email::EmailAddress;
-use neoid_identity::mailer::{DiscardingMailer, Mailer};
+use neoid_identity::mailer::{DiscardingMailer, Mailer, MailerError};
 use neoid_identity::token::{self, PlainToken};
 use neoid_organizations::{MembershipError, MembershipService};
 use sqlx::{PgPool, Row as _};
@@ -46,6 +46,9 @@ pub enum AuthnError {
     /// Randomness failed.
     #[error(transparent)]
     Token(#[from] token::TokenError),
+    /// Email delivery failed.
+    #[error(transparent)]
+    Mailer(#[from] MailerError),
     /// PostgreSQL failed.
     #[error(transparent)]
     Database(#[from] sqlx::Error),
@@ -82,8 +85,7 @@ impl AuthnService {
         throttle: ThrottleConfig,
     ) -> Self {
         let dummy_hash = password::hash("dummy-password-for-timing").expect("dummy hash");
-        let membership =
-            MembershipService::new(pool.clone(), Arc::new(DiscardingMailer));
+        let membership = MembershipService::new(pool.clone(), Arc::new(DiscardingMailer));
         Self {
             pool: pool.clone(),
             sessions: SessionService::new(pool, sessions),
@@ -128,7 +130,6 @@ impl AuthnService {
         };
 
         let identity_id: Uuid = row.try_get("id")?;
-        let display_name: String = row.try_get("display_name")?;
         let status: String = row.try_get("status")?;
         let stored: Option<String> = row.try_get("password_hash")?;
         let Some(stored) = stored else {
@@ -158,14 +159,8 @@ impl AuthnService {
         }
 
         self.throttle.record_success(account);
-        let token = self
-            .sessions
-            .create(identity_id, ip, None)
-            .await?;
-        Ok(Login {
-            token,
-            identity_id,
-        })
+        let token = self.sessions.create(identity_id, ip, None).await?;
+        Ok(Login { token, identity_id })
     }
 
     /// Revokes the session behind a token.
@@ -183,10 +178,7 @@ impl AuthnService {
     }
 
     /// Validates a session token.
-    pub async fn session(
-        &self,
-        token: &str,
-    ) -> Result<crate::session::SessionContext, AuthnError> {
+    pub async fn session(&self, token: &str) -> Result<crate::session::SessionContext, AuthnError> {
         Ok(self.sessions.validate(token).await?)
     }
 
@@ -272,7 +264,8 @@ impl AuthnService {
         PasswordPolicy::default()
             .validate(new_password, &email, &display_name)
             .map_err(AuthnError::WeakPassword)?;
-        let phc = password::hash(new_password).map_err(|_| AuthnError::WeakPassword("hash failed"))?;
+        let phc =
+            password::hash(new_password).map_err(|_| AuthnError::WeakPassword("hash failed"))?;
 
         sqlx::query(
             "INSERT INTO password_credentials (identity_id, password_hash)

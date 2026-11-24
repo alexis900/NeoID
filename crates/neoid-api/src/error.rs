@@ -27,6 +27,9 @@ pub enum ApiError {
     /// The request conflicts with current state.
     #[error("{0}")]
     Conflict(String),
+    /// Too many attempts; retry after the given seconds.
+    #[error("too many requests")]
+    TooMany(u64),
     /// An unexpected failure. The detail is logged, never returned.
     #[error("internal error")]
     Internal(#[source] anyhow::Error),
@@ -40,6 +43,7 @@ impl ApiError {
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Conflict(_) => StatusCode::CONFLICT,
+            Self::TooMany(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -52,6 +56,7 @@ impl ApiError {
             Self::Forbidden => ("urn:neoid:forbidden", "Forbidden"),
             Self::Validation(_) => ("urn:neoid:validation", "Invalid request"),
             Self::Conflict(_) => ("urn:neoid:conflict", "Conflict"),
+            Self::TooMany(_) => ("urn:neoid:rate-limited", "Too many requests"),
             Self::Internal(_) => ("urn:neoid:internal", "Internal error"),
         };
         let problem = ProblemDetails::new(kind, title, status.as_u16());
@@ -60,6 +65,7 @@ impl ApiError {
                 problem.with_detail(detail.clone())
             }
             Self::NotFound | Self::Unauthorized | Self::Forbidden => problem,
+            Self::TooMany(_) => problem.with_detail("Try again later."),
             Self::Internal(_) => problem.with_detail("The request could not be completed."),
         }
     }

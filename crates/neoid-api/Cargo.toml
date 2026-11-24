@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+neoid-authn.workspace = true
 neoid-core.workspace = true
 neoid-identity.workspace = true
 neoid-organizations.workspace = true
