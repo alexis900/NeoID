@@ -33,6 +33,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - `TenantScope` no falsificable, extraído de la ruta y la identidad, con 404 uniforme y auditoría de cada denegación.
 - Resolución y cambio de organización activa limitados a membresías `active`.
 - Eventos de auditoría mínimos en `audit_events`, sin tokens ni PII.
+- Endpoints de miembros e invitaciones bajo `/v1/organizations/{id}` protegidos por `TenantScope`.
 - Imagen distroless sin shell, usuario `nonroot` y raíz de solo lectura.
 - Compose con PostgreSQL sin puertos públicos, servicio de migración previo, Caddy con TLS automático y secretos por fichero.
 - Variables `NEOID_*_FILE` para leer configuración y secretos desde ficheros (Docker secrets, systemd `LoadCredential`).

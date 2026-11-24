@@ -70,6 +70,28 @@ impl MembershipStatus {
     }
 }
 
+/// A member as shown in the console.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    /// Identity behind the membership.
+    pub identity_id: Uuid,
+    /// Display name from the identity.
+    pub display_name: String,
+    /// Primary email.
+    pub email: String,
+    /// Current status.
+    pub status: MembershipStatus,
+}
+
+/// A live invitation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingInvitation {
+    /// Invitation id.
+    pub id: Uuid,
+    /// Invited address.
+    pub email: String,
+}
+
 /// Membership failures.
 #[derive(Debug, thiserror::Error)]
 pub enum MembershipError {
@@ -378,6 +400,65 @@ impl MembershipService {
             tracing::error!(%error, "cannot record switch denial");
         }
         Err(MembershipError::NotAMember)
+    }
+
+    /// Lists members of the scoped organization.
+    pub async fn list_members(&self, scope: &TenantScope) -> Result<Vec<Member>, MembershipError> {
+        let rows = sqlx::query(
+            "SELECT m.identity_id, i.display_name, e.email, m.status
+               FROM memberships m
+               JOIN identities i ON i.id = m.identity_id
+               JOIN identity_emails e
+                 ON e.identity_id = i.id AND e.is_primary
+              WHERE m.organization_id = $1
+              ORDER BY m.joined_at NULLS LAST, e.email",
+        )
+        .bind(scope.organization_id())
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(|row| {
+                let status: String = row.try_get("status")?;
+                Ok(Member {
+                    identity_id: row.try_get("identity_id")?,
+                    display_name: row.try_get("display_name")?,
+                    email: row.try_get("email")?,
+                    status: MembershipStatus::parse(&status).ok_or(sqlx::Error::Protocol(
+                        "unknown membership status".to_owned(),
+                    ))?,
+                })
+            })
+            .collect()
+    }
+
+    /// Lists live invitations of the scoped organization.
+    pub async fn list_pending_invitations(
+        &self,
+        scope: &TenantScope,
+    ) -> Result<Vec<PendingInvitation>, MembershipError> {
+        let rows = sqlx::query(
+            "SELECT id, email
+               FROM organization_invitations
+              WHERE organization_id = $1
+                AND accepted_at IS NULL
+                AND revoked_at IS NULL
+                AND expires_at > now()
+              ORDER BY created_at DESC",
+        )
+        .bind(scope.organization_id())
+        .fetch_all(&self.pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                Ok(PendingInvitation {
+                    id: row.try_get("id")?,
+                    email: row.try_get("email")?,
+                })
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?)
     }
 
     /// Lists active organization ids for an identity, ordered by join date.

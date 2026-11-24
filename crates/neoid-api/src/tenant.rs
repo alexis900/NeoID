@@ -1,5 +1,7 @@
 //! Tenant scope extraction from the request path and the authenticated identity.
 
+use std::collections::HashMap;
+
 use axum::extract::{FromRequestParts, Path};
 use axum::http::request::Parts;
 use uuid::Uuid;
@@ -15,6 +17,21 @@ use crate::state::AppState;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CurrentIdentity(pub Uuid);
 
+impl FromRequestParts<AppState> for CurrentIdentity {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        parts
+            .extensions
+            .get::<Self>()
+            .copied()
+            .ok_or(ApiError::Unauthorized)
+    }
+}
+
 impl FromRequestParts<AppState> for neoid_organizations::TenantScope {
     type Rejection = ApiError;
 
@@ -28,11 +45,14 @@ impl FromRequestParts<AppState> for neoid_organizations::TenantScope {
             .copied()
             .ok_or(ApiError::Unauthorized)?;
 
-        let Path(raw_organization_id) = Path::<String>::from_request_parts(parts, state)
+        let Path(parameters) = Path::<HashMap<String, String>>::from_request_parts(parts, state)
             .await
             .map_err(|_| ApiError::NotFound)?;
+        let raw_organization_id = parameters
+            .get("organization_id")
+            .ok_or(ApiError::NotFound)?;
         let organization_id =
-            Uuid::parse_str(&raw_organization_id).map_err(|_| ApiError::NotFound)?;
+            Uuid::parse_str(raw_organization_id).map_err(|_| ApiError::NotFound)?;
 
         let request_id = parts
             .headers
