@@ -28,6 +28,7 @@ async fn run() -> Result<()> {
     match command.as_str() {
         "serve" => serve().await,
         "migrate" => migrate().await,
+        "cleanup" => cleanup().await,
         "healthcheck" => healthcheck::run(),
         "openapi" => {
             println!(
@@ -75,6 +76,22 @@ async fn migrate() -> Result<()> {
     let pool = db::connect(&config).await?;
     db::migrate(&pool).await?;
     tracing::info!("migrations applied");
+    Ok(())
+}
+
+async fn cleanup() -> Result<()> {
+    telemetry::init();
+    let config = load_config()?;
+    let pool = db::connect(&config).await?;
+    let result = sqlx::query(
+        "DELETE FROM email_tokens
+          WHERE (used_at IS NOT NULL AND used_at < now() - interval '7 days')
+             OR expires_at < now() - interval '7 days'",
+    )
+    .execute(&pool)
+    .await
+    .context("cannot purge old email tokens")?;
+    tracing::info!(deleted = result.rows_affected(), "cleanup finished");
     Ok(())
 }
 

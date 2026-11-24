@@ -56,6 +56,7 @@ Con PostgreSQL en marcha y un `neoid.toml` válido:
 
 ```bash
 cargo run -p neoid-server -- migrate
+cargo run -p neoid-server -- cleanup
 cargo run -p neoid-server -- serve
 ```
 
