@@ -1,6 +1,6 @@
 //! Tenant scope extraction from the request path and the authenticated identity.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use axum::extract::{FromRequestParts, Path};
 use axum::http::request::Parts;
@@ -45,7 +45,7 @@ impl FromRequestParts<AppState> for neoid_organizations::TenantScope {
             .copied()
             .ok_or(ApiError::Unauthorized)?;
 
-        let Path(parameters) = Path::<HashMap<String, String>>::from_request_parts(parts, state)
+        let Path(parameters) = Path::<BTreeMap<String, String>>::from_request_parts(parts, state)
             .await
             .map_err(|_| ApiError::NotFound)?;
         let raw_organization_id = parameters
