@@ -11,6 +11,7 @@ const axe = require('axe-core');
 
 let server;
 let App;
+let LoginScreen;
 let MembersSection;
 let mockClient;
 
@@ -21,7 +22,7 @@ before(async () => {
     server: { middlewareMode: true },
     appType: 'custom',
   });
-  ({ App } = await server.ssrLoadModule('./src/App.tsx'));
+  ({ App, LoginScreen } = await server.ssrLoadModule('./src/App.tsx'));
   ({ MembersSection } = await server.ssrLoadModule('./src/App.tsx'));
   ({ mockClient } = await server.ssrLoadModule('./src/api/mock.ts'));
 });
@@ -66,6 +67,18 @@ describe('members states', () => {
     assert.match(html, /ada@acme.test/);
     assert.match(html, /Activo/);
     assert.match(html, /Invitado/);
+  });
+});
+
+describe('login', () => {
+  it('renders a generic login form without provider details', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(LoginScreen, { client: mockClient, onAuthenticated() {} }),
+    );
+    assert.match(html, /Iniciar sesión/);
+    assert.match(html, /Correo electrónico/);
+    assert.match(html, /Contraseña/);
+    assert.match(html, /He olvidado mi contraseña/);
   });
 });
 

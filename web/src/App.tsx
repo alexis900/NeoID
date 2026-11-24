@@ -24,6 +24,7 @@ import {
 import type { TableColumn } from '@neoui/react';
 import type {
   ApiClient,
+  AuthSession,
   Invitation,
   Member,
   MemberStatus,
@@ -98,6 +99,113 @@ export function MembersSection({
     return <EmptyState title="Sin miembros" description="Invita a la primera persona de esta organización." />;
   }
   return <Table rows={members} columns={columns} getRowId={(member) => member.id} caption="Miembros" />;
+}
+
+export function LoginScreen({
+  client,
+  onAuthenticated,
+}: {
+  client: ApiClient;
+  onAuthenticated: () => void;
+}) {
+  const [mode, setMode] = useState<'login' | 'reset'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [token, setToken] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  async function submit() {
+    setPending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (mode === 'login') {
+        await client.login(email.trim(), password);
+        onAuthenticated();
+      } else if (token.trim() === '') {
+        await client.requestPasswordReset(email.trim());
+        setNotice('Si la cuenta existe, recibirás un enlace de recuperación.');
+      } else {
+        await client.confirmPasswordReset(token.trim(), password);
+        setNotice('Contraseña actualizada. Ya puedes iniciar sesión.');
+        setToken('');
+        setMode('login');
+      }
+    } catch {
+      setError('No se pudo completar la operación. Revisa los datos e inténtalo de nuevo.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <main id="neo-main" className="neo-auth">
+      <h1>{mode === 'login' ? 'Iniciar sesión' : 'Recuperar cuenta'}</h1>
+      <p>Accede a la consola de NeoID con tu cuenta.</p>
+      {error ? <Alert tone="error" title="Error">{error}</Alert> : null}
+      {notice ? <Alert tone="success" title="Hecho">{notice}</Alert> : null}
+      <Stack gap={4}>
+        <TextField
+          label="Correo electrónico"
+          type="email"
+          required
+          value={email}
+          onChange={(event) => setEmail(event.currentTarget.value)}
+        />
+        {mode === 'reset' ? (
+          <TextField
+            label="Token de recuperación"
+            hint="Déjalo vacío para solicitar uno nuevo."
+            value={token}
+            onChange={(event) => setToken(event.currentTarget.value)}
+          />
+        ) : null}
+        <TextField
+          label="Contraseña"
+          type="password"
+          required={mode === 'login' || token.trim() !== ''}
+          value={password}
+          onChange={(event) => setPassword(event.currentTarget.value)}
+        />
+        <Button loading={pending} loadingLabel="Enviando" onClick={submit}>
+          {mode === 'login' ? 'Entrar' : 'Continuar'}
+        </Button>
+        <Button variant="tertiary" onClick={() => setMode(mode === 'login' ? 'reset' : 'login')}>
+          {mode === 'login' ? 'He olvidado mi contraseña' : 'Volver al inicio de sesión'}
+        </Button>
+      </Stack>
+    </main>
+  );
+}
+
+function Gate({ client }: { client: ApiClient }) {
+  const [session, setSession] = useState<AuthSession | null | undefined>(undefined);
+
+  useEffect(() => {
+    let active = true;
+    client
+      .currentSession()
+      .then((result) => active && setSession(result))
+      .catch(() => active && setSession(null));
+    return () => {
+      active = false;
+    };
+  }, [client]);
+
+  if (session === undefined) return <LoadingState label="Comprobando sesión" />;
+  if (session === null) {
+    return (
+      <LoginScreen
+        client={client}
+        onAuthenticated={() => {
+          client.currentSession().then(setSession).catch(() => setSession(null));
+        }}
+      />
+    );
+  }
+  return <Shell client={client} />;
 }
 
 function Shell({ client }: { client: ApiClient }) {
@@ -194,7 +302,13 @@ function Shell({ client }: { client: ApiClient }) {
             breadcrumb={<span>NeoID</span>}
             user={
               <Menu label="AL" triggerLabel="Cuenta de usuario">
-                <MenuItem>Cerrar sesión</MenuItem>
+                <MenuItem
+                  onSelect={() => {
+                    client.logout().finally(() => window.location.reload());
+                  }}
+                >
+                  Cerrar sesión
+                </MenuItem>
               </Menu>
             }
           />
@@ -265,7 +379,7 @@ function Shell({ client }: { client: ApiClient }) {
 export function App({ client }: { client: ApiClient }) {
   return (
     <ToastProvider regionLabel="Notificaciones" closeLabel="Cerrar notificación">
-      <Shell client={client} />
+      <Gate client={client} />
     </ToastProvider>
   );
 }

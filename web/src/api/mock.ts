@@ -23,6 +23,21 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Deterministic in-memory adapter used until the API is wired. */
 export const mockClient: ApiClient = {
+  async currentSession() {
+    return { identityId: 'demo-identity', organizationId: 'org-acme' };
+  },
+  async login() {
+    return;
+  },
+  async logout() {
+    return;
+  },
+  async requestPasswordReset() {
+    return;
+  },
+  async confirmPasswordReset() {
+    return;
+  },
   async listOrganizations() {
     return organizations;
   },
