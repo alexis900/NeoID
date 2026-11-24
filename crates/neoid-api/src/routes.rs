@@ -7,7 +7,7 @@ use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get};
+use axum::routing::{delete, get, post};
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::request_id::{PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::timeout::TimeoutLayer;
@@ -27,6 +27,25 @@ pub fn router(state: AppState) -> Router {
         .route("/readyz", get(ready))
         .route("/metrics", get(metrics))
         .route("/openapi.json", get(openapi))
+        .route("/v1/auth/login", post(crate::auth::login))
+        .route("/v1/auth/logout", post(crate::auth::logout))
+        .route("/v1/auth/session", get(crate::auth::current))
+        .route(
+            "/v1/auth/password-reset/request",
+            post(crate::auth::request_reset),
+        )
+        .route(
+            "/v1/auth/password-reset/confirm",
+            post(crate::auth::confirm_reset),
+        )
+        .route(
+            "/v1/auth/organization",
+            post(crate::auth::switch_organization),
+        )
+        .route(
+            "/v1/auth/sessions/revoke-all",
+            post(crate::auth::revoke_all),
+        )
         .route(
             "/v1/organizations/{organization_id}/members",
             get(crate::members::list_members),

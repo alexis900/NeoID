@@ -39,11 +39,17 @@ impl FromRequestParts<AppState> for neoid_organizations::TenantScope {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let identity = parts
-            .extensions
-            .get::<CurrentIdentity>()
-            .copied()
-            .ok_or(ApiError::Unauthorized)?;
+        let identity = if let Some(identity) = parts.extensions.get::<CurrentIdentity>().copied() {
+            identity
+        } else {
+            let token = crate::auth::session_token(&parts.headers).ok_or(ApiError::Unauthorized)?;
+            let session = state
+                .auth()
+                .session(&token)
+                .await
+                .map_err(|_| ApiError::Unauthorized)?;
+            CurrentIdentity(session.identity_id)
+        };
 
         let Path(parameters) = Path::<BTreeMap<String, String>>::from_request_parts(parts, state)
             .await

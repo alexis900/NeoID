@@ -62,10 +62,10 @@ impl Throttle {
     pub fn check(&self, account: &str, ip: &str, now: Instant) -> Result<(), Duration> {
         let entries = self.entries.lock().expect("throttle lock");
         for key in [Self::key("a", account), Self::key("i", ip)] {
-            if let Some(until) = entries.get(&key).and_then(|entry| entry.locked_until) {
-                if until > now {
-                    return Err(until - now);
-                }
+            if let Some(until) = entries.get(&key).and_then(|entry| entry.locked_until)
+                && until > now
+            {
+                return Err(until - now);
             }
         }
         Ok(())
@@ -74,8 +74,18 @@ impl Throttle {
     /// Records a failed attempt and possibly locks a key.
     pub fn record_failure(&self, account: &str, ip: &str, now: Instant) {
         let mut entries = self.entries.lock().expect("throttle lock");
-        self.bump(&mut entries, &Self::key("a", account), self.config.account_threshold, now);
-        self.bump(&mut entries, &Self::key("i", ip), self.config.ip_threshold, now);
+        self.bump(
+            &mut entries,
+            &Self::key("a", account),
+            self.config.account_threshold,
+            now,
+        );
+        self.bump(
+            &mut entries,
+            &Self::key("i", ip),
+            self.config.ip_threshold,
+            now,
+        );
     }
 
     /// Clears account failures after a successful login.

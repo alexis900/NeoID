@@ -36,6 +36,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Endpoints de miembros e invitaciones bajo `/v1/organizations/{id}` protegidos por `TenantScope`.
 - Consola web en `web/` sobre NeoUI 0.1 fijado por submódulo, con adaptador en memoria, axe y job de CI opcional.
 - Node 24 en CI y en la consola.
+- Argon2id, política de contraseñas y rehash transparente.
+- Sesiones de 256 bits con cookie `HttpOnly`, idle 30 min, absoluta 12 h, rotación y revocación inmediata.
+- Login, logout, recuperación de contraseña y cambio de organización con token rotado.
+- Throttle por cuenta/IP con backoff exponencial y errores indistinguibles para usuarios inexistentes.
 - Imagen distroless sin shell, usuario `nonroot` y raíz de solo lectura.
 - Compose con PostgreSQL sin puertos públicos, servicio de migración previo, Caddy con TLS automático y secretos por fichero.
 - Variables `NEOID_*_FILE` para leer configuración y secretos desde ficheros (Docker secrets, systemd `LoadCredential`).

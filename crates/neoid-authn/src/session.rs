@@ -188,8 +188,7 @@ impl SessionService {
     /// Rotates the token while preserving the session and its organization.
     pub async fn rotate(&self, token: &str) -> Result<SessionToken, SessionError> {
         let context = self.validate(token).await?;
-        self.rotate_context(context, context.organization_id)
-            .await
+        self.rotate_context(context, context.organization_id).await
     }
 
     /// Rotates the token and sets the active organization.
