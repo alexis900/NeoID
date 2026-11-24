@@ -66,6 +66,7 @@ services:
       - db-data:/var/lib/postgresql/data
       - db-certs:/certs:ro
       - ./deploy/db/init/01-roles.sh:/docker-entrypoint-initdb.d/01-roles.sh:ro
+      - ./deploy/db/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
     command:
       - postgres
       - -c
@@ -74,6 +75,8 @@ services:
       - ssl_cert_file=/certs/server.crt
       - -c
       - ssl_key_file=/certs/server.key
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
     networks:
       - internal
     # Deliberately no published ports: only the app reaches PostgreSQL.
