@@ -13,6 +13,7 @@ use tower_http::request_id::{PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::timeout::TimeoutLayer;
 
 use crate::error::ApiError;
+use crate::problem::ProblemDetails;
 use crate::request_id::{MakeRequestIdV7, REQUEST_ID_HEADER};
 use crate::state::AppState;
 
@@ -25,6 +26,7 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(health))
         .route("/readyz", get(ready))
         .route("/metrics", get(metrics))
+        .route("/openapi.json", get(openapi))
         .fallback(not_found)
         .layer(PropagateRequestIdLayer::new(REQUEST_ID_HEADER))
         .layer(middleware::from_fn_with_state(state.clone(), track_metrics))
@@ -37,11 +39,26 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-async fn health() -> (StatusCode, &'static str) {
+#[utoipa::path(
+    get,
+    path = "/healthz",
+    tag = "operations",
+    responses((status = 200, description = "The process is alive", body = String))
+)]
+pub(crate) async fn health() -> (StatusCode, &'static str) {
     (StatusCode::OK, "ok")
 }
 
-async fn ready(State(state): State<AppState>) -> Response {
+#[utoipa::path(
+    get,
+    path = "/readyz",
+    tag = "operations",
+    responses(
+        (status = 200, description = "PostgreSQL is reachable and migrations are applied", body = String),
+        (status = 500, description = "The instance cannot serve traffic yet", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn ready(State(state): State<AppState>) -> Response {
     let probe = async {
         sqlx::query_scalar::<_, i32>("SELECT 1")
             .fetch_one(state.pool())
@@ -74,7 +91,16 @@ async fn ready(State(state): State<AppState>) -> Response {
     }
 }
 
-async fn metrics(State(state): State<AppState>) -> Response {
+#[utoipa::path(
+    get,
+    path = "/metrics",
+    tag = "operations",
+    responses(
+        (status = 200, description = "Prometheus exposition format", content_type = "text/plain"),
+        (status = 404, description = "Metrics are disabled", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn metrics(State(state): State<AppState>) -> Response {
     if !state.metrics_enabled() {
         return ApiError::NotFound.into_response();
     }
@@ -87,6 +113,18 @@ async fn metrics(State(state): State<AppState>) -> Response {
         state.metrics().render(),
     )
         .into_response()
+}
+
+async fn openapi() -> Response {
+    match crate::openapi::json() {
+        Ok(body) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "application/json")],
+            body,
+        )
+            .into_response(),
+        Err(error) => ApiError::Internal(anyhow::Error::new(error)).into_response(),
+    }
 }
 
 async fn not_found() -> ApiError {

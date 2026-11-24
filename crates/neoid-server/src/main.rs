@@ -29,6 +29,13 @@ async fn run() -> Result<()> {
         "serve" => serve().await,
         "migrate" => migrate().await,
         "healthcheck" => healthcheck::run(),
+        "openapi" => {
+            println!(
+                "{}",
+                neoid_api::openapi::json().context("cannot render OpenAPI")?
+            );
+            Ok(())
+        }
         other => anyhow::bail!("unknown command {other:?}; expected serve, migrate or healthcheck"),
     }
 }

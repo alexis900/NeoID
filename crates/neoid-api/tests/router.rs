@@ -112,6 +112,28 @@ async fn metrics_are_hidden_unless_enabled() {
 }
 
 #[tokio::test]
+async fn serves_the_openapi_document() {
+    let response = router(state(false))
+        .oneshot(
+            Request::get("/openapi.json")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("application/json")
+    );
+    let body = body_of(response).await;
+    assert!(body.contains("\"/healthz\""), "{body}");
+}
+
+#[tokio::test]
 async fn readiness_fails_when_the_database_is_unreachable() {
     let response = router(state(false))
         .oneshot(

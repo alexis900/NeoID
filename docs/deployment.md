@@ -137,6 +137,7 @@ docker compose exec proxy wget -qO- http://neoid:8080/metrics
 | `GET /healthz` | Viveza; no toca la base de datos |
 | `GET /readyz` | Conexión a PostgreSQL y ausencia de migraciones fallidas |
 | `GET /metrics` | Contadores Prometheus (desactivado o bloqueado por defecto) |
+| `GET /openapi.json` | Contrato OpenAPI generado desde los handlers |
 
 Los logs son JSON en stdout. Cada petición emite una línea `request` con `request_id`, método, ruta, estado HTTP y latencia; el mismo identificador viaja en la cabecera `x-request-id`. Un `internal error` incluye el detalle solo en el log; la respuesta al cliente nunca lo expone.
 

@@ -2,6 +2,7 @@
 
 pub mod error;
 pub mod metrics;
+pub mod openapi;
 pub mod problem;
 pub mod request_id;
 pub mod routes;
