@@ -13,7 +13,10 @@ anyhow = "1"
 axum = "0.8"
 base64 = "0.22"
 neoid-api = { path = "crates/neoid-api" }
+neoid-audit = { path = "crates/neoid-audit" }
 neoid-core = { path = "crates/neoid-core" }
+neoid-identity = { path = "crates/neoid-identity" }
+neoid-organizations = { path = "crates/neoid-organizations" }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 getrandom = "0.3"

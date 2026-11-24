@@ -8,6 +8,17 @@
 pub trait Mailer: Send + Sync {
     /// Delivers an email-verification link or token to the address.
     fn send_verification(&self, to: &str, token: &str) -> Result<(), MailerError>;
+
+    /// Delivers an organization invitation. The default implementation does
+    /// nothing so existing mailers stay valid.
+    fn send_invitation(
+        &self,
+        _to: &str,
+        _token: &str,
+        _organization: &str,
+    ) -> Result<(), MailerError> {
+        Ok(())
+    }
 }
 
 /// Delivery failed. The message never contains the token or the address.
