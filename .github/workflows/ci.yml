@@ -43,8 +43,10 @@ jobs:
         with:
           tool: cargo-deny,cargo-audit
       - run: cargo deny check
-      # rsa only enters the lockfile through the disabled sqlx-mysql driver.
-      - run: cargo audit --ignore RUSTSEC-2023-0071
+      # Both crates only enter the lockfile through optional sqlx drivers that
+      # NeoID does not enable (mysql and sqlite); the vulnerable code is never
+      # built. Revisit when sqlx updates the constraints.
+      - run: cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0459
 
   database:
     runs-on: ubuntu-latest
