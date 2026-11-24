@@ -142,6 +142,7 @@ services:
       - "${NEOID_HTTPS_PORT:-443}:443/udp"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web/dist:/srv:ro
       - caddy-data:/data
       - caddy-config:/config
     networks:
