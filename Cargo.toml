@@ -10,6 +10,7 @@ publish = false
 
 [workspace.dependencies]
 anyhow = "1"
+argon2 = { version = "0.5", features = ["std"] }
 axum = "0.8"
 base64 = "0.22"
 neoid-api = { path = "crates/neoid-api" }

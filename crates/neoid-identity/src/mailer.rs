@@ -9,6 +9,12 @@ pub trait Mailer: Send + Sync {
     /// Delivers an email-verification link or token to the address.
     fn send_verification(&self, to: &str, token: &str) -> Result<(), MailerError>;
 
+    /// Delivers a password-reset token. The default implementation does
+    /// nothing so existing mailers stay valid.
+    fn send_password_reset(&self, _to: &str, _token: &str) -> Result<(), MailerError> {
+        Ok(())
+    }
+
     /// Delivers an organization invitation. The default implementation does
     /// nothing so existing mailers stay valid.
     fn send_invitation(
