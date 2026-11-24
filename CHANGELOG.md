@@ -34,6 +34,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Resolución y cambio de organización activa limitados a membresías `active`.
 - Eventos de auditoría mínimos en `audit_events`, sin tokens ni PII.
 - Endpoints de miembros e invitaciones bajo `/v1/organizations/{id}` protegidos por `TenantScope`.
+- Consola web en `web/` sobre NeoUI 0.1 fijado por submódulo, con adaptador en memoria, axe y job de CI opcional.
+- Node 24 en CI y en la consola.
 - Imagen distroless sin shell, usuario `nonroot` y raíz de solo lectura.
 - Compose con PostgreSQL sin puertos públicos, servicio de migración previo, Caddy con TLS automático y secretos por fichero.
 - Variables `NEOID_*_FILE` para leer configuración y secretos desde ficheros (Docker secrets, systemd `LoadCredential`).

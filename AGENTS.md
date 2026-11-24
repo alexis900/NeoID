@@ -6,7 +6,7 @@ Lee este documento antes de proponer o implementar cambios. La documentación de
 
 ## Estado actual
 
-**M1 completado (0.0.1).** Existen el workspace Cargo, la configuración validada, el pool SQLx con migraciones, los endpoints operativos, el contrato OpenAPI sin drift, la imagen distroless y Compose. Todavía no hay endpoints de dominio ni consola web; M2 los introduce.
+**M2 completado (0.0.1).** Existen identidades globales, emails verificados, organizaciones, membresías, invitaciones, `TenantScope` con auditoría de denegaciones y una consola web sobre NeoUI 0.1. M3 introduce autenticación, sesiones y recuperación.
 
 ## Reglas permanentes
 
