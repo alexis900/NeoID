@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 /// Machine-readable error payload returned by every failing API request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct ProblemDetails {
     /// Stable URI identifying the problem type.
     #[serde(rename = "type")]

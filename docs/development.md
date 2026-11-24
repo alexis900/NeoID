@@ -87,6 +87,7 @@ cargo run -p neoid-server -- serve
 | `GET /healthz` | Viveza, sin tocar la base de datos |
 | `GET /readyz` | Conexión y migraciones |
 | `GET /metrics` | Prometheus; solo si `metrics.enabled = true` |
+| `GET /openapi.json` | Contrato OpenAPI; CI lo regenera y falla si hay drift |
 
 ```bash
 curl http://localhost:8080/healthz

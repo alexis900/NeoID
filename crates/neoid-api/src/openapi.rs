@@ -1,0 +1,46 @@
+//! OpenAPI document generated from the handlers.
+//!
+//! `cargo run -p neoid-server -- openapi` prints the document; CI compares it
+//! with the committed copy so the contract cannot drift silently.
+
+use utoipa::OpenApi;
+
+/// The NeoID HTTP contract.
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "NeoID API",
+        description = "Identity and access for the Neo ecosystem. Every error is RFC 9457 application/problem+json.",
+        version = env!("CARGO_PKG_VERSION"),
+        license(name = "Proprietary")
+    ),
+    paths(
+        crate::routes::health,
+        crate::routes::ready,
+        crate::routes::metrics
+    ),
+    components(schemas(crate::problem::ProblemDetails)),
+    tags(
+        (name = "operations", description = "Liveness, readiness and metrics")
+    )
+)]
+pub struct ApiDoc;
+
+/// Serializes the OpenAPI document as pretty JSON.
+pub fn json() -> Result<String, serde_json::Error> {
+    ApiDoc::openapi().to_pretty_json()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::json;
+
+    #[test]
+    fn document_exposes_the_operational_endpoints() {
+        let document = json().expect("serialize");
+        assert!(document.contains("\"/healthz\""));
+        assert!(document.contains("\"/readyz\""));
+        assert!(document.contains("\"/metrics\""));
+        assert!(document.contains("ProblemDetails"));
+    }
+}
