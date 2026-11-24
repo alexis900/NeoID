@@ -1,0 +1,26 @@
+//! Outbound email boundary.
+//!
+//! M2 only needs verification mail. The trait keeps SMTP, queues and tests
+//! interchangeable, and is synchronous so the domain does not depend on a
+//! specific runtime.
+
+/// Sends transactional email.
+pub trait Mailer: Send + Sync {
+    /// Delivers an email-verification link or token to the address.
+    fn send_verification(&self, to: &str, token: &str) -> Result<(), MailerError>;
+}
+
+/// Delivery failed. The message never contains the token or the address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, thiserror::Error)]
+#[error("cannot deliver email")]
+pub struct MailerError;
+
+/// Discards every message. Useful in tests and in environments without email.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DiscardingMailer;
+
+impl Mailer for DiscardingMailer {
+    fn send_verification(&self, _to: &str, _token: &str) -> Result<(), MailerError> {
+        Ok(())
+    }
+}

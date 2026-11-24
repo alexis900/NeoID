@@ -1,0 +1,210 @@
+//! Identity registration and email verification.
+
+use std::sync::Arc;
+
+use sqlx::{PgPool, Postgres, Row as _, Transaction};
+use uuid::Uuid;
+
+use crate::email::{EmailAddress, EmailError};
+use crate::mailer::{Mailer, MailerError};
+use crate::token::{self, PlainToken};
+
+/// How long a verification token remains valid.
+const VERIFICATION_TTL_HOURS: i32 = 24;
+
+/// Data needed to register a pending identity.
+#[derive(Debug, Clone)]
+pub struct Registration {
+    /// Address that will become the primary email.
+    pub email: EmailAddress,
+    /// Public display name; may be empty until onboarding completes.
+    pub display_name: String,
+    /// BCP 47 language tag.
+    pub locale: String,
+}
+
+impl Registration {
+    /// Builds a registration with an empty display name and Spanish locale.
+    #[must_use]
+    pub fn new(email: EmailAddress) -> Self {
+        Self {
+            email,
+            display_name: String::new(),
+            locale: "es".to_owned(),
+        }
+    }
+}
+
+/// Identity failures. Variants are stable for API mapping.
+#[derive(Debug, thiserror::Error)]
+pub enum IdentityError {
+    /// The normalized email already belongs to an identity.
+    #[error("email is already registered")]
+    EmailTaken,
+    /// The token is unknown, expired or already used.
+    #[error("invalid or expired token")]
+    InvalidToken,
+    /// Profile values violate their limits.
+    #[error("invalid profile: {0}")]
+    Profile(&'static str),
+    /// The email itself is invalid.
+    #[error(transparent)]
+    Email(#[from] EmailError),
+    /// Email delivery failed after the identity was committed.
+    #[error(transparent)]
+    Mailer(#[from] MailerError),
+    /// Secure randomness failed.
+    #[error(transparent)]
+    Token(#[from] token::TokenError),
+    /// PostgreSQL failed.
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// Identity use cases backed by PostgreSQL.
+#[derive(Clone)]
+pub struct IdentityService {
+    pool: PgPool,
+    mailer: Arc<dyn Mailer>,
+}
+
+impl IdentityService {
+    /// Builds the service.
+    #[must_use]
+    pub fn new(pool: PgPool, mailer: Arc<dyn Mailer>) -> Self {
+        Self { pool, mailer }
+    }
+
+    /// Creates a `pending` identity with a primary email and sends a
+    /// verification token. The token is stored only as a hash.
+    pub async fn register(&self, registration: Registration) -> Result<Uuid, IdentityError> {
+        if registration.display_name.chars().count() > 200 {
+            return Err(IdentityError::Profile("display name is too long"));
+        }
+        if !(2..=35).contains(&registration.locale.chars().count()) {
+            return Err(IdentityError::Profile("locale must be a language tag"));
+        }
+
+        let id = Uuid::now_v7();
+        let email_id = Uuid::now_v7();
+        let token_id = Uuid::now_v7();
+        let plaintext = PlainToken::generate()?;
+        let token_hash = token::hash(plaintext.expose());
+        let normalized = registration.email.normalized();
+
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO identities (id, status, display_name, locale)
+             VALUES ($1, 'pending', $2, $3)",
+        )
+        .bind(id)
+        .bind(registration.display_name.trim())
+        .bind(registration.locale.as_str())
+        .execute(&mut *transaction)
+        .await?;
+
+        let inserted = sqlx::query(
+            "INSERT INTO identity_emails
+                (id, identity_id, email, email_normalized, is_primary)
+             VALUES ($1, $2, $3, $4, true)",
+        )
+        .bind(email_id)
+        .bind(id)
+        .bind(registration.email.original())
+        .bind(normalized)
+        .execute(&mut *transaction)
+        .await;
+
+        if let Err(error) = inserted {
+            if is_unique_violation(&error, "identity_emails_email_normalized_key") {
+                return Err(IdentityError::EmailTaken);
+            }
+            return Err(IdentityError::Database(error));
+        }
+
+        sqlx::query(
+            "INSERT INTO email_tokens
+                (id, identity_id, purpose, token_hash, email, expires_at)
+             VALUES ($1, $2, 'verify_email', $3, $4, now() + make_interval(hours => $5))",
+        )
+        .bind(token_id)
+        .bind(id)
+        .bind(token_hash.as_slice())
+        .bind(normalized)
+        .bind(VERIFICATION_TTL_HOURS)
+        .execute(&mut *transaction)
+        .await?;
+
+        transaction.commit().await?;
+        self.mailer
+            .send_verification(registration.email.original(), plaintext.expose())?;
+        Ok(id)
+    }
+
+    /// Consumes a verification token and activates the identity.
+    pub async fn verify_email(&self, token: &str) -> Result<Uuid, IdentityError> {
+        let token_hash = token::hash(token);
+        let mut transaction = self.pool.begin().await?;
+
+        let row = sqlx::query(
+            "SELECT id, identity_id, email
+               FROM email_tokens
+              WHERE token_hash = $1
+                AND purpose = 'verify_email'
+                AND used_at IS NULL
+                AND expires_at > now()
+              FOR UPDATE",
+        )
+        .bind(token_hash.as_slice())
+        .fetch_optional(&mut *transaction)
+        .await?
+        .ok_or(IdentityError::InvalidToken)?;
+
+        let token_id: Uuid = row.try_get("id")?;
+        let identity_id: Uuid = row.try_get("identity_id")?;
+        let email: String = row.try_get("email")?;
+
+        mark_token_used(&mut transaction, token_id).await?;
+
+        sqlx::query(
+            "UPDATE identity_emails
+                SET verified_at = COALESCE(verified_at, now())
+              WHERE identity_id = $1 AND email_normalized = $2",
+        )
+        .bind(identity_id)
+        .bind(email.as_str())
+        .execute(&mut *transaction)
+        .await?;
+
+        sqlx::query(
+            "UPDATE identities
+                SET status = CASE WHEN status = 'pending' THEN 'active' ELSE status END,
+                    updated_at = now()
+              WHERE id = $1",
+        )
+        .bind(identity_id)
+        .execute(&mut *transaction)
+        .await?;
+
+        transaction.commit().await?;
+        Ok(identity_id)
+    }
+}
+
+async fn mark_token_used(
+    transaction: &mut Transaction<'_, Postgres>,
+    token_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE email_tokens SET used_at = now() WHERE id = $1")
+        .bind(token_id)
+        .execute(&mut **transaction)
+        .await?;
+    Ok(())
+}
+
+fn is_unique_violation(error: &sqlx::Error, constraint: &str) -> bool {
+    error
+        .as_database_error()
+        .and_then(sqlx::error::DatabaseError::constraint)
+        .is_some_and(|name| name == constraint)
+}

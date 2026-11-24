@@ -1,0 +1,148 @@
+//! Database-backed identity tests.
+//!
+//! Ignored by default; CI runs them after migrating an empty database:
+//! `TEST_DATABASE_URL=... cargo test -p neoid-identity -- --ignored`.
+
+use std::sync::{Arc, Mutex};
+
+use neoid_identity::{
+    EmailAddress, IdentityError, IdentityService, Mailer, MailerError, Registration, token,
+};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use uuid::Uuid;
+
+#[derive(Default)]
+struct CapturingMailer {
+    sent: Mutex<Vec<(String, String)>>,
+}
+
+impl Mailer for CapturingMailer {
+    fn send_verification(&self, to: &str, token: &str) -> Result<(), MailerError> {
+        self.sent
+            .lock()
+            .expect("mailer lock")
+            .push((to.to_owned(), token.to_owned()));
+        Ok(())
+    }
+}
+
+impl CapturingMailer {
+    fn last_token(&self) -> String {
+        self.sent
+            .lock()
+            .expect("mailer lock")
+            .last()
+            .expect("a sent message")
+            .1
+            .clone()
+    }
+}
+
+async fn pool() -> PgPool {
+    let url = std::env::var("TEST_DATABASE_URL")
+        .expect("TEST_DATABASE_URL must point to a migrated PostgreSQL database");
+    PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await
+        .expect("connect to PostgreSQL")
+}
+
+fn unique_email() -> EmailAddress {
+    EmailAddress::parse(&format!("user-{}@example.com", Uuid::now_v7())).expect("email")
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn registers_a_pending_identity_and_verifies_it() {
+    let pool = pool().await;
+    let mailer = Arc::new(CapturingMailer::default());
+    let service = IdentityService::new(pool.clone(), mailer.clone());
+    let email = unique_email();
+
+    let identity_id = service
+        .register(Registration::new(email.clone()))
+        .await
+        .expect("register");
+
+    let status: String = sqlx::query_scalar("SELECT status FROM identities WHERE id = $1")
+        .bind(identity_id)
+        .fetch_one(&pool)
+        .await
+        .expect("status");
+    assert_eq!(status, "pending");
+
+    let verified = service
+        .verify_email(&mailer.last_token())
+        .await
+        .expect("verify");
+    assert_eq!(verified, identity_id);
+
+    let (status, verified): (String, bool) = sqlx::query_as(
+        "SELECT i.status, e.verified_at IS NOT NULL
+           FROM identities i
+           JOIN identity_emails e ON e.identity_id = i.id
+          WHERE i.id = $1",
+    )
+    .bind(identity_id)
+    .fetch_one(&pool)
+    .await
+    .expect("row");
+    assert_eq!(status, "active");
+    assert!(verified);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn rejects_a_duplicate_email() {
+    let pool = pool().await;
+    let mailer = Arc::new(CapturingMailer::default());
+    let service = IdentityService::new(pool, mailer);
+    let email = unique_email();
+
+    service
+        .register(Registration::new(email.clone()))
+        .await
+        .expect("first registration");
+    let error = service
+        .register(Registration::new(email))
+        .await
+        .expect_err("duplicate");
+    assert!(matches!(error, IdentityError::EmailTaken), "{error}");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn rejects_token_reuse_and_expiry() {
+    let pool = pool().await;
+    let mailer = Arc::new(CapturingMailer::default());
+    let service = IdentityService::new(pool.clone(), mailer.clone());
+
+    service
+        .register(Registration::new(unique_email()))
+        .await
+        .expect("register");
+    let token = mailer.last_token();
+    service.verify_email(&token).await.expect("first use");
+
+    let error = service.verify_email(&token).await.expect_err("reuse");
+    assert!(matches!(error, IdentityError::InvalidToken), "{error}");
+
+    service
+        .register(Registration::new(unique_email()))
+        .await
+        .expect("register");
+    let expired = mailer.last_token();
+    sqlx::query(
+        "UPDATE email_tokens SET expires_at = now() - interval '1 second'
+          WHERE token_hash = $1",
+    )
+    .bind(token::hash(&expired).as_slice())
+    .execute(&pool)
+    .await
+    .expect("expire");
+
+    let error = service.verify_email(&expired).await.expect_err("expired");
+    assert!(matches!(error, IdentityError::InvalidToken), "{error}");
+}
