@@ -19,21 +19,21 @@ fi
 scratch="neoid_restore_check"
 
 echo "recreating $scratch"
-docker compose exec -T db psql -U neoid_owner -d postgres \
+docker compose exec -T db psql -U neoid_bootstrap -d postgres \
     -c "DROP DATABASE IF EXISTS $scratch WITH (FORCE)" >/dev/null
-docker compose exec -T db createdb -U neoid_owner "$scratch"
+docker compose exec -T db createdb -U neoid_bootstrap "$scratch"
 
 echo "restoring $dump"
-docker compose exec -T db pg_restore -U neoid_owner -d "$scratch" --no-owner <"$dump"
+docker compose exec -T db pg_restore -U neoid_bootstrap -d "$scratch" --no-owner <"$dump"
 
 echo "row counts"
-docker compose exec -T db psql -U neoid_owner -d "$scratch" -c \
+docker compose exec -T db psql -U neoid_bootstrap -d "$scratch" -c \
     "SELECT 'identities' AS table, count(*) FROM identities
      UNION ALL SELECT 'organizations', count(*) FROM organizations
      UNION ALL SELECT 'identity_emails', count(*) FROM identity_emails"
 
 echo "dropping $scratch"
-docker compose exec -T db psql -U neoid_owner -d postgres \
+docker compose exec -T db psql -U neoid_bootstrap -d postgres \
     -c "DROP DATABASE $scratch WITH (FORCE)" >/dev/null
 
 echo "restore drill finished"
