@@ -47,6 +47,19 @@ const statusTone: Record<MemberStatus, 'success' | 'warning' | 'danger'> = {
   suspended: 'danger',
 };
 
+const LOCALES = [
+  { value: 'es', label: 'Español (es)' },
+  { value: 'en', label: 'English (en)' },
+  { value: 'en-GB', label: 'English, UK (en-GB)' },
+  { value: 'ca', label: 'Català (ca)' },
+  { value: 'gl', label: 'Galego (gl)' },
+  { value: 'eu', label: 'Euskara (eu)' },
+  { value: 'fr', label: 'Français (fr)' },
+  { value: 'de', label: 'Deutsch (de)' },
+  { value: 'pt', label: 'Português (pt)' },
+  { value: 'it', label: 'Italiano (it)' },
+];
+
 const statusLabel: Record<MemberStatus, string> = {
   active: 'Activo',
   invited: 'Invitado',
@@ -779,11 +792,17 @@ function AdminUsers({
             value={newPassword}
             onChange={(event) => setNewPassword(event.currentTarget.value)}
           />
-          <TextField
+          <SelectField
             label="Idioma"
             value={newLocale}
             onChange={(event) => setNewLocale(event.currentTarget.value)}
-          />
+          >
+            {LOCALES.map((locale) => (
+              <option key={locale.value} value={locale.value}>
+                {locale.label}
+              </option>
+            ))}
+          </SelectField>
           <Checkbox
             label="Administrador de plataforma"
             checked={newIsAdmin}
@@ -904,13 +923,20 @@ function AdminUsers({
             maxLength={200}
             onChange={(event) => setEditName(event.currentTarget.value)}
           />
-          <TextField
+          <SelectField
             label="Idioma"
             value={editLocale}
-            maxLength={35}
-            hint="Etiqueta BCP 47, por ejemplo es o en-GB."
             onChange={(event) => setEditLocale(event.currentTarget.value)}
-          />
+          >
+            {LOCALES.some((locale) => locale.value === editLocale) ? null : (
+              <option value={editLocale}>{editLocale}</option>
+            )}
+            {LOCALES.map((locale) => (
+              <option key={locale.value} value={locale.value}>
+                {locale.label}
+              </option>
+            ))}
+          </SelectField>
           <Checkbox
             label="Administrador de plataforma"
             checked={editIsAdmin}
