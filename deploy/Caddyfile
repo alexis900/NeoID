@@ -38,6 +38,12 @@
 	handle_path /app/* {
 		root * /srv
 		try_files {path} /index.html
+
+		# The shell is revalidated so a deploy is picked up on normal reload;
+		# hashed assets stay cacheable.
+		@shell path /index.html
+		header @shell Cache-Control "no-cache"
+
 		file_server
 	}
 
