@@ -343,7 +343,7 @@ function Shell({
         closeNavigationLabel="Cerrar navegación"
         header={
           <Header
-            breadcrumb={<span>NeoID</span>}
+            breadcrumb={<span>{branding.productName}</span>}
             user={
               <Menu label="AL" triggerLabel="Cuenta de usuario" align="end">
                 <MenuItem
@@ -456,7 +456,7 @@ function AdminUsers({
   const [target, setTarget] = useState('');
   const [pending, setPending] = useState(false);
 
-  async function load(term = search) {
+  async function load(term = search): Promise<AdminUser[]> {
     try {
       const [userList, organizationList] = await Promise.all([
         client.listAdminUsers(term),
@@ -465,8 +465,10 @@ function AdminUsers({
       setUsers(userList);
       setOrganizations(organizationList);
       setError(null);
+      return userList;
     } catch {
       setError('No se pudieron cargar los usuarios');
+      return [];
     }
   }
 
@@ -478,7 +480,10 @@ function AdminUsers({
   async function changeStatus(user: AdminUser, status: AdminUser['status']) {
     try {
       await client.setUserStatus(user.id, status);
-      await load();
+      const list = await load();
+      setDetails((current) =>
+        current ? (list.find((item) => item.id === current.id) ?? null) : null,
+      );
       notify({ title: 'Estado actualizado', tone: 'success' });
     } catch {
       notify({ title: 'No se pudo cambiar el estado', tone: 'error' });
@@ -488,6 +493,9 @@ function AdminUsers({
   async function remove(user: AdminUser) {
     try {
       await client.removeUser(user.id);
+      setDetails(null);
+      setMoving(null);
+      setEditing(null);
       await load();
       notify({ title: 'Usuario eliminado', tone: 'success' });
     } catch {
@@ -500,8 +508,10 @@ function AdminUsers({
     try {
       await client.updateUserProfile(editing.id, editName.trim(), editLocale.trim());
       setEditing(null);
-      setDetails(null);
-      await load();
+      const list = await load();
+      setDetails((current) =>
+        current ? (list.find((item) => item.id === current.id) ?? null) : null,
+      );
       notify({ title: 'Usuario actualizado', tone: 'success' });
     } catch (cause) {
       notify({
@@ -527,7 +537,10 @@ function AdminUsers({
       await client.moveUser(moving.id, from, target);
       setMoving(null);
       setTarget('');
-      await load();
+      const list = await load();
+      setDetails((current) =>
+        current ? (list.find((item) => item.id === current.id) ?? null) : null,
+      );
       notify({ title: 'Usuario movido', tone: 'success' });
     } catch {
       notify({ title: 'No se pudo mover', tone: 'error' });
@@ -820,7 +833,11 @@ export function App({ client }: { client: ApiClient }) {
     let active = true;
     client
       .getBranding()
-      .then((result) => active && setBranding(result))
+      .then((result) => {
+        if (!active) return;
+        setBranding(result);
+        document.title = result.productName;
+      })
       .catch(() => {});
     return () => {
       active = false;
