@@ -346,6 +346,12 @@ function Shell({
             breadcrumb={<span>{branding.productName}</span>}
             user={
               <Menu label="AL" triggerLabel="Cuenta de usuario" align="end">
+                {isAdmin ? (
+                  <MenuItem onSelect={() => setView('users')}>Usuarios</MenuItem>
+                ) : null}
+                {isAdmin ? (
+                  <MenuItem onSelect={() => setView('settings')}>Configuración</MenuItem>
+                ) : null}
                 <MenuItem
                   onSelect={() => {
                     client.logout().finally(() => window.location.reload());
