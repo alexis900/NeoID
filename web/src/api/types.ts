@@ -22,6 +22,7 @@ export type AuthSession = {
   identityId: string;
   organizationId: string | null;
   isAdmin: boolean;
+  theme: 'light' | 'dark' | 'system';
 };
 
 export type Branding = {
@@ -58,6 +59,7 @@ export interface ApiClient {
   updateUserProfile(userId: string, displayName: string, locale: string): Promise<void>;
   removeUser(userId: string): Promise<void>;
   moveUser(userId: string, fromOrganizationId: string, toOrganizationId: string): Promise<void>;
+  setTheme(theme: 'light' | 'dark' | 'system'): Promise<void>;
   currentSession(): Promise<AuthSession | null>;
   login(email: string, password: string): Promise<void>;
   logout(): Promise<void>;

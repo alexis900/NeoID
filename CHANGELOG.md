@@ -6,6 +6,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Added
+
+- Tema claro/oscuro/sistema por identidad, guardado en el perfil y expuesto en la cabecera.
+- Administradores de plataforma persistidos en `platform_admins`.
+- Gestión de usuarios desde la consola: estado, edición de perfil, movimiento entre organizaciones y propiedades detalladas.
+
 ### Security
 
 - Throttle también en la solicitud de recuperación, con respuesta uniforme.

@@ -408,6 +408,30 @@
         }
       }
     },
+    "/v1/auth/preferences": {
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Saves the interface theme of the current identity.",
+        "operationId": "update_preferences",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThemeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "422": {}
+        }
+      }
+    },
     "/v1/auth/session": {
       "get": {
         "tags": [
@@ -880,7 +904,8 @@
         "description": "Session response.",
         "required": [
           "identity_id",
-          "is_admin"
+          "is_admin",
+          "theme"
         ],
         "properties": {
           "identity_id": {
@@ -899,6 +924,10 @@
             ],
             "format": "uuid",
             "description": "Active organization, if any."
+          },
+          "theme": {
+            "type": "string",
+            "description": "Saved theme: light, dark or system."
           }
         }
       },
@@ -926,6 +955,19 @@
             "type": "string",
             "format": "uuid",
             "description": "Target organization."
+          }
+        }
+      },
+      "ThemeRequest": {
+        "type": "object",
+        "description": "Theme payload.",
+        "required": [
+          "theme"
+        ],
+        "properties": {
+          "theme": {
+            "type": "string",
+            "description": "`light`, `dark` or `system`."
           }
         }
       },

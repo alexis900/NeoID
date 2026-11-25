@@ -7,7 +7,7 @@ use sqlx::PgPool;
 
 use neoid_admin::AdminService;
 use neoid_authn::{AuthnService, SessionConfig, ThrottleConfig};
-use neoid_identity::DiscardingMailer;
+use neoid_identity::{DiscardingMailer, IdentityService};
 use neoid_organizations::{MembershipService, OrganizationService};
 use neoid_settings::SettingsService;
 
@@ -27,6 +27,7 @@ pub struct AppState {
     issuer_origin: Option<String>,
     settings: SettingsService,
     admin: AdminService,
+    identities: IdentityService,
     admins: HashSet<uuid::Uuid>,
 }
 
@@ -38,6 +39,7 @@ impl AppState {
         let organizations = OrganizationService::new(pool.clone());
         let settings = SettingsService::new(pool.clone());
         let admin = AdminService::new(pool.clone());
+        let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
         let auth = AuthnService::new(
             pool.clone(),
             Arc::new(DiscardingMailer),
@@ -56,6 +58,7 @@ impl AppState {
             issuer_origin: None,
             settings,
             admin,
+            identities,
             admins: HashSet::new(),
         }
     }
@@ -115,6 +118,12 @@ impl AppState {
     #[must_use]
     pub fn issuer_origin(&self) -> Option<&str> {
         self.issuer_origin.as_deref()
+    }
+
+    /// Identity profile service.
+    #[must_use]
+    pub fn identities(&self) -> &IdentityService {
+        &self.identities
     }
 
     /// Administration service.
