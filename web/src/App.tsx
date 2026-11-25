@@ -240,12 +240,14 @@ function Gate({
   onBranding,
   onTheme,
   onLocale,
+  theme,
 }: {
   client: ApiClient;
   branding: Branding;
   onBranding: (branding: Branding) => void;
   onTheme: (theme: 'light' | 'dark' | 'system') => void;
   onLocale: (locale: string) => void;
+  theme: 'light' | 'dark' | 'system';
 }) {
   const [session, setSession] = useState<AuthSession | null | undefined>(undefined);
 
@@ -289,6 +291,7 @@ function Gate({
       onBranding={onBranding}
       onTheme={onTheme}
       onLocale={onLocale}
+      theme={theme}
     />
   );
 }
@@ -301,6 +304,7 @@ function Shell({
   onBranding,
   onTheme,
   onLocale,
+  theme,
 }: {
   client: ApiClient;
   identityId: string;
@@ -309,9 +313,10 @@ function Shell({
   onBranding: (branding: Branding) => void;
   onTheme: (theme: 'light' | 'dark' | 'system') => void;
   onLocale: (locale: string) => void;
+  theme: 'light' | 'dark' | 'system';
 }) {
   const { t } = useI18n();
-  const [view, setView] = useState<'members' | 'users' | 'settings'>('members');
+  const [view, setView] = useState<'members' | 'account' | 'users' | 'settings'>('members');
   const { notify } = useToast();
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organization, setOrganization] = useState<Organization | null>(null);
@@ -451,6 +456,7 @@ function Shell({
                 >
                   Cambiar tema
                 </MenuItem>
+                <MenuItem onSelect={() => setView('account')}>{t('Mi cuenta')}</MenuItem>
                 {isAdmin ? (
                   <MenuItem onSelect={() => setView('users')}>{t('Usuarios')}</MenuItem>
                 ) : null}
@@ -488,6 +494,15 @@ function Shell({
                 </SidebarItem>
               </SidebarGroup>
             ) : null}
+            <SidebarGroup label="Cuenta">
+              <SidebarItem
+                active={view === 'account'}
+                icon={<SettingsIcon size={18} />}
+                onClick={() => setView('account')}
+              >
+                {t('Mi cuenta')}
+              </SidebarItem>
+            </SidebarGroup>
             <SidebarGroup label={t('Organizaciones')}>
               {organizations.map((item) => (
                 <SidebarItem
@@ -502,7 +517,9 @@ function Shell({
           </Sidebar>
         }
       >
-        {view === 'users' ? (
+        {view === 'account' ? (
+          <AccountSettings client={client} initialTheme={theme} onTheme={onTheme} onLocale={onLocale} />
+        ) : view === 'users' ? (
           <AdminUsers client={client} currentIdentityId={identityId} />
         ) : view === 'settings' ? (
           <AdminSettings client={client} branding={branding} onSaved={onBranding} />
@@ -552,6 +569,82 @@ function Shell({
         />
       </Dialog>
     </>
+  );
+}
+
+function AccountSettings({
+  client,
+  initialTheme,
+  onTheme,
+  onLocale,
+}: {
+  client: ApiClient;
+  initialTheme: 'light' | 'dark' | 'system';
+  onTheme: (theme: 'light' | 'dark' | 'system') => void;
+  onLocale: (locale: string) => void;
+}) {
+  const { t, locale } = useI18n();
+  const { notify } = useToast();
+  const [theme, setTheme] = useState<'light' | 'dark' | 'system'>(initialTheme);
+  const [language, setLanguage] = useState(locale);
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    setLanguage(locale);
+  }, [locale]);
+
+  async function save() {
+    setPending(true);
+    try {
+      await client.setTheme(theme);
+      await client.setLocale(language);
+      onTheme(theme);
+      onLocale(language);
+      document.documentElement.dataset.theme =
+        theme === 'system'
+          ? window.matchMedia('(prefers-color-scheme: dark)').matches
+            ? 'dark'
+            : 'light'
+          : theme;
+      notify({ title: t('Preferencias guardadas'), tone: 'success' });
+    } catch {
+      notify({ title: t('No se pudo guardar'), tone: 'error' });
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Stack gap={6}>
+      <PageHeader title={t('Mi cuenta')} description={t('Tema e idioma de tu cuenta.')} />
+      <Stack gap={4}>
+        <SelectField
+          label={t('Tema')}
+          value={theme}
+          onChange={(event) =>
+            setTheme(event.currentTarget.value as 'light' | 'dark' | 'system')
+          }
+        >
+          <option value="system">{t('Sistema')}</option>
+          <option value="light">{t('Claro')}</option>
+          <option value="dark">{t('Oscuro')}</option>
+        </SelectField>
+        <SelectField
+          label={t('Idioma')}
+          value={language}
+          onChange={(event) => setLanguage(event.currentTarget.value)}
+        >
+          {UI_LOCALES.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </SelectField>
+        <Button loading={pending} loadingLabel={t('Guardando')} onClick={save}>
+          {t('Guardar')}
+        </Button>
+      </Stack>
+    </Stack>
   );
 }
 
@@ -1117,6 +1210,7 @@ export function App({ client }: { client: ApiClient }) {
           onBranding={setBranding}
           onTheme={setTheme}
           onLocale={setLocale}
+          theme={theme}
         />
       </ToastProvider>
     </I18nProvider>

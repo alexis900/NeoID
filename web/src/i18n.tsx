@@ -2,6 +2,12 @@ import { createContext, useContext, type ReactNode } from 'react';
 
 const en: Record<string, string> = {
   'Usuarios': 'Users',
+  'Mi cuenta': 'My account',
+  'Preferencias guardadas': 'Preferences saved',
+  'Tema e idioma de tu cuenta.': 'Theme and language for your account.',
+  'Sistema': 'System',
+  'Claro': 'Light',
+  'Oscuro': 'Dark',
   'Configuración': 'Settings',
   'Administración': 'Administration',
   'Organizaciones': 'Organizations',
