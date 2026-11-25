@@ -30,3 +30,10 @@ body {
 .neo-brand__accent {
   color: var(--neo-color-accent);
 }
+
+.neo-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--neo-space-3);
+  align-items: end;
+}
