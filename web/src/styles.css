@@ -10,3 +10,23 @@ body {
   margin: 10vh auto;
   padding: var(--neo-space-6);
 }
+
+.neo-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--neo-space-3);
+  margin-bottom: var(--neo-space-6);
+}
+
+.neo-brand__mark {
+  flex: none;
+}
+
+.neo-brand__word {
+  font: 700 var(--neo-font-size-2xl) / var(--neo-line-height-tight) var(--neo-font-sans);
+  color: var(--neo-text-primary);
+}
+
+.neo-brand__accent {
+  color: var(--neo-color-accent);
+}

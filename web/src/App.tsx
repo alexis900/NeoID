@@ -22,6 +22,7 @@ import {
   useToast,
 } from '@neoui/react';
 import type { TableColumn } from '@neoui/react';
+import { Brand } from './Brand.js';
 import type {
   ApiClient,
   AuthSession,
@@ -142,6 +143,7 @@ export function LoginScreen({
 
   return (
     <main id="neo-main" className="neo-auth">
+      <Brand />
       <h1>{mode === 'login' ? 'Iniciar sesión' : 'Recuperar cuenta'}</h1>
       <p>Accede a la consola de NeoID con tu cuenta.</p>
       {error ? <Alert tone="error" title="Error">{error}</Alert> : null}
