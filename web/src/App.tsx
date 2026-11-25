@@ -48,18 +48,7 @@ const statusTone: Record<MemberStatus, 'success' | 'warning' | 'danger'> = {
   suspended: 'danger',
 };
 
-const LANGUAGE_OPTIONS = [
-  { value: 'es', label: 'Español (es)' },
-  { value: 'en', label: 'English (en)' },
-  { value: 'en-GB', label: 'English, UK (en-GB)' },
-  { value: 'ca', label: 'Català (ca)' },
-  { value: 'gl', label: 'Galego (gl)' },
-  { value: 'eu', label: 'Euskara (eu)' },
-  { value: 'fr', label: 'Français (fr)' },
-  { value: 'de', label: 'Deutsch (de)' },
-  { value: 'pt', label: 'Português (pt)' },
-  { value: 'it', label: 'Italiano (it)' },
-];
+
 
 const statusLabel: Record<MemberStatus, string> = {
   active: 'Activo',
@@ -260,7 +249,7 @@ function Gate({
         setSession(result);
         if (result) {
           onTheme(result.theme);
-          onLocale(result.locale);
+          onLocale(result.locale.startsWith('en') ? 'en' : 'es');
         }
       })
       .catch(() => active && setSession(null));
@@ -432,17 +421,6 @@ function Shell({
             }
             user={
               <Menu label="AL" triggerLabel={t('Cuenta de usuario')} align="end">
-                {UI_LOCALES.map((option) => (
-                  <MenuItem
-                    key={option.value}
-                    onSelect={() => {
-                      onLocale(option.value);
-                      client.setLocale(option.value).catch(() => {});
-                    }}
-                  >
-                    {option.label}
-                  </MenuItem>
-                ))}
                 <MenuItem
                   onSelect={() => {
                     const next =
@@ -747,7 +725,7 @@ function AdminUsers({
 
   function startEditing(user: AdminUser) {
     setEditName(user.displayName);
-    setEditLocale(user.locale);
+    setEditLocale(user.locale.startsWith('en') ? 'en' : 'es');
     setEditIsAdmin(user.isAdmin);
     setEditing(user);
   }
@@ -916,7 +894,7 @@ function AdminUsers({
             value={newLocale}
             onChange={(event) => setNewLocale(event.currentTarget.value)}
           >
-            {LANGUAGE_OPTIONS.map((locale) => (
+            {UI_LOCALES.map((locale) => (
               <option key={locale.value} value={locale.value}>
                 {locale.label}
               </option>
@@ -1049,10 +1027,7 @@ function AdminUsers({
             value={editLocale}
             onChange={(event) => setEditLocale(event.currentTarget.value)}
           >
-            {LANGUAGE_OPTIONS.some((locale) => locale.value === editLocale) ? null : (
-              <option value={editLocale}>{editLocale}</option>
-            )}
-            {LANGUAGE_OPTIONS.map((locale) => (
+            {UI_LOCALES.map((locale) => (
               <option key={locale.value} value={locale.value}>
                 {locale.label}
               </option>
