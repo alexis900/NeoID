@@ -80,6 +80,8 @@ pub struct SessionResponse {
     pub is_admin: bool,
     /// Saved theme: light, dark or system.
     pub theme: String,
+    /// Preferred language tag.
+    pub locale: String,
 }
 
 fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[String]) -> String {
@@ -145,11 +147,17 @@ pub async fn current(
         .theme(session.identity_id)
         .await
         .unwrap_or_else(|_| "system".to_owned());
+    let locale = state
+        .identities()
+        .locale(session.identity_id)
+        .await
+        .unwrap_or_else(|_| "es".to_owned());
     Ok(Json(SessionResponse {
         identity_id: session.identity_id,
         organization_id: session.organization_id,
         is_admin: state.is_admin(session.identity_id).await,
         theme,
+        locale,
     }))
 }
 
@@ -204,30 +212,46 @@ pub async fn confirm_reset(
 
 /// Theme payload.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
-pub struct ThemeRequest {
+pub struct PreferencesRequest {
     /// `light`, `dark` or `system`.
-    pub theme: String,
+    pub theme: Option<String>,
+    /// BCP 47 language tag.
+    pub locale: Option<String>,
 }
 
 /// Saves the interface theme of the current identity.
-#[utoipa::path(put, path = "/v1/auth/preferences", tag = "auth", request_body = ThemeRequest,
+#[utoipa::path(put, path = "/v1/auth/preferences", tag = "auth", request_body = PreferencesRequest,
     responses((status = 204), (status = 401), (status = 422)))]
 pub async fn update_preferences(
     identity: CurrentIdentity,
     State(state): State<AppState>,
-    Json(request): Json<ThemeRequest>,
+    Json(request): Json<PreferencesRequest>,
 ) -> ApiResult<StatusCode> {
-    state
-        .identities()
-        .set_theme(identity.0, &request.theme)
-        .await
-        .map_err(|error| match error {
-            neoid_identity::IdentityError::Profile(reason) => {
-                ApiError::Validation(reason.to_owned())
-            }
-            other => ApiError::Internal(anyhow::Error::new(other)),
-        })?;
+    if request.theme.is_none() && request.locale.is_none() {
+        return Err(ApiError::Validation("nothing to update".to_owned()));
+    }
+    if let Some(theme) = request.theme.as_deref() {
+        state
+            .identities()
+            .set_theme(identity.0, theme)
+            .await
+            .map_err(preference_error)?;
+    }
+    if let Some(locale) = request.locale.as_deref() {
+        state
+            .identities()
+            .set_locale(identity.0, locale)
+            .await
+            .map_err(preference_error)?;
+    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn preference_error(error: neoid_identity::IdentityError) -> ApiError {
+    match error {
+        neoid_identity::IdentityError::Profile(reason) => ApiError::Validation(reason.to_owned()),
+        other => ApiError::Internal(anyhow::Error::new(other)),
+    }
 }
 
 /// Organization switch payload.

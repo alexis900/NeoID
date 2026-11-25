@@ -50,7 +50,7 @@ use utoipa::OpenApi;
         crate::auth::ResetRequest,
         crate::auth::ResetConfirm,
         crate::auth::SwitchRequest,
-        crate::auth::ThemeRequest,
+        crate::auth::PreferencesRequest,
         crate::auth::OrganizationResponse,
         crate::members::MemberResponse,
         crate::members::InvitationResponse,
