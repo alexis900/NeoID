@@ -198,10 +198,12 @@ function Gate({
   client,
   branding,
   onBranding,
+  onTheme,
 }: {
   client: ApiClient;
   branding: Branding;
   onBranding: (branding: Branding) => void;
+  onTheme: (theme: 'light' | 'dark' | 'system') => void;
 }) {
   const [session, setSession] = useState<AuthSession | null | undefined>(undefined);
 
@@ -209,7 +211,11 @@ function Gate({
     let active = true;
     client
       .currentSession()
-      .then((result) => active && setSession(result))
+      .then((result) => {
+        if (!active) return;
+        setSession(result);
+        if (result) onTheme(result.theme);
+      })
       .catch(() => active && setSession(null));
     return () => {
       active = false;
@@ -235,6 +241,7 @@ function Gate({
       isAdmin={session.isAdmin}
       branding={branding}
       onBranding={onBranding}
+      onTheme={onTheme}
     />
   );
 }
@@ -245,12 +252,14 @@ function Shell({
   isAdmin,
   branding,
   onBranding,
+  onTheme,
 }: {
   client: ApiClient;
   identityId: string;
   isAdmin: boolean;
   branding: Branding;
   onBranding: (branding: Branding) => void;
+  onTheme: (theme: 'light' | 'dark' | 'system') => void;
 }) {
   const [view, setView] = useState<'members' | 'users' | 'settings'>('members');
   const { notify } = useToast();
@@ -344,6 +353,30 @@ function Shell({
         header={
           <Header
             breadcrumb={<span>{branding.productName}</span>}
+            actions={
+              <IconButton
+                label={
+                  document.documentElement.dataset.theme === 'dark'
+                    ? 'Cambiar a modo claro'
+                    : 'Cambiar a modo oscuro'
+                }
+                variant="tertiary"
+                size="sm"
+                onClick={() => {
+                  const next =
+                    document.documentElement.dataset.theme === 'dark'
+                      ? 'light'
+                      : 'dark';
+                  document.documentElement.dataset.theme = next;
+                  onTheme(next);
+                  client.setTheme(next).catch(() => {});
+                }}
+              >
+                <span aria-hidden="true">
+                  {document.documentElement.dataset.theme === 'dark' ? '☀' : '☾'}
+                </span>
+              </IconButton>
+            }
             user={
               <Menu label="AL" triggerLabel="Cuenta de usuario" align="end">
                 {isAdmin ? (
@@ -834,6 +867,17 @@ export function App({ client }: { client: ApiClient }) {
     productName: 'NeoID',
     logoUrl: null,
   });
+  const [theme, setTheme] = useState<'light' | 'dark' | 'system'>('system');
+
+  useEffect(() => {
+    const resolved =
+      theme === 'system'
+        ? window.matchMedia('(prefers-color-scheme: dark)').matches
+          ? 'dark'
+          : 'light'
+        : theme;
+    document.documentElement.dataset.theme = resolved;
+  }, [theme]);
 
   useEffect(() => {
     let active = true;
@@ -852,7 +896,12 @@ export function App({ client }: { client: ApiClient }) {
 
   return (
     <ToastProvider regionLabel="Notificaciones" closeLabel="Cerrar notificación">
-      <Gate client={client} branding={branding} onBranding={setBranding} />
+      <Gate
+        client={client}
+        branding={branding}
+        onBranding={setBranding}
+        onTheme={setTheme}
+      />
     </ToastProvider>
   );
 }

@@ -47,8 +47,16 @@ export const mockClient: ApiClient = {
   async moveUser() {
     return;
   },
+  async setTheme() {
+    return;
+  },
   async currentSession() {
-    return { identityId: 'demo-identity', organizationId: 'org-acme', isAdmin: true };
+    return {
+      identityId: 'demo-identity',
+      organizationId: 'org-acme',
+      isAdmin: true,
+      theme: 'light' as const,
+    };
   },
   async login() {
     return;

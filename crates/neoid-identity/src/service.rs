@@ -141,6 +141,33 @@ impl IdentityService {
         Ok(id)
     }
 
+    /// Reads the saved theme.
+    pub async fn theme(&self, identity_id: Uuid) -> Result<String, IdentityError> {
+        let theme: Option<String> =
+            sqlx::query_scalar("SELECT theme FROM identities WHERE id = $1")
+                .bind(identity_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        theme.ok_or(IdentityError::Profile("identity not found"))
+    }
+
+    /// Persists `light`, `dark` or `system`.
+    pub async fn set_theme(&self, identity_id: Uuid, theme: &str) -> Result<(), IdentityError> {
+        if !matches!(theme, "light" | "dark" | "system") {
+            return Err(IdentityError::Profile("invalid theme"));
+        }
+        let updated =
+            sqlx::query("UPDATE identities SET theme = $2, updated_at = now() WHERE id = $1")
+                .bind(identity_id)
+                .bind(theme)
+                .execute(&self.pool)
+                .await?;
+        if updated.rows_affected() == 0 {
+            return Err(IdentityError::Profile("identity not found"));
+        }
+        Ok(())
+    }
+
     /// Consumes a verification token and activates the identity.
     pub async fn verify_email(&self, token: &str) -> Result<Uuid, IdentityError> {
         let token_hash = token::hash(token);

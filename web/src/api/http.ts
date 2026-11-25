@@ -97,6 +97,13 @@ export const httpClient: ApiClient = {
     });
     if (!response.ok) throw new Error('No se pudo mover');
   },
+  async setTheme(theme) {
+    const response = await request('/v1/auth/preferences', {
+      method: 'PUT',
+      body: JSON.stringify({ theme }),
+    });
+    if (!response.ok) throw new Error('No se pudo guardar el tema');
+  },
   async currentSession() {
     const response = await request('/v1/auth/session');
     if (response.status === 401) return null;
@@ -105,11 +112,13 @@ export const httpClient: ApiClient = {
       identity_id: string;
       organization_id: string | null;
       is_admin: boolean;
+      theme: AuthSession['theme'];
     };
     return {
       identityId: body.identity_id,
       organizationId: body.organization_id,
       isAdmin: body.is_admin,
+      theme: body.theme,
     } satisfies AuthSession;
   },
   async login(email, password) {

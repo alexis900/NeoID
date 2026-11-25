@@ -78,6 +78,8 @@ pub struct SessionResponse {
     pub organization_id: Option<Uuid>,
     /// Whether the identity can change instance settings.
     pub is_admin: bool,
+    /// Saved theme: light, dark or system.
+    pub theme: String,
 }
 
 fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[String]) -> String {
@@ -138,10 +140,16 @@ pub async fn current(
 ) -> ApiResult<Json<SessionResponse>> {
     let token = session_token(&headers).ok_or(ApiError::Unauthorized)?;
     let session: SessionContext = state.auth().session(&token).await.map_err(auth_error)?;
+    let theme = state
+        .identities()
+        .theme(session.identity_id)
+        .await
+        .unwrap_or_else(|_| "system".to_owned());
     Ok(Json(SessionResponse {
         identity_id: session.identity_id,
         organization_id: session.organization_id,
         is_admin: state.is_admin(session.identity_id),
+        theme,
     }))
 }
 
@@ -191,6 +199,34 @@ pub async fn confirm_reset(
         .confirm_password_reset(&request.token, &request.password)
         .await
         .map_err(auth_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Theme payload.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ThemeRequest {
+    /// `light`, `dark` or `system`.
+    pub theme: String,
+}
+
+/// Saves the interface theme of the current identity.
+#[utoipa::path(put, path = "/v1/auth/preferences", tag = "auth", request_body = ThemeRequest,
+    responses((status = 204), (status = 401), (status = 422)))]
+pub async fn update_preferences(
+    identity: CurrentIdentity,
+    State(state): State<AppState>,
+    Json(request): Json<ThemeRequest>,
+) -> ApiResult<StatusCode> {
+    state
+        .identities()
+        .set_theme(identity.0, &request.theme)
+        .await
+        .map_err(|error| match error {
+            neoid_identity::IdentityError::Profile(reason) => {
+                ApiError::Validation(reason.to_owned())
+            }
+            other => ApiError::Internal(anyhow::Error::new(other)),
+        })?;
     Ok(StatusCode::NO_CONTENT)
 }
 
