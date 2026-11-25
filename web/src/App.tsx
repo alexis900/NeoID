@@ -27,6 +27,7 @@ import {
 } from '@neoui/react';
 import type { TableColumn } from '@neoui/react';
 import { Brand } from './Brand.js';
+import { EditIcon, MoonIcon, MoreIcon, SettingsIcon, SunIcon, UsersIcon } from './icons.js';
 import type {
   AdminUser,
   ApiClient,
@@ -113,10 +114,12 @@ export function LoginScreen({
   client,
   branding,
   onAuthenticated,
+  onTheme,
 }: {
   client: ApiClient;
   branding: Branding;
   onAuthenticated: () => void;
+  onTheme: (theme: 'light' | 'dark' | 'system') => void;
 }) {
   const [mode, setMode] = useState<'login' | 'reset'>('login');
   const [email, setEmail] = useState('');
@@ -150,8 +153,26 @@ export function LoginScreen({
     }
   }
 
+  const dark =
+    typeof document !== 'undefined' &&
+    document.documentElement.dataset.theme === 'dark';
+
   return (
     <main id="neo-main" className="neo-auth">
+      <div className="neo-auth__theme">
+        <IconButton
+          label={dark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+          variant="tertiary"
+          onClick={() => {
+            const next =
+              document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+            document.documentElement.dataset.theme = next;
+            onTheme(next);
+          }}
+        >
+          {dark ? <SunIcon /> : <MoonIcon />}
+        </IconButton>
+      </div>
       <Brand
         markSrc={branding.logoUrl ?? undefined}
         productName={branding.productName}
@@ -228,6 +249,7 @@ function Gate({
       <LoginScreen
         client={client}
         branding={branding}
+        onTheme={onTheme}
         onAuthenticated={() => {
           client.currentSession().then(setSession).catch(() => setSession(null));
         }}
@@ -344,6 +366,10 @@ function Shell({
     }
   }
 
+  const dark =
+    typeof document !== 'undefined' &&
+    document.documentElement.dataset.theme === 'dark';
+
   return (
     <>
       <SkipLink>Saltar al contenido</SkipLink>
@@ -355,11 +381,7 @@ function Shell({
             breadcrumb={<span>{branding.productName}</span>}
             actions={
               <IconButton
-                label={
-                  document.documentElement.dataset.theme === 'dark'
-                    ? 'Cambiar a modo claro'
-                    : 'Cambiar a modo oscuro'
-                }
+                label={dark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
                 variant="tertiary"
                 size="sm"
                 onClick={() => {
@@ -372,13 +394,24 @@ function Shell({
                   client.setTheme(next).catch(() => {});
                 }}
               >
-                <span aria-hidden="true">
-                  {document.documentElement.dataset.theme === 'dark' ? '☀' : '☾'}
-                </span>
+                {dark ? <SunIcon /> : <MoonIcon />}
               </IconButton>
             }
             user={
               <Menu label="AL" triggerLabel="Cuenta de usuario" align="end">
+                <MenuItem
+                  onSelect={() => {
+                    const next =
+                      document.documentElement.dataset.theme === 'dark'
+                        ? 'light'
+                        : 'dark';
+                    document.documentElement.dataset.theme = next;
+                    onTheme(next);
+                    client.setTheme(next).catch(() => {});
+                  }}
+                >
+                  Cambiar tema
+                </MenuItem>
                 {isAdmin ? (
                   <MenuItem onSelect={() => setView('users')}>Usuarios</MenuItem>
                 ) : null}
@@ -400,10 +433,18 @@ function Shell({
           <Sidebar label="Navegación principal">
             {isAdmin ? (
               <SidebarGroup label="Administración">
-                <SidebarItem active={view === 'users'} onClick={() => setView('users')}>
+                <SidebarItem
+                  active={view === 'users'}
+                  icon={<UsersIcon size={18} />}
+                  onClick={() => setView('users')}
+                >
                   Usuarios
                 </SidebarItem>
-                <SidebarItem active={view === 'settings'} onClick={() => setView('settings')}>
+                <SidebarItem
+                  active={view === 'settings'}
+                  icon={<SettingsIcon size={18} />}
+                  onClick={() => setView('settings')}
+                >
                   Configuración
                 </SidebarItem>
               </SidebarGroup>
@@ -622,6 +663,7 @@ function AdminUsers({
       render: (user) => (
         <Stack gap={2} direction="row">
           <Button size="sm" variant="secondary" onClick={() => startEditing(user)}>
+            <EditIcon size={16} />
             Editar
           </Button>
           <IconButton
@@ -630,7 +672,7 @@ function AdminUsers({
             size="sm"
             onClick={() => setDetails(user)}
           >
-            <span aria-hidden="true">…</span>
+            <MoreIcon />
           </IconButton>
         </Stack>
       ),
