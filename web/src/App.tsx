@@ -28,7 +28,7 @@ import {
 } from '@neoui/react';
 import type { TableColumn } from '@neoui/react';
 import { Brand } from './Brand.js';
-import { EditIcon, MoonIcon, MoreIcon, SettingsIcon, SunIcon, UsersIcon } from './icons.js';
+import { MoonIcon, MoreIcon, SettingsIcon, SunIcon, UsersIcon } from './icons.js';
 import type {
   AdminUser,
   ApiClient,
@@ -708,20 +708,14 @@ function AdminUsers({
       key: 'actions',
       header: 'Acciones',
       render: (user) => (
-        <Stack gap={2} direction="row">
-          <Button size="sm" variant="secondary" onClick={() => startEditing(user)}>
-            <EditIcon size={16} />
-            Editar
-          </Button>
-          <IconButton
-            label={`Propiedades de ${user.displayName}`}
-            variant="tertiary"
-            size="sm"
-            onClick={() => setDetails(user)}
-          >
-            <MoreIcon />
-          </IconButton>
-        </Stack>
+        <IconButton
+          label={`Propiedades de ${user.displayName}`}
+          variant="tertiary"
+          size="sm"
+          onClick={() => setDetails(user)}
+        >
+          <MoreIcon />
+        </IconButton>
       ),
     },
   ];
