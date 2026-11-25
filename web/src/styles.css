@@ -42,3 +42,25 @@ body {
   display: flex;
   justify-content: flex-end;
 }
+
+/* Keep the console readable on wide screens: one centred column. */
+.neo-app-shell__content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.neo-app-shell__content > * {
+  width: 100%;
+  max-width: 1080px;
+  margin-inline: auto;
+}
+
+/* Login sits centred vertically and horizontally. */
+.neo-auth {
+  margin: 0 auto;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
