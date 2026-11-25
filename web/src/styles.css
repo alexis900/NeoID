@@ -37,3 +37,8 @@ body {
   gap: var(--neo-space-3);
   align-items: end;
 }
+
+.neo-auth__theme {
+  display: flex;
+  justify-content: flex-end;
+}
