@@ -20,3 +20,7 @@ pnpm test
 El job `web` necesita leer el submódulo privado. Actívalo con la variable de repositorio `NEOUI_SUBMODULE_CI=true` y un secreto `NEOUI_READ_TOKEN` con permiso de lectura sobre NeoUI. Sin ambos, el job se omite y la verificación se hace en local.
 
 `pnpm test` renderiza la consola en jsdom y ejecuta axe (sin violaciones críticas ni serias) además de comprobar los estados de carga, error y vacío.
+
+## Marca
+
+El login usa `web/src/Brand.tsx`: marca vectorial y wordmark `NeoID`. El componente acepta `markSrc` y `productName` como punto de extensión para que, en el futuro, un administrador pueda sustituir el logo sin tocar el resto de la consola. El favicon vive en `web/public/favicon.svg`.
