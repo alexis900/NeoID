@@ -41,6 +41,12 @@ export const mockClient: ApiClient = {
   async updateUserProfile() {
     return;
   },
+  async setUserAdmin() {
+    return;
+  },
+  async createAdminUser() {
+    return;
+  },
   async removeUser() {
     return;
   },

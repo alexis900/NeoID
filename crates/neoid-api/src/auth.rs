@@ -148,7 +148,7 @@ pub async fn current(
     Ok(Json(SessionResponse {
         identity_id: session.identity_id,
         organization_id: session.organization_id,
-        is_admin: state.is_admin(session.identity_id),
+        is_admin: state.is_admin(session.identity_id).await,
         theme,
     }))
 }

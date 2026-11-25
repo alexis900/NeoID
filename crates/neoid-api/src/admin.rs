@@ -14,6 +14,35 @@ use crate::request_id::REQUEST_ID_HEADER;
 use crate::state::AppState;
 use crate::tenant::CurrentIdentity;
 
+/// New user payload.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct CreateUserRequest {
+    /// Email address.
+    pub email: String,
+    /// Display name.
+    pub display_name: String,
+    /// Locale tag.
+    pub locale: String,
+    /// Initial password.
+    pub password: String,
+    /// Grant platform administrator.
+    pub is_admin: bool,
+}
+
+/// Administrator flag payload.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct AdminFlagRequest {
+    /// Whether the identity is a platform administrator.
+    pub is_admin: bool,
+}
+
+/// Created user.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct CreatedUser {
+    /// Identity id.
+    pub id: Uuid,
+}
+
 /// Search query for the user list.
 #[derive(Debug, Deserialize)]
 pub struct UserQuery {
@@ -63,8 +92,8 @@ pub struct OrganizationOption {
     pub name: String,
 }
 
-fn require_admin(state: &AppState, identity: CurrentIdentity) -> Result<(), ApiError> {
-    if state.is_admin(identity.0) {
+async fn require_admin(state: &AppState, identity: CurrentIdentity) -> Result<(), ApiError> {
+    if state.is_admin(identity.0).await {
         Ok(())
     } else {
         Err(ApiError::Forbidden)
@@ -92,11 +121,63 @@ fn admin_error(error: AdminError) -> ApiError {
         AdminError::InvalidStatus => ApiError::Validation("invalid status".to_owned()),
         AdminError::InvalidProfile => ApiError::Validation("invalid profile".to_owned()),
         AdminError::AlreadyMember => ApiError::Conflict("already a member".to_owned()),
+        AdminError::EmailTaken => ApiError::Conflict("email is already registered".to_owned()),
+        AdminError::WeakPassword => {
+            ApiError::Validation("password does not satisfy the policy".to_owned())
+        }
         AdminError::SelfModification => {
             ApiError::Conflict("cannot modify your own administrator account".to_owned())
         }
         other @ AdminError::Database(_) => ApiError::Internal(anyhow::Error::new(other)),
     }
+}
+
+/// Creates a user.
+#[utoipa::path(post, path = "/v1/admin/users", tag = "admin", request_body = CreateUserRequest,
+    responses((status = 201, body = CreatedUser), (status = 401), (status = 403), (status = 409), (status = 422)))]
+pub async fn create_user(
+    identity: CurrentIdentity,
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<CreateUserRequest>,
+) -> ApiResult<(StatusCode, Json<CreatedUser>)> {
+    require_admin(&state, identity).await?;
+    let email = neoid_identity::EmailAddress::parse(&request.email)
+        .map_err(|_| ApiError::Validation("invalid email".to_owned()))?;
+    let id = state
+        .admin()
+        .create_user(
+            identity.0,
+            &email,
+            &request.display_name,
+            &request.locale,
+            &request.password,
+            request.is_admin,
+            request_id(&headers),
+        )
+        .await
+        .map_err(admin_error)?;
+    Ok((StatusCode::CREATED, Json(CreatedUser { id })))
+}
+
+/// Grants or revokes platform administrator.
+#[utoipa::path(put, path = "/v1/admin/users/{user_id}/admin", tag = "admin", request_body = AdminFlagRequest,
+    responses((status = 204), (status = 401), (status = 403), (status = 404), (status = 409)))]
+pub async fn set_admin(
+    identity: CurrentIdentity,
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Path(parameters): Path<BTreeMap<String, String>>,
+    Json(request): Json<AdminFlagRequest>,
+) -> ApiResult<StatusCode> {
+    require_admin(&state, identity).await?;
+    let user_id = parse_user_id(&parameters)?;
+    state
+        .admin()
+        .set_admin(identity.0, user_id, request.is_admin, request_id(&headers))
+        .await
+        .map_err(admin_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Lists users for administrators.
@@ -106,7 +187,7 @@ pub async fn list_users(
     State(state): State<AppState>,
     Query(query): Query<UserQuery>,
 ) -> ApiResult<Json<UsersResponse>> {
-    require_admin(&state, identity)?;
+    require_admin(&state, identity).await?;
     let users = state
         .admin()
         .list_users(&query.search)
@@ -121,7 +202,7 @@ pub async fn list_organizations(
     identity: CurrentIdentity,
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<OrganizationOption>>> {
-    require_admin(&state, identity)?;
+    require_admin(&state, identity).await?;
     let organizations = state.admin().organizations().await.map_err(admin_error)?;
     Ok(Json(
         organizations
@@ -141,7 +222,7 @@ pub async fn set_status(
     Path(parameters): Path<BTreeMap<String, String>>,
     Json(request): Json<StatusRequest>,
 ) -> ApiResult<StatusCode> {
-    require_admin(&state, identity)?;
+    require_admin(&state, identity).await?;
     let user_id = parse_user_id(&parameters)?;
     let status = UserStatus::parse(&request.status)
         .ok_or(AdminError::InvalidStatus)
@@ -164,7 +245,7 @@ pub async fn update_profile(
     Path(parameters): Path<BTreeMap<String, String>>,
     Json(request): Json<ProfileRequest>,
 ) -> ApiResult<StatusCode> {
-    require_admin(&state, identity)?;
+    require_admin(&state, identity).await?;
     let user_id = parse_user_id(&parameters)?;
     state
         .admin()
@@ -188,7 +269,7 @@ pub async fn remove_user(
     headers: axum::http::HeaderMap,
     Path(parameters): Path<BTreeMap<String, String>>,
 ) -> ApiResult<StatusCode> {
-    require_admin(&state, identity)?;
+    require_admin(&state, identity).await?;
     let user_id = parse_user_id(&parameters)?;
     state
         .admin()
@@ -208,7 +289,7 @@ pub async fn move_user(
     Path(parameters): Path<BTreeMap<String, String>>,
     Json(request): Json<MoveRequest>,
 ) -> ApiResult<StatusCode> {
-    require_admin(&state, identity)?;
+    require_admin(&state, identity).await?;
     let user_id = parse_user_id(&parameters)?;
     state
         .admin()

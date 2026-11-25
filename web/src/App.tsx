@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   DescriptionList,
   Dialog,
   EmptyState,
@@ -533,6 +534,13 @@ function AdminUsers({
   const [editing, setEditing] = useState<AdminUser | null>(null);
   const [editName, setEditName] = useState('');
   const [editLocale, setEditLocale] = useState('es');
+  const [editIsAdmin, setEditIsAdmin] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [newLocale, setNewLocale] = useState('es');
+  const [newIsAdmin, setNewIsAdmin] = useState(false);
   const [target, setTarget] = useState('');
   const [pending, setPending] = useState(false);
 
@@ -587,6 +595,9 @@ function AdminUsers({
     if (!editing) return;
     try {
       await client.updateUserProfile(editing.id, editName.trim(), editLocale.trim());
+      if (editIsAdmin !== editing.isAdmin) {
+        await client.setUserAdmin(editing.id, editIsAdmin);
+      }
       setEditing(null);
       const list = await load();
       setDetails((current) =>
@@ -605,7 +616,33 @@ function AdminUsers({
   function startEditing(user: AdminUser) {
     setEditName(user.displayName);
     setEditLocale(user.locale);
+    setEditIsAdmin(user.isAdmin);
     setEditing(user);
+  }
+
+  async function createUser() {
+    try {
+      await client.createAdminUser({
+        email: newEmail.trim(),
+        displayName: newName.trim(),
+        locale: newLocale.trim(),
+        password: newPassword,
+        isAdmin: newIsAdmin,
+      });
+      setCreating(false);
+      setNewName('');
+      setNewEmail('');
+      setNewPassword('');
+      setNewIsAdmin(false);
+      await load();
+      notify({ title: 'Usuario creado', tone: 'success' });
+    } catch (cause) {
+      notify({
+        title: 'No se pudo crear',
+        description: cause instanceof Error ? cause.message : 'Revisa los datos',
+        tone: 'error',
+      });
+    }
   }
 
   async function move() {
@@ -637,6 +674,7 @@ function AdminUsers({
         <>
           {user.displayName || '—'}
           {user.id === currentIdentityId ? ' (tú)' : ''}
+          {user.isAdmin ? ' · Admin' : ''}
         </>
       ),
     },
@@ -690,7 +728,11 @@ function AdminUsers({
 
   return (
     <Stack gap={6}>
-      <PageHeader title="Usuarios" description="Ciclo de vida y pertenencia a organizaciones." />
+      <PageHeader
+        title="Usuarios"
+        description="Ciclo de vida y pertenencia a organizaciones."
+        actions={<Button onClick={() => setCreating(true)}>Nuevo usuario</Button>}
+      />
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -708,6 +750,54 @@ function AdminUsers({
       </form>
       {error ? <Alert tone="error" title="Error">{error}</Alert> : null}
       <Table rows={users} columns={columns} getRowId={(user) => user.id} caption="Usuarios" />
+      <Dialog
+        open={creating}
+        title="Nuevo usuario"
+        closeLabel="Cerrar"
+        onClose={() => setCreating(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setCreating(false)}>
+              Cancelar
+            </Button>
+            <Button onClick={createUser}>Crear</Button>
+          </>
+        }
+      >
+        <Stack gap={4}>
+          <TextField
+            label="Nombre"
+            value={newName}
+            onChange={(event) => setNewName(event.currentTarget.value)}
+          />
+          <TextField
+            label="Correo electrónico"
+            type="email"
+            required
+            value={newEmail}
+            onChange={(event) => setNewEmail(event.currentTarget.value)}
+          />
+          <TextField
+            label="Contraseña inicial"
+            type="password"
+            required
+            hint="Mínimo 12 caracteres; no puede contener el correo ni el nombre."
+            value={newPassword}
+            onChange={(event) => setNewPassword(event.currentTarget.value)}
+          />
+          <TextField
+            label="Idioma"
+            value={newLocale}
+            onChange={(event) => setNewLocale(event.currentTarget.value)}
+          />
+          <Checkbox
+            label="Administrador de plataforma"
+            checked={newIsAdmin}
+            onChange={(event) => setNewIsAdmin(event.currentTarget.checked)}
+          />
+        </Stack>
+      </Dialog>
+
       <Dialog
         open={details !== null}
         title={`Propiedades de ${details?.displayName ?? ''}`}
@@ -826,6 +916,12 @@ function AdminUsers({
             maxLength={35}
             hint="Etiqueta BCP 47, por ejemplo es o en-GB."
             onChange={(event) => setEditLocale(event.currentTarget.value)}
+          />
+          <Checkbox
+            label="Administrador de plataforma"
+            checked={editIsAdmin}
+            disabled={editing?.id === currentIdentityId}
+            onChange={(event) => setEditIsAdmin(event.currentTarget.checked)}
           />
         </Stack>
       </Dialog>

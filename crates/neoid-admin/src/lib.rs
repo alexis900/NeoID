@@ -1,7 +1,8 @@
 //! Platform administration: user lifecycle and organization moves.
 
 use neoid_audit::AuditService;
-use neoid_authn::{SessionConfig, SessionService};
+use neoid_authn::{PasswordPolicy, SessionConfig, SessionService, hash_password};
+use neoid_identity::EmailAddress;
 use sqlx::{PgPool, Row as _};
 use uuid::Uuid;
 
@@ -74,6 +75,8 @@ pub struct AdminUser {
     pub theme: String,
     /// Whether a password credential exists.
     pub has_password: bool,
+    /// Whether the identity is a platform administrator.
+    pub is_admin: bool,
     /// Creation date.
     pub created_at: String,
     /// Last update.
@@ -99,6 +102,12 @@ pub enum AdminError {
     /// An administrator cannot disable or delete their own account.
     #[error("cannot modify your own administrator account")]
     SelfModification,
+    /// The email already belongs to an identity.
+    #[error("email is already registered")]
+    EmailTaken,
+    /// The password does not satisfy the policy.
+    #[error("password does not satisfy the policy")]
+    WeakPassword,
     /// Source membership missing.
     #[error("source membership not found")]
     SourceMissing,
@@ -132,6 +141,141 @@ impl AdminService {
             sessions,
             audit,
         }
+    }
+
+    /// Whether an identity is a platform administrator.
+    pub async fn is_platform_admin(&self, identity_id: Uuid) -> Result<bool, AdminError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM platform_admins WHERE identity_id = $1)",
+        )
+        .bind(identity_id)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Creates an active, verified user with a password.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_user(
+        &self,
+        actor: Uuid,
+        email: &EmailAddress,
+        display_name: &str,
+        locale: &str,
+        password: &str,
+        is_admin: bool,
+        request_id: Option<&str>,
+    ) -> Result<Uuid, AdminError> {
+        let display_name = display_name.trim();
+        let locale = locale.trim();
+        if display_name.is_empty()
+            || display_name.chars().count() > 200
+            || !(2..=35).contains(&locale.chars().count())
+        {
+            return Err(AdminError::InvalidProfile);
+        }
+        PasswordPolicy::default()
+            .validate(password, email.normalized(), display_name)
+            .map_err(|_| AdminError::WeakPassword)?;
+        let phc = hash_password(password).map_err(|_| AdminError::WeakPassword)?;
+        let id = Uuid::now_v7();
+
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO identities (id, status, display_name, locale)
+             VALUES ($1, 'active', $2, $3)",
+        )
+        .bind(id)
+        .bind(display_name)
+        .bind(locale)
+        .execute(&mut *transaction)
+        .await?;
+        let inserted = sqlx::query(
+            "INSERT INTO identity_emails
+                (id, identity_id, email, email_normalized, verified_at, is_primary)
+             VALUES ($1, $2, $3, $4, now(), true)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(id)
+        .bind(email.original())
+        .bind(email.normalized())
+        .execute(&mut *transaction)
+        .await;
+        if let Err(error) = inserted {
+            if error
+                .as_database_error()
+                .and_then(sqlx::error::DatabaseError::constraint)
+                .is_some_and(|name| name == "identity_emails_email_normalized_key")
+            {
+                return Err(AdminError::EmailTaken);
+            }
+            return Err(AdminError::Database(error));
+        }
+        sqlx::query(
+            "INSERT INTO password_credentials (identity_id, password_hash) VALUES ($1, $2)",
+        )
+        .bind(id)
+        .bind(phc)
+        .execute(&mut *transaction)
+        .await?;
+        if is_admin {
+            sqlx::query("INSERT INTO platform_admins (identity_id) VALUES ($1)")
+                .bind(id)
+                .execute(&mut *transaction)
+                .await?;
+        }
+        transaction.commit().await?;
+
+        self.record(actor, id, "admin.user.create", "identity", request_id)
+            .await;
+        Ok(id)
+    }
+
+    /// Grants or revokes the platform administrator role.
+    pub async fn set_admin(
+        &self,
+        actor: Uuid,
+        identity_id: Uuid,
+        enabled: bool,
+        request_id: Option<&str>,
+    ) -> Result<(), AdminError> {
+        if identity_id == actor && !enabled {
+            return Err(AdminError::SelfModification);
+        }
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM identities WHERE id = $1)")
+                .bind(identity_id)
+                .fetch_one(&self.pool)
+                .await?;
+        if !exists {
+            return Err(AdminError::NotFound);
+        }
+        if enabled {
+            sqlx::query(
+                "INSERT INTO platform_admins (identity_id) VALUES ($1)
+                 ON CONFLICT (identity_id) DO NOTHING",
+            )
+            .bind(identity_id)
+            .execute(&self.pool)
+            .await?;
+        } else {
+            sqlx::query("DELETE FROM platform_admins WHERE identity_id = $1")
+                .bind(identity_id)
+                .execute(&self.pool)
+                .await?;
+        }
+        self.record(
+            actor,
+            identity_id,
+            if enabled {
+                "admin.user.grant"
+            } else {
+                "admin.user.revoke"
+            },
+            "identity",
+            request_id,
+        )
+        .await;
+        Ok(())
     }
 
     /// Loads persisted platform administrators.
@@ -170,6 +314,8 @@ impl AdminService {
                     COALESCE(e.email_normalized, '') AS email_normalized,
                     EXISTS (SELECT 1 FROM password_credentials c WHERE c.identity_id = i.id)
                       AS has_password,
+                    EXISTS (SELECT 1 FROM platform_admins a WHERE a.identity_id = i.id)
+                      AS is_admin,
                     COALESCE(
                       json_agg(
                         json_build_object(
@@ -213,6 +359,7 @@ impl AdminService {
                     locale: row.try_get("locale")?,
                     theme: row.try_get("theme")?,
                     has_password: row.try_get("has_password")?,
+                    is_admin: row.try_get("is_admin")?,
                     created_at: row.try_get("created_at")?,
                     updated_at: row.try_get("updated_at")?,
                     deactivated_at: row.try_get("deactivated_at")?,

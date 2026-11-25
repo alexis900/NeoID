@@ -38,6 +38,10 @@ pub fn router(state: AppState) -> Router {
             axum::routing::patch(crate::admin::set_status).delete(crate::admin::remove_user),
         )
         .route(
+            "/v1/admin/users/{user_id}/admin",
+            axum::routing::put(crate::admin::set_admin),
+        )
+        .route(
             "/v1/admin/users/{user_id}/move",
             post(crate::admin::move_user),
         )
