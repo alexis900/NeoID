@@ -27,6 +27,24 @@ pub fn router(state: AppState) -> Router {
         .route("/readyz", get(ready))
         .route("/metrics", get(metrics))
         .route("/openapi.json", get(openapi))
+        .route("/v1/branding", get(crate::settings::branding))
+        .route("/v1/admin/users", get(crate::admin::list_users))
+        .route(
+            "/v1/admin/organizations",
+            get(crate::admin::list_organizations),
+        )
+        .route(
+            "/v1/admin/users/{user_id}",
+            axum::routing::patch(crate::admin::set_status).delete(crate::admin::remove_user),
+        )
+        .route(
+            "/v1/admin/users/{user_id}/move",
+            post(crate::admin::move_user),
+        )
+        .route(
+            "/v1/admin/settings",
+            get(crate::settings::read_settings).put(crate::settings::update_settings),
+        )
         .route("/v1/auth/login", post(crate::auth::login))
         .route("/v1/auth/logout", post(crate::auth::logout))
         .route("/v1/auth/session", get(crate::auth::current))

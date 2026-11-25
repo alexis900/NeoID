@@ -63,6 +63,7 @@ Variables de entorno del despliegue:
 | `ACME_EMAIL` | vacío | Contacto para la cuenta ACME |
 | `NEOID_HTTP_PORT` | `80` | Puerto público de HTTP |
 | `NEOID_HTTPS_PORT` | `443` | Puerto público de HTTPS |
+| `NEOID_ADMIN_IDENTITIES` | vacío | UUIDs de administradores de plataforma, separados por comas |
 | `RUST_LOG` | `info,tower_http=warn` | Filtro de logs |
 
 ## Secretos
@@ -91,6 +92,21 @@ Los roles se crean al inicializar un volumen vacío. Si actualizas una instalaci
 Compose los monta como secretos en `/run/secrets/` y la aplicación los lee mediante las variables `NEOID_DATABASE_URL_FILE` y `NEOID_MASTER_KEY_FILE`. Cualquier variable `NEOID_*` admite el sufijo `_FILE`, también en systemd con `LoadCredential`.
 
 En producción, rota el `master_key` solo con un procedimiento que recifre los datos dependientes; hasta que exista, trátalo como inmutable.
+
+## Administración
+
+Los administradores de plataforma se declaran con `NEOID_ADMIN_IDENTITIES` (UUIDs de identidad). Solo ellos ven **Usuarios** y **Configuración** en la consola y pueden:
+
+- Habilitar, suspender o eliminar identidades (eliminar desactiva, revoca sesiones y borra membresías).
+- Mover una membresía de una organización a otra.
+- Cambiar el nombre del producto y la URL del logo.
+
+Cada acción administrativa queda en `audit_events` con actor, objetivo y request ID.
+
+```bash
+export NEOID_ADMIN_IDENTITIES=085592d9-c876-4311-93bf-d300c28982c7
+docker compose up -d
+```
 
 ## Volúmenes
 

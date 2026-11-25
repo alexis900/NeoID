@@ -29,7 +29,15 @@ use utoipa::OpenApi;
         crate::members::list_members,
         crate::members::list_invitations,
         crate::members::invite_member,
-        crate::members::revoke_invitation
+        crate::members::revoke_invitation,
+        crate::settings::branding,
+        crate::settings::read_settings,
+        crate::settings::update_settings,
+        crate::admin::list_users,
+        crate::admin::list_organizations,
+        crate::admin::set_status,
+        crate::admin::remove_user,
+        crate::admin::move_user
     ),
     components(schemas(
         crate::problem::ProblemDetails,
@@ -41,7 +49,13 @@ use utoipa::OpenApi;
         crate::auth::OrganizationResponse,
         crate::members::MemberResponse,
         crate::members::InvitationResponse,
-        crate::members::InviteRequest
+        crate::members::InviteRequest,
+        crate::settings::BrandingResponse,
+        crate::settings::BrandingUpdate,
+        crate::admin::UsersResponse,
+        crate::admin::StatusRequest,
+        crate::admin::MoveRequest,
+        crate::admin::OrganizationOption
     )),
     tags(
         (name = "operations", description = "Liveness, readiness and metrics")

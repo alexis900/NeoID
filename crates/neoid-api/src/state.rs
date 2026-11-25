@@ -1,12 +1,15 @@
 //! Shared axum application state.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use sqlx::PgPool;
 
+use neoid_admin::AdminService;
 use neoid_authn::{AuthnService, SessionConfig, ThrottleConfig};
 use neoid_identity::DiscardingMailer;
 use neoid_organizations::{MembershipService, OrganizationService};
+use neoid_settings::SettingsService;
 
 use crate::metrics::Metrics;
 
@@ -22,6 +25,9 @@ pub struct AppState {
     cookie_secure: bool,
     trusted_proxies: Vec<String>,
     issuer_origin: Option<String>,
+    settings: SettingsService,
+    admin: AdminService,
+    admins: HashSet<uuid::Uuid>,
 }
 
 impl AppState {
@@ -30,6 +36,8 @@ impl AppState {
     pub fn new(pool: PgPool, metrics_enabled: bool) -> Self {
         let memberships = MembershipService::new(pool.clone(), Arc::new(DiscardingMailer));
         let organizations = OrganizationService::new(pool.clone());
+        let settings = SettingsService::new(pool.clone());
+        let admin = AdminService::new(pool.clone());
         let auth = AuthnService::new(
             pool.clone(),
             Arc::new(DiscardingMailer),
@@ -46,6 +54,9 @@ impl AppState {
             cookie_secure: false,
             trusted_proxies: Vec::new(),
             issuer_origin: None,
+            settings,
+            admin,
+            admins: HashSet::new(),
         }
     }
 
@@ -104,6 +115,31 @@ impl AppState {
     #[must_use]
     pub fn issuer_origin(&self) -> Option<&str> {
         self.issuer_origin.as_deref()
+    }
+
+    /// Administration service.
+    #[must_use]
+    pub fn admin(&self) -> &AdminService {
+        &self.admin
+    }
+
+    /// Settings service.
+    #[must_use]
+    pub fn settings(&self) -> &SettingsService {
+        &self.settings
+    }
+
+    /// Registers platform administrators.
+    #[must_use]
+    pub fn with_admin_identities(mut self, identities: Vec<uuid::Uuid>) -> Self {
+        self.admins = identities.into_iter().collect();
+        self
+    }
+
+    /// Whether an identity is a platform administrator.
+    #[must_use]
+    pub fn is_admin(&self, identity: uuid::Uuid) -> bool {
+        self.admins.contains(&identity)
     }
 
     /// Authentication service.

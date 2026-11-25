@@ -4,6 +4,7 @@ import {
   AppShell,
   Badge,
   Button,
+  Card,
   Dialog,
   EmptyState,
   Header,
@@ -11,6 +12,7 @@ import {
   Menu,
   MenuItem,
   PageHeader,
+  SelectField,
   Sidebar,
   SidebarGroup,
   SidebarItem,
@@ -24,12 +26,15 @@ import {
 import type { TableColumn } from '@neoui/react';
 import { Brand } from './Brand.js';
 import type {
+  AdminUser,
   ApiClient,
   AuthSession,
+  Branding,
   Invitation,
   Member,
   MemberStatus,
   Organization,
+  OrganizationOption,
 } from './api/types.js';
 
 const statusTone: Record<MemberStatus, 'success' | 'warning' | 'danger'> = {
@@ -104,9 +109,11 @@ export function MembersSection({
 
 export function LoginScreen({
   client,
+  branding,
   onAuthenticated,
 }: {
   client: ApiClient;
+  branding: Branding;
   onAuthenticated: () => void;
 }) {
   const [mode, setMode] = useState<'login' | 'reset'>('login');
@@ -143,7 +150,10 @@ export function LoginScreen({
 
   return (
     <main id="neo-main" className="neo-auth">
-      <Brand />
+      <Brand
+        markSrc={branding.logoUrl ?? undefined}
+        productName={branding.productName}
+      />
       <h1>{mode === 'login' ? 'Iniciar sesión' : 'Recuperar cuenta'}</h1>
       <p>Accede a la consola de NeoID con tu cuenta.</p>
       {error ? <Alert tone="error" title="Error">{error}</Alert> : null}
@@ -182,7 +192,15 @@ export function LoginScreen({
   );
 }
 
-function Gate({ client }: { client: ApiClient }) {
+function Gate({
+  client,
+  branding,
+  onBranding,
+}: {
+  client: ApiClient;
+  branding: Branding;
+  onBranding: (branding: Branding) => void;
+}) {
   const [session, setSession] = useState<AuthSession | null | undefined>(undefined);
 
   useEffect(() => {
@@ -201,16 +219,35 @@ function Gate({ client }: { client: ApiClient }) {
     return (
       <LoginScreen
         client={client}
+        branding={branding}
         onAuthenticated={() => {
           client.currentSession().then(setSession).catch(() => setSession(null));
         }}
       />
     );
   }
-  return <Shell client={client} />;
+  return (
+    <Shell
+      client={client}
+      isAdmin={session.isAdmin}
+      branding={branding}
+      onBranding={onBranding}
+    />
+  );
 }
 
-function Shell({ client }: { client: ApiClient }) {
+function Shell({
+  client,
+  isAdmin,
+  branding,
+  onBranding,
+}: {
+  client: ApiClient;
+  isAdmin: boolean;
+  branding: Branding;
+  onBranding: (branding: Branding) => void;
+}) {
+  const [view, setView] = useState<'members' | 'users' | 'settings'>('members');
   const { notify } = useToast();
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organization, setOrganization] = useState<Organization | null>(null);
@@ -317,6 +354,16 @@ function Shell({ client }: { client: ApiClient }) {
         }
         sidebar={
           <Sidebar label="Navegación principal">
+            {isAdmin ? (
+              <SidebarGroup label="Administración">
+                <SidebarItem active={view === 'users'} onClick={() => setView('users')}>
+                  Usuarios
+                </SidebarItem>
+                <SidebarItem active={view === 'settings'} onClick={() => setView('settings')}>
+                  Configuración
+                </SidebarItem>
+              </SidebarGroup>
+            ) : null}
             <SidebarGroup label="Organizaciones">
               {organizations.map((item) => (
                 <SidebarItem
@@ -331,22 +378,28 @@ function Shell({ client }: { client: ApiClient }) {
           </Sidebar>
         }
       >
-        <Stack gap={6}>
-          <PageHeader
-            title={organization?.name ?? 'Organización'}
-            description="Miembros e invitaciones de la organización activa."
-            actions={
-              <Button onClick={() => setInviteOpen(true)} disabled={!organization}>
-                Invitar miembro
-              </Button>
-            }
-          />
-          <MembersSection members={members} error={error} loading={members === null && !error} />
-          <Stack gap={3}>
-            <h2>Invitaciones pendientes</h2>
-            <InvitationsSection invitations={invitations} onRevoke={revokeInvitation} />
+        {view === 'users' ? (
+          <AdminUsers client={client} />
+        ) : view === 'settings' ? (
+          <AdminSettings client={client} branding={branding} onSaved={onBranding} />
+        ) : (
+          <Stack gap={6}>
+            <PageHeader
+              title={organization?.name ?? 'Organización'}
+              description="Miembros e invitaciones de la organización activa."
+              actions={
+                <Button onClick={() => setInviteOpen(true)} disabled={!organization}>
+                  Invitar miembro
+                </Button>
+              }
+            />
+            <MembersSection members={members} error={error} loading={members === null && !error} />
+            <Stack gap={3}>
+              <h2>Invitaciones pendientes</h2>
+              <InvitationsSection invitations={invitations} onRevoke={revokeInvitation} />
+            </Stack>
           </Stack>
-        </Stack>
+        )}
       </AppShell>
 
       <Dialog
@@ -378,10 +431,252 @@ function Shell({ client }: { client: ApiClient }) {
   );
 }
 
+function AdminUsers({ client }: { client: ApiClient }) {
+  const { notify } = useToast();
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [organizations, setOrganizations] = useState<OrganizationOption[]>([]);
+  const [search, setSearch] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [moving, setMoving] = useState<AdminUser | null>(null);
+  const [target, setTarget] = useState('');
+  const [pending, setPending] = useState(false);
+
+  async function load(term = search) {
+    try {
+      const [userList, organizationList] = await Promise.all([
+        client.listAdminUsers(term),
+        client.listAdminOrganizations(),
+      ]);
+      setUsers(userList);
+      setOrganizations(organizationList);
+      setError(null);
+    } catch {
+      setError('No se pudieron cargar los usuarios');
+    }
+  }
+
+  useEffect(() => {
+    void load('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client]);
+
+  async function changeStatus(user: AdminUser, status: AdminUser['status']) {
+    try {
+      await client.setUserStatus(user.id, status);
+      await load();
+      notify({ title: 'Estado actualizado', tone: 'success' });
+    } catch {
+      notify({ title: 'No se pudo cambiar el estado', tone: 'error' });
+    }
+  }
+
+  async function remove(user: AdminUser) {
+    try {
+      await client.removeUser(user.id);
+      await load();
+      notify({ title: 'Usuario eliminado', tone: 'success' });
+    } catch {
+      notify({ title: 'No se pudo eliminar', tone: 'error' });
+    }
+  }
+
+  async function move() {
+    if (!moving) return;
+    const from = moving.memberships[0]?.organizationId;
+    if (!from || !target) return;
+    setPending(true);
+    try {
+      await client.moveUser(moving.id, from, target);
+      setMoving(null);
+      setTarget('');
+      await load();
+      notify({ title: 'Usuario movido', tone: 'success' });
+    } catch {
+      notify({ title: 'No se pudo mover', tone: 'error' });
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const columns: TableColumn<AdminUser>[] = [
+    { key: 'displayName', header: 'Nombre' },
+    { key: 'email', header: 'Correo' },
+    {
+      key: 'status',
+      header: 'Estado',
+      render: (user) => (
+        <Badge tone={user.status === 'active' ? 'success' : user.status === 'suspended' ? 'warning' : 'danger'}>
+          {user.status === 'active' ? 'Activo' : user.status === 'suspended' ? 'Suspendido' : 'Eliminado'}
+        </Badge>
+      ),
+    },
+    {
+      key: 'memberships',
+      header: 'Organizaciones',
+      render: (user) => user.memberships.map((membership) => membership.organizationName).join(', ') || '—',
+    },
+    {
+      key: 'actions',
+      header: 'Acciones',
+      render: (user) => (
+        <Stack gap={2} direction="row">
+          <Button size="sm" variant="secondary" onClick={() => changeStatus(user, 'active')}>
+            Habilitar
+          </Button>
+          <Button size="sm" variant="tertiary" onClick={() => changeStatus(user, 'suspended')}>
+            Deshabilitar
+          </Button>
+          <Button size="sm" variant="tertiary" onClick={() => setMoving(user)}>
+            Mover
+          </Button>
+          <Button size="sm" variant="danger" onClick={() => remove(user)}>
+            Eliminar
+          </Button>
+        </Stack>
+      ),
+    },
+  ];
+
+  return (
+    <Stack gap={6}>
+      <PageHeader title="Usuarios" description="Ciclo de vida y pertenencia a organizaciones." />
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void load();
+        }}
+      >
+        <Stack gap={3} direction="row">
+          <TextField
+            label="Buscar"
+            value={search}
+            onChange={(event) => setSearch(event.currentTarget.value)}
+          />
+          <Button type="submit">Buscar</Button>
+        </Stack>
+      </form>
+      {error ? <Alert tone="error" title="Error">{error}</Alert> : null}
+      <Table rows={users} columns={columns} getRowId={(user) => user.id} caption="Usuarios" />
+      <Dialog
+        open={moving !== null}
+        title={`Mover a ${moving?.displayName ?? ''}`}
+        closeLabel="Cerrar"
+        onClose={() => setMoving(null)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setMoving(null)}>
+              Cancelar
+            </Button>
+            <Button loading={pending} loadingLabel="Moviendo" onClick={move}>
+              Mover
+            </Button>
+          </>
+        }
+      >
+        <SelectField
+          label="Organización destino"
+          value={target}
+          onChange={(event) => setTarget(event.currentTarget.value)}
+        >
+          <option value="">Selecciona…</option>
+          {organizations
+            .filter(
+              (organization) =>
+                organization.id !== moving?.memberships[0]?.organizationId,
+            )
+            .map((organization) => (
+              <option key={organization.id} value={organization.id}>
+                {organization.name}
+              </option>
+            ))}
+        </SelectField>
+      </Dialog>
+    </Stack>
+  );
+}
+
+function AdminSettings({
+  client,
+  branding,
+  onSaved,
+}: {
+  client: ApiClient;
+  branding: Branding;
+  onSaved: (branding: Branding) => void;
+}) {
+  const { notify } = useToast();
+  const [productName, setProductName] = useState(branding.productName);
+  const [logoUrl, setLogoUrl] = useState(branding.logoUrl ?? '');
+  const [pending, setPending] = useState(false);
+
+  async function save() {
+    setPending(true);
+    try {
+      const saved = await client.updateBranding({
+        productName: productName.trim(),
+        logoUrl: logoUrl.trim() === '' ? null : logoUrl.trim(),
+      });
+      onSaved(saved);
+      notify({ title: 'Configuración guardada', tone: 'success' });
+    } catch (cause) {
+      notify({
+        title: 'No se pudo guardar',
+        description: cause instanceof Error ? cause.message : 'Revisa los valores',
+        tone: 'error',
+      });
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Stack gap={6}>
+      <PageHeader title="Configuración" description="Marca e identidad del producto." />
+      <Card>
+        <Brand markSrc={logoUrl || undefined} productName={productName || 'NeoID'} />
+      </Card>
+      <Stack gap={4}>
+        <TextField
+          label="Nombre del producto"
+          value={productName}
+          maxLength={40}
+          onChange={(event) => setProductName(event.currentTarget.value)}
+          hint="Se muestra en el login y en la cabecera."
+        />
+        <TextField
+          label="URL del logo"
+          value={logoUrl}
+          hint="https://… o una ruta del propio sitio. Déjalo vacío para usar la marca integrada."
+          onChange={(event) => setLogoUrl(event.currentTarget.value)}
+        />
+        <Button loading={pending} loadingLabel="Guardando" onClick={save}>
+          Guardar
+        </Button>
+      </Stack>
+    </Stack>
+  );
+}
+
 export function App({ client }: { client: ApiClient }) {
+  const [branding, setBranding] = useState<Branding>({
+    productName: 'NeoID',
+    logoUrl: null,
+  });
+
+  useEffect(() => {
+    let active = true;
+    client
+      .getBranding()
+      .then((result) => active && setBranding(result))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [client]);
+
   return (
     <ToastProvider regionLabel="Notificaciones" closeLabel="Cerrar notificación">
-      <Gate client={client} />
+      <Gate client={client} branding={branding} onBranding={setBranding} />
     </ToastProvider>
   );
 }

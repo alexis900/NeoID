@@ -23,8 +23,29 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Deterministic in-memory adapter used until the API is wired. */
 export const mockClient: ApiClient = {
+  async getBranding() {
+    return { productName: 'NeoID', logoUrl: null };
+  },
+  async updateBranding(branding) {
+    return branding;
+  },
+  async listAdminUsers() {
+    return [];
+  },
+  async listAdminOrganizations() {
+    return organizations.map((organization) => ({ id: organization.id, name: organization.name }));
+  },
+  async setUserStatus() {
+    return;
+  },
+  async removeUser() {
+    return;
+  },
+  async moveUser() {
+    return;
+  },
   async currentSession() {
-    return { identityId: 'demo-identity', organizationId: 'org-acme' };
+    return { identityId: 'demo-identity', organizationId: 'org-acme', isAdmin: true };
   },
   async login() {
     return;

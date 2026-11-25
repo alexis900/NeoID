@@ -859,16 +859,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "neoid-admin"
+version = "0.2.0"
+dependencies = [
+ "neoid-audit",
+ "neoid-authn",
+ "neoid-core",
+ "neoid-identity",
+ "neoid-organizations",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tracing",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
 name = "neoid-api"
 version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
  "http-body-util",
+ "neoid-admin",
  "neoid-authn",
  "neoid-core",
  "neoid-identity",
  "neoid-organizations",
+ "neoid-settings",
  "serde",
  "serde_json",
  "sqlx",
@@ -923,6 +943,7 @@ dependencies = [
  "thiserror",
  "toml",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -975,6 +996,18 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+]
+
+[[package]]
+name = "neoid-settings"
+version = "0.2.0"
+dependencies = [
+ "neoid-core",
+ "serde",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

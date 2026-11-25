@@ -73,7 +73,11 @@ describe('members states', () => {
 describe('login', () => {
   it('renders a generic login form without provider details', () => {
     const html = renderToStaticMarkup(
-      React.createElement(LoginScreen, { client: mockClient, onAuthenticated() {} }),
+      React.createElement(LoginScreen, {
+        client: mockClient,
+        branding: { productName: 'NeoID', logoUrl: null },
+        onAuthenticated() {},
+      }),
     );
     assert.match(html, /Iniciar sesión/);
     assert.match(html, /Correo electrónico/);

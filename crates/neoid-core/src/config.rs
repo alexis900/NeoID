@@ -129,6 +129,15 @@ pub struct SecurityConfig {
     pub trusted_proxies: Vec<String>,
 }
 
+/// Platform administrators identified by identity id.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdminConfig {
+    /// Identities allowed to change instance-wide settings.
+    #[serde(default)]
+    pub identity_ids: Vec<uuid::Uuid>,
+}
+
 /// Metrics settings.
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -157,6 +166,9 @@ pub struct Config {
     /// Metrics settings.
     #[serde(default)]
     pub metrics: MetricsConfig,
+    /// Platform administrators.
+    #[serde(default)]
+    pub admin: AdminConfig,
 }
 
 /// Configuration failure. Never includes secret values.
@@ -271,6 +283,20 @@ impl Config {
                 variable: "NEOID_METRICS_ENABLED",
             })?;
         }
+        if let Some(value) = lookup("NEOID_ADMIN_IDENTITIES") {
+            let mut identities = Vec::new();
+            for item in value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+            {
+                let identity = item.parse().map_err(|_| ConfigError::Environment {
+                    variable: "NEOID_ADMIN_IDENTITIES",
+                })?;
+                identities.push(identity);
+            }
+            self.admin.identity_ids = identities;
+        }
         if let Some(value) = lookup("NEOID_TRUSTED_PROXIES") {
             self.security.trusted_proxies = value
                 .split(',')
@@ -361,6 +387,7 @@ const ENVIRONMENT_VARIABLES: &[&str] = &[
     "NEOID_MASTER_KEY",
     "NEOID_METRICS_ENABLED",
     "NEOID_TRUSTED_PROXIES",
+    "NEOID_ADMIN_IDENTITIES",
 ];
 
 /// Reads every override from the process environment.
@@ -538,6 +565,23 @@ mod tests {
         let error = production_with(|config| config.security.master_key = Secret::from("short"))
             .expect_err("must fail");
         assert!(error.to_string().contains("master_key"));
+    }
+
+    #[test]
+    fn parses_platform_administrators() {
+        let mut config = Config::from_toml(PRODUCTION).expect("valid");
+        let identity = "085592d9-c876-4311-93bf-d300c28982c7";
+        config
+            .apply_environment(|name| {
+                (name == "NEOID_ADMIN_IDENTITIES").then(|| identity.to_owned())
+            })
+            .expect("override");
+        assert_eq!(config.admin.identity_ids.len(), 1);
+
+        let error = config
+            .apply_environment(|name| (name == "NEOID_ADMIN_IDENTITIES").then(|| "nope".to_owned()))
+            .expect_err("invalid uuid");
+        assert!(matches!(error, ConfigError::Environment { .. }));
     }
 
     #[test]

@@ -1,4 +1,13 @@
-import type { ApiClient, AuthSession, Invitation, Member, Organization } from './types.js';
+import type {
+  AdminUser,
+  ApiClient,
+  AuthSession,
+  Branding,
+  Invitation,
+  Member,
+  Organization,
+  OrganizationOption,
+} from './types.js';
 
 async function request(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(path, {
@@ -20,12 +29,78 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
 
 /** Real API adapter. Session lives in an HttpOnly cookie. */
 export const httpClient: ApiClient = {
+  async getBranding() {
+    const body = await json<{ product_name: string; logo_url: string | null }>('/v1/branding');
+    return { productName: body.product_name, logoUrl: body.logo_url };
+  },
+  async updateBranding(branding) {
+    const body = await json<{ product_name: string; logo_url: string | null }>(
+      '/v1/admin/settings',
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          product_name: branding.productName,
+          logo_url: branding.logoUrl,
+        }),
+      },
+    );
+    return { productName: body.product_name, logoUrl: body.logo_url };
+  },
+  async listAdminUsers(search) {
+    const body = await json<{ users: Array<Record<string, unknown>> }>(
+      `/v1/admin/users?search=${encodeURIComponent(search)}`,
+    );
+    return body.users.map((user) => ({
+      id: String(user.id),
+      displayName: String(user.display_name),
+      email: String(user.email),
+      status: user.status as AdminUser['status'],
+      memberships: (user.memberships as Array<Record<string, string>>).map((membership) => ({
+        organizationId: membership.organization_id ?? '',
+        organizationName: membership.organization_name ?? '',
+        status: membership.status ?? '',
+      })),
+    }));
+  },
+  async listAdminOrganizations() {
+    const body = await json<Array<{ id: string; name: string }>>('/v1/admin/organizations');
+    return body satisfies OrganizationOption[];
+  },
+  async setUserStatus(userId, status) {
+    const response = await request(`/v1/admin/users/${userId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    if (!response.ok) throw new Error('No se pudo cambiar el estado');
+  },
+  async removeUser(userId) {
+    const response = await request(`/v1/admin/users/${userId}`, { method: 'DELETE' });
+    if (!response.ok) throw new Error('No se pudo eliminar');
+  },
+  async moveUser(userId, fromOrganizationId, toOrganizationId) {
+    const response = await request(`/v1/admin/users/${userId}/move`, {
+      method: 'POST',
+      body: JSON.stringify({
+        from_organization_id: fromOrganizationId,
+        to_organization_id: toOrganizationId,
+      }),
+    });
+    if (!response.ok) throw new Error('No se pudo mover');
+  },
   async currentSession() {
     const response = await request('/v1/auth/session');
     if (response.status === 401) return null;
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body = (await response.json()) as { identity_id: string; organization_id: string | null };
-    return { identityId: body.identity_id, organizationId: body.organization_id } satisfies AuthSession;
+    const body = (await response.json()) as {
+      identity_id: string;
+      organization_id: string | null;
+      is_admin: boolean;
+    };
+    return {
+      identityId: body.identity_id,
+      organizationId: body.organization_id,
+      isAdmin: body.is_admin,
+    } satisfies AuthSession;
   },
   async login(email, password) {
     const response = await request('/v1/auth/login', {

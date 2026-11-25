@@ -53,7 +53,8 @@ async fn serve() -> Result<()> {
     let state = AppState::new(pool, config.metrics.enabled)
         .with_cookie_secure(config.security.cookie_secure)
         .with_trusted_proxies(config.security.trusted_proxies.clone())
-        .with_issuer_origin(config.issuer.origin().ascii_serialization());
+        .with_issuer_origin(config.issuer.origin().ascii_serialization())
+        .with_admin_identities(config.admin.identity_ids.clone());
     let app = router(state);
 
     let listener = tokio::net::TcpListener::bind(config.listen)
