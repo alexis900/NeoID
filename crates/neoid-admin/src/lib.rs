@@ -141,7 +141,7 @@ impl AdminService {
               WHERE $1 = ''
                  OR i.display_name ILIKE '%' || $1 || '%'
                  OR e.email ILIKE '%' || $1 || '%'
-              GROUP BY i.id, e.email
+              GROUP BY i.id, e.email, e.verified_at
               ORDER BY i.created_at DESC
               LIMIT 100",
         )
