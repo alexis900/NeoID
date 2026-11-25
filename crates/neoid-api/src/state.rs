@@ -146,9 +146,14 @@ impl AppState {
     }
 
     /// Whether an identity is a platform administrator.
-    #[must_use]
-    pub fn is_admin(&self, identity: uuid::Uuid) -> bool {
-        self.admins.contains(&identity)
+    pub async fn is_admin(&self, identity: uuid::Uuid) -> bool {
+        if self.admins.contains(&identity) {
+            return true;
+        }
+        self.admin
+            .is_platform_admin(identity)
+            .await
+            .unwrap_or(false)
     }
 
     /// Authentication service.

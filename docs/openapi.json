@@ -183,6 +183,38 @@
           "401": {},
           "403": {}
         }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Creates a user.",
+        "operationId": "create_user",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUserRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedUser"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "409": {},
+          "422": {}
+        }
       }
     },
     "/v1/admin/users/{user_id}": {
@@ -245,6 +277,32 @@
           "403": {},
           "404": {},
           "422": {}
+        }
+      }
+    },
+    "/v1/admin/users/{user_id}/admin": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Grants or revokes platform administrator.",
+        "operationId": "set_admin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdminFlagRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "409": {}
         }
       }
     },
@@ -577,6 +635,19 @@
   },
   "components": {
     "schemas": {
+      "AdminFlagRequest": {
+        "type": "object",
+        "description": "Administrator flag payload.",
+        "required": [
+          "is_admin"
+        ],
+        "properties": {
+          "is_admin": {
+            "type": "boolean",
+            "description": "Whether the identity is a platform administrator."
+          }
+        }
+      },
       "AdminUser": {
         "type": "object",
         "description": "User row for the admin console.",
@@ -586,14 +657,26 @@
           "email",
           "status",
           "email_verified",
+          "email_normalized",
           "locale",
+          "theme",
+          "has_password",
+          "is_admin",
           "created_at",
+          "updated_at",
           "memberships"
         ],
         "properties": {
           "created_at": {
             "type": "string",
-            "description": "Creation date (ISO date)."
+            "description": "Creation date."
+          },
+          "deactivated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Deactivation date, if any."
           },
           "display_name": {
             "type": "string",
@@ -603,14 +686,26 @@
             "type": "string",
             "description": "Primary email."
           },
+          "email_normalized": {
+            "type": "string",
+            "description": "Normalized email used for lookups."
+          },
           "email_verified": {
             "type": "boolean",
             "description": "Whether the primary email is verified."
+          },
+          "has_password": {
+            "type": "boolean",
+            "description": "Whether a password credential exists."
           },
           "id": {
             "type": "string",
             "format": "uuid",
             "description": "Identity id."
+          },
+          "is_admin": {
+            "type": "boolean",
+            "description": "Whether the identity is a platform administrator."
           },
           "locale": {
             "type": "string",
@@ -626,6 +721,14 @@
           "status": {
             "type": "string",
             "description": "Lifecycle status."
+          },
+          "theme": {
+            "type": "string",
+            "description": "Saved theme."
+          },
+          "updated_at": {
+            "type": "string",
+            "description": "Last update."
           }
         }
       },
@@ -666,6 +769,53 @@
           "product_name": {
             "type": "string",
             "description": "Product name."
+          }
+        }
+      },
+      "CreateUserRequest": {
+        "type": "object",
+        "description": "New user payload.",
+        "required": [
+          "email",
+          "display_name",
+          "locale",
+          "password",
+          "is_admin"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "email": {
+            "type": "string",
+            "description": "Email address."
+          },
+          "is_admin": {
+            "type": "boolean",
+            "description": "Grant platform administrator."
+          },
+          "locale": {
+            "type": "string",
+            "description": "Locale tag."
+          },
+          "password": {
+            "type": "string",
+            "description": "Initial password."
+          }
+        }
+      },
+      "CreatedUser": {
+        "type": "object",
+        "description": "Created user.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identity id."
           }
         }
       },
@@ -977,9 +1127,21 @@
         "required": [
           "organization_id",
           "organization_name",
-          "status"
+          "status",
+          "created_at"
         ],
         "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "Creation date."
+          },
+          "joined_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Join date."
+          },
           "organization_id": {
             "type": "string",
             "format": "uuid",

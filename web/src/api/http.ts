@@ -60,6 +60,7 @@ export const httpClient: ApiClient = {
       locale: String(user.locale),
       theme: String(user.theme),
       hasPassword: Boolean(user.has_password),
+      isAdmin: Boolean(user.is_admin),
       createdAt: String(user.created_at),
       updatedAt: String(user.updated_at),
       deactivatedAt: (user.deactivated_at as string | null) ?? null,
@@ -82,6 +83,26 @@ export const httpClient: ApiClient = {
       body: JSON.stringify({ status }),
     });
     if (!response.ok) throw new Error('No se pudo cambiar el estado');
+  },
+  async setUserAdmin(userId, isAdmin) {
+    const response = await request(`/v1/admin/users/${userId}/admin`, {
+      method: 'PUT',
+      body: JSON.stringify({ is_admin: isAdmin }),
+    });
+    if (!response.ok) throw new Error('No se pudo cambiar el rol');
+  },
+  async createAdminUser(input) {
+    const response = await request('/v1/admin/users', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: input.email,
+        display_name: input.displayName,
+        locale: input.locale,
+        password: input.password,
+        is_admin: input.isAdmin,
+      }),
+    });
+    if (!response.ok) throw new Error('No se pudo crear el usuario');
   },
   async updateUserProfile(userId, displayName, locale) {
     const response = await request(`/v1/admin/users/${userId}`, {

@@ -43,7 +43,7 @@ pub async fn read_settings(
     identity: CurrentIdentity,
     State(state): State<AppState>,
 ) -> ApiResult<Json<BrandingResponse>> {
-    require_admin(&state, identity)?;
+    require_admin(&state, identity).await?;
     branding(State(state)).await
 }
 
@@ -55,7 +55,7 @@ pub async fn update_settings(
     State(state): State<AppState>,
     Json(request): Json<BrandingUpdate>,
 ) -> ApiResult<Json<BrandingResponse>> {
-    require_admin(&state, identity)?;
+    require_admin(&state, identity).await?;
     let branding = state
         .settings()
         .update_branding(
@@ -73,8 +73,8 @@ pub async fn update_settings(
     }))
 }
 
-fn require_admin(state: &AppState, identity: CurrentIdentity) -> Result<(), ApiError> {
-    if state.is_admin(identity.0) {
+async fn require_admin(state: &AppState, identity: CurrentIdentity) -> Result<(), ApiError> {
+    if state.is_admin(identity.0).await {
         Ok(())
     } else {
         Err(ApiError::Forbidden)

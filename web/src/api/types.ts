@@ -40,6 +40,7 @@ export type AdminUser = {
   locale: string;
   theme: string;
   hasPassword: boolean;
+  isAdmin: boolean;
   createdAt: string;
   updatedAt: string;
   deactivatedAt: string | null;
@@ -64,6 +65,14 @@ export interface ApiClient {
   listAdminOrganizations(): Promise<OrganizationOption[]>;
   setUserStatus(userId: string, status: AdminUser['status']): Promise<void>;
   updateUserProfile(userId: string, displayName: string, locale: string): Promise<void>;
+  setUserAdmin(userId: string, isAdmin: boolean): Promise<void>;
+  createAdminUser(input: {
+    email: string;
+    displayName: string;
+    locale: string;
+    password: string;
+    isAdmin: boolean;
+  }): Promise<void>;
   removeUser(userId: string): Promise<void>;
   moveUser(userId: string, fromOrganizationId: string, toOrganizationId: string): Promise<void>;
   setTheme(theme: 'light' | 'dark' | 'system'): Promise<void>;
