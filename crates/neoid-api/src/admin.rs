@@ -92,6 +92,9 @@ fn admin_error(error: AdminError) -> ApiError {
         AdminError::InvalidStatus => ApiError::Validation("invalid status".to_owned()),
         AdminError::InvalidProfile => ApiError::Validation("invalid profile".to_owned()),
         AdminError::AlreadyMember => ApiError::Conflict("already a member".to_owned()),
+        AdminError::SelfModification => {
+            ApiError::Conflict("cannot modify your own administrator account".to_owned())
+        }
         other @ AdminError::Database(_) => ApiError::Internal(anyhow::Error::new(other)),
     }
 }

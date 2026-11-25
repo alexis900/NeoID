@@ -82,6 +82,9 @@ pub enum AdminError {
     /// Invalid profile values.
     #[error("invalid profile")]
     InvalidProfile,
+    /// An administrator cannot disable or delete their own account.
+    #[error("cannot modify your own administrator account")]
+    SelfModification,
     /// Source membership missing.
     #[error("source membership not found")]
     SourceMissing,
@@ -177,6 +180,9 @@ impl AdminService {
         status: UserStatus,
         request_id: Option<&str>,
     ) -> Result<(), AdminError> {
+        if identity_id == actor && status != UserStatus::Active {
+            return Err(AdminError::SelfModification);
+        }
         let updated = sqlx::query(
             "UPDATE identities
                 SET status = $2,
@@ -256,6 +262,9 @@ impl AdminService {
         identity_id: Uuid,
         request_id: Option<&str>,
     ) -> Result<(), AdminError> {
+        if identity_id == actor {
+            return Err(AdminError::SelfModification);
+        }
         let mut transaction = self.pool.begin().await?;
         let updated = sqlx::query(
             "UPDATE identities
