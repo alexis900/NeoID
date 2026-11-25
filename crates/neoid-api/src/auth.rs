@@ -76,6 +76,8 @@ pub struct SessionResponse {
     pub identity_id: Uuid,
     /// Active organization, if any.
     pub organization_id: Option<Uuid>,
+    /// Whether the identity can change instance settings.
+    pub is_admin: bool,
 }
 
 fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[String]) -> String {
@@ -139,6 +141,7 @@ pub async fn current(
     Ok(Json(SessionResponse {
         identity_id: session.identity_id,
         organization_id: session.organization_id,
+        is_admin: state.is_admin(session.identity_id),
     }))
 }
 

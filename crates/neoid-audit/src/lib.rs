@@ -36,6 +36,30 @@ impl AuditService {
         Self { pool }
     }
 
+    /// Records an allowed administrative action.
+    pub async fn record_allowed(
+        &self,
+        actor_identity_id: Option<Uuid>,
+        organization_id: Option<Uuid>,
+        action: &str,
+        resource: Option<&str>,
+        request_id: Option<&str>,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "INSERT INTO audit_events
+                (actor_identity_id, organization_id, action, resource, outcome, request_id)
+             VALUES ($1, $2, $3, $4, 'allowed', $5)",
+        )
+        .bind(actor_identity_id)
+        .bind(organization_id)
+        .bind(action)
+        .bind(resource)
+        .bind(request_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// Records a denial. Failures are returned so the caller can log them,
     /// but they never change the authorization decision.
     pub async fn record_denied(

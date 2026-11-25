@@ -1,0 +1,318 @@
+//! Platform administration: user lifecycle and organization moves.
+
+use neoid_audit::AuditService;
+use neoid_authn::{SessionConfig, SessionService};
+use sqlx::{PgPool, Row as _};
+use uuid::Uuid;
+
+/// Identity lifecycle as managed by an administrator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserStatus {
+    /// Can sign in.
+    Active,
+    /// Cannot sign in; sessions revoked.
+    Suspended,
+    /// Removed from the platform; sessions revoked and memberships deleted.
+    Deactivated,
+}
+
+impl UserStatus {
+    /// Database value.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Suspended => "suspended",
+            Self::Deactivated => "deactivated",
+        }
+    }
+
+    /// Parses a client value.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "active" => Some(Self::Active),
+            "suspended" => Some(Self::Suspended),
+            "deactivated" => Some(Self::Deactivated),
+            _ => None,
+        }
+    }
+}
+
+/// Membership shown in the admin user list.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
+pub struct UserMembership {
+    /// Organization id.
+    pub organization_id: Uuid,
+    /// Organization name.
+    pub organization_name: String,
+    /// Membership status.
+    pub status: String,
+}
+
+/// User row for the admin console.
+#[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
+pub struct AdminUser {
+    /// Identity id.
+    pub id: Uuid,
+    /// Display name.
+    pub display_name: String,
+    /// Primary email.
+    pub email: String,
+    /// Lifecycle status.
+    pub status: String,
+    /// Memberships.
+    pub memberships: Vec<UserMembership>,
+}
+
+/// Administration failures.
+#[derive(Debug, thiserror::Error)]
+pub enum AdminError {
+    /// The identity does not exist.
+    #[error("user not found")]
+    NotFound,
+    /// Invalid target status.
+    #[error("invalid status")]
+    InvalidStatus,
+    /// Source membership missing.
+    #[error("source membership not found")]
+    SourceMissing,
+    /// Target organization missing.
+    #[error("target organization not found")]
+    TargetMissing,
+    /// The identity already belongs to the target organization.
+    #[error("identity already belongs to the target organization")]
+    AlreadyMember,
+    /// PostgreSQL failed.
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+}
+
+/// Administration use cases.
+#[derive(Clone)]
+pub struct AdminService {
+    pool: PgPool,
+    sessions: SessionService,
+    audit: AuditService,
+}
+
+impl AdminService {
+    /// Builds the service.
+    #[must_use]
+    pub fn new(pool: PgPool) -> Self {
+        let sessions = SessionService::new(pool.clone(), SessionConfig::default());
+        let audit = AuditService::new(pool.clone());
+        Self {
+            pool,
+            sessions,
+            audit,
+        }
+    }
+
+    /// Lists users, optionally filtered by name or email.
+    pub async fn list_users(&self, search: &str) -> Result<Vec<AdminUser>, AdminError> {
+        let rows = sqlx::query(
+            "SELECT i.id, i.display_name, i.status,
+                    COALESCE(e.email, '') AS email,
+                    COALESCE(
+                      json_agg(
+                        json_build_object(
+                          'organization_id', o.id,
+                          'organization_name', o.name,
+                          'status', m.status
+                        ) ORDER BY o.name
+                      ) FILTER (WHERE m.id IS NOT NULL),
+                      '[]'::json
+                    ) AS memberships
+               FROM identities i
+               LEFT JOIN identity_emails e ON e.identity_id = i.id AND e.is_primary
+               LEFT JOIN memberships m ON m.identity_id = i.id
+               LEFT JOIN organizations o ON o.id = m.organization_id
+              WHERE $1 = ''
+                 OR i.display_name ILIKE '%' || $1 || '%'
+                 OR e.email ILIKE '%' || $1 || '%'
+              GROUP BY i.id, e.email
+              ORDER BY i.created_at DESC
+              LIMIT 100",
+        )
+        .bind(search)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(|row| {
+                let memberships: serde_json::Value = row.try_get("memberships")?;
+                let memberships = serde_json::from_value(memberships).map_err(|_| {
+                    AdminError::Database(sqlx::Error::Protocol("bad memberships".to_owned()))
+                })?;
+                Ok(AdminUser {
+                    id: row.try_get("id")?,
+                    display_name: row.try_get("display_name")?,
+                    email: row.try_get("email")?,
+                    status: row.try_get("status")?,
+                    memberships,
+                })
+            })
+            .collect()
+    }
+
+    /// Changes the lifecycle status and revokes sessions when leaving `active`.
+    pub async fn set_status(
+        &self,
+        actor: Uuid,
+        identity_id: Uuid,
+        status: UserStatus,
+        request_id: Option<&str>,
+    ) -> Result<(), AdminError> {
+        let updated = sqlx::query(
+            "UPDATE identities
+                SET status = $2,
+                    deactivated_at = CASE WHEN $2 = 'deactivated' THEN now() ELSE NULL END,
+                    updated_at = now()
+              WHERE id = $1",
+        )
+        .bind(identity_id)
+        .bind(status.as_str())
+        .execute(&self.pool)
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Err(AdminError::NotFound);
+        }
+        if status != UserStatus::Active {
+            self.sessions
+                .revoke_all(identity_id, "administrator action")
+                .await
+                .ok();
+        }
+        self.record(
+            actor,
+            identity_id,
+            "admin.user.status",
+            status.as_str(),
+            request_id,
+        )
+        .await;
+        Ok(())
+    }
+
+    /// Deactivates a user, revokes sessions and removes memberships.
+    pub async fn remove(
+        &self,
+        actor: Uuid,
+        identity_id: Uuid,
+        request_id: Option<&str>,
+    ) -> Result<(), AdminError> {
+        let mut transaction = self.pool.begin().await?;
+        let updated = sqlx::query(
+            "UPDATE identities
+                SET status = 'deactivated', deactivated_at = now(), updated_at = now()
+              WHERE id = $1",
+        )
+        .bind(identity_id)
+        .execute(&mut *transaction)
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Err(AdminError::NotFound);
+        }
+        sqlx::query("DELETE FROM memberships WHERE identity_id = $1")
+            .bind(identity_id)
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+
+        self.sessions
+            .revoke_all(identity_id, "account removed")
+            .await
+            .ok();
+        self.record(
+            actor,
+            identity_id,
+            "admin.user.delete",
+            "identity",
+            request_id,
+        )
+        .await;
+        Ok(())
+    }
+
+    /// Moves a membership from one organization to another.
+    pub async fn move_membership(
+        &self,
+        actor: Uuid,
+        identity_id: Uuid,
+        from_organization: Uuid,
+        to_organization: Uuid,
+        request_id: Option<&str>,
+    ) -> Result<(), AdminError> {
+        let mut transaction = self.pool.begin().await?;
+        let target_exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM organizations WHERE id = $1)")
+                .bind(to_organization)
+                .fetch_one(&mut *transaction)
+                .await?;
+        if !target_exists {
+            return Err(AdminError::TargetMissing);
+        }
+        let already: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1 FROM memberships WHERE organization_id = $1 AND identity_id = $2
+             )",
+        )
+        .bind(to_organization)
+        .bind(identity_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if already {
+            return Err(AdminError::AlreadyMember);
+        }
+        let moved = sqlx::query(
+            "UPDATE memberships SET organization_id = $3
+              WHERE identity_id = $1 AND organization_id = $2",
+        )
+        .bind(identity_id)
+        .bind(from_organization)
+        .bind(to_organization)
+        .execute(&mut *transaction)
+        .await?;
+        if moved.rows_affected() == 0 {
+            return Err(AdminError::SourceMissing);
+        }
+        transaction.commit().await?;
+        self.record(
+            actor,
+            identity_id,
+            "admin.membership.move",
+            &to_organization.to_string(),
+            request_id,
+        )
+        .await;
+        Ok(())
+    }
+
+    /// Lists every organization for move dialogs.
+    pub async fn organizations(&self) -> Result<Vec<(Uuid, String)>, AdminError> {
+        let rows = sqlx::query("SELECT id, name FROM organizations ORDER BY name")
+            .fetch_all(&self.pool)
+            .await?;
+        rows.into_iter()
+            .map(|row| Ok((row.try_get("id")?, row.try_get("name")?)))
+            .collect()
+    }
+
+    async fn record(
+        &self,
+        actor: Uuid,
+        identity_id: Uuid,
+        action: &str,
+        resource: &str,
+        request_id: Option<&str>,
+    ) {
+        if let Err(error) = self
+            .audit
+            .record_allowed(Some(actor), None, action, Some(resource), request_id)
+            .await
+        {
+            tracing::error!(%error, "cannot record admin action");
+        }
+        tracing::info!(actor = %actor, target = %identity_id, action, "administrator action");
+    }
+}

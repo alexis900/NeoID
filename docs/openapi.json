@@ -85,6 +85,171 @@
         }
       }
     },
+    "/v1/admin/organizations": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Lists every organization.",
+        "operationId": "list_organizations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrganizationOption"
+                  }
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {}
+        }
+      }
+    },
+    "/v1/admin/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Reads settings as an administrator.",
+        "operationId": "read_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrandingResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {}
+        }
+      },
+      "put": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Updates settings as an administrator.",
+        "operationId": "update_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BrandingUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrandingResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/admin/users": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Lists users for administrators.",
+        "operationId": "list_users",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsersResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {}
+        }
+      }
+    },
+    "/v1/admin/users/{user_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Removes a user from the platform.",
+        "operationId": "remove_user",
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Enables, suspends or deactivates a user.",
+        "operationId": "set_status",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StatusRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/admin/users/{user_id}/move": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Moves a membership between organizations.",
+        "operationId": "move_user",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
     "/v1/auth/login": {
       "post": {
         "tags": [
@@ -253,6 +418,26 @@
         }
       }
     },
+    "/v1/branding": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Public branding for the login screen.",
+        "operationId": "branding",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrandingResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/organizations/{organization_id}/invitations": {
       "get": {
         "tags": [
@@ -344,6 +529,83 @@
   },
   "components": {
     "schemas": {
+      "AdminUser": {
+        "type": "object",
+        "description": "User row for the admin console.",
+        "required": [
+          "id",
+          "display_name",
+          "email",
+          "status",
+          "memberships"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "email": {
+            "type": "string",
+            "description": "Primary email."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identity id."
+          },
+          "memberships": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserMembership"
+            },
+            "description": "Memberships."
+          },
+          "status": {
+            "type": "string",
+            "description": "Lifecycle status."
+          }
+        }
+      },
+      "BrandingResponse": {
+        "type": "object",
+        "description": "Public branding response.",
+        "required": [
+          "product_name"
+        ],
+        "properties": {
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional logo."
+          },
+          "product_name": {
+            "type": "string",
+            "description": "Product name."
+          }
+        }
+      },
+      "BrandingUpdate": {
+        "type": "object",
+        "description": "Admin update payload.",
+        "required": [
+          "product_name"
+        ],
+        "properties": {
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional logo URL."
+          },
+          "product_name": {
+            "type": "string",
+            "description": "Product name."
+          }
+        }
+      },
       "InvitationResponse": {
         "type": "object",
         "description": "Invitation row returned by the API.",
@@ -420,6 +682,45 @@
           "status": {
             "type": "string",
             "description": "Membership status."
+          }
+        }
+      },
+      "MoveRequest": {
+        "type": "object",
+        "description": "Membership move payload.",
+        "required": [
+          "from_organization_id",
+          "to_organization_id"
+        ],
+        "properties": {
+          "from_organization_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Current organization."
+          },
+          "to_organization_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Destination organization."
+          }
+        }
+      },
+      "OrganizationOption": {
+        "type": "object",
+        "description": "Organization option for move dialogs.",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identifier."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
           }
         }
       },
@@ -521,13 +822,18 @@
         "type": "object",
         "description": "Session response.",
         "required": [
-          "identity_id"
+          "identity_id",
+          "is_admin"
         ],
         "properties": {
           "identity_id": {
             "type": "string",
             "format": "uuid",
             "description": "Authenticated identity."
+          },
+          "is_admin": {
+            "type": "boolean",
+            "description": "Whether the identity can change instance settings."
           },
           "organization_id": {
             "type": [
@@ -536,6 +842,19 @@
             ],
             "format": "uuid",
             "description": "Active organization, if any."
+          }
+        }
+      },
+      "StatusRequest": {
+        "type": "object",
+        "description": "Status update payload.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "`active`, `suspended` or `deactivated`."
           }
         }
       },
@@ -550,6 +869,46 @@
             "type": "string",
             "format": "uuid",
             "description": "Target organization."
+          }
+        }
+      },
+      "UserMembership": {
+        "type": "object",
+        "description": "Membership shown in the admin user list.",
+        "required": [
+          "organization_id",
+          "organization_name",
+          "status"
+        ],
+        "properties": {
+          "organization_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Organization id."
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Organization name."
+          },
+          "status": {
+            "type": "string",
+            "description": "Membership status."
+          }
+        }
+      },
+      "UsersResponse": {
+        "type": "object",
+        "description": "User list response.",
+        "required": [
+          "users"
+        ],
+        "properties": {
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminUser"
+            },
+            "description": "Matching users."
           }
         }
       }

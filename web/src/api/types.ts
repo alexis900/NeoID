@@ -21,9 +21,39 @@ export type Invitation = {
 export type AuthSession = {
   identityId: string;
   organizationId: string | null;
+  isAdmin: boolean;
+};
+
+export type Branding = {
+  productName: string;
+  logoUrl: string | null;
+};
+
+export type AdminUser = {
+  id: string;
+  displayName: string;
+  email: string;
+  status: 'active' | 'suspended' | 'deactivated';
+  memberships: Array<{
+    organizationId: string;
+    organizationName: string;
+    status: string;
+  }>;
+};
+
+export type OrganizationOption = {
+  id: string;
+  name: string;
 };
 
 export interface ApiClient {
+  getBranding(): Promise<Branding>;
+  updateBranding(branding: Branding): Promise<Branding>;
+  listAdminUsers(search: string): Promise<AdminUser[]>;
+  listAdminOrganizations(): Promise<OrganizationOption[]>;
+  setUserStatus(userId: string, status: AdminUser['status']): Promise<void>;
+  removeUser(userId: string): Promise<void>;
+  moveUser(userId: string, fromOrganizationId: string, toOrganizationId: string): Promise<void>;
   currentSession(): Promise<AuthSession | null>;
   login(email: string, password: string): Promise<void>;
   logout(): Promise<void>;

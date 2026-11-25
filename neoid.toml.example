@@ -2,7 +2,8 @@
 # Every value can be overridden with a NEOID_* environment variable:
 # NEOID_ENVIRONMENT, NEOID_ISSUER, NEOID_LISTEN, NEOID_DATABASE_URL,
 # NEOID_DATABASE_MAX_CONNECTIONS, NEOID_COOKIE_SECURE, NEOID_MASTER_KEY,
-# NEOID_METRICS_ENABLED, NEOID_TRUSTED_PROXIES (comma separated).
+# NEOID_METRICS_ENABLED, NEOID_TRUSTED_PROXIES (comma separated),
+# NEOID_ADMIN_IDENTITIES (comma separated identity UUIDs).
 #
 # Any variable may be replaced by a <VARIABLE>_FILE companion pointing to a
 # file, which is how Docker secrets and systemd LoadCredential are consumed.

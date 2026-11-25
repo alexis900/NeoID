@@ -1,0 +1,186 @@
+//! Platform administration endpoints.
+
+use std::collections::BTreeMap;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use neoid_admin::{AdminError, AdminUser, UserStatus};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::error::{ApiError, ApiResult};
+use crate::request_id::REQUEST_ID_HEADER;
+use crate::state::AppState;
+use crate::tenant::CurrentIdentity;
+
+/// Search query for the user list.
+#[derive(Debug, Deserialize)]
+pub struct UserQuery {
+    /// Name or email fragment.
+    #[serde(default)]
+    pub search: String,
+}
+
+/// User list response.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct UsersResponse {
+    /// Matching users.
+    pub users: Vec<AdminUser>,
+}
+
+/// Status update payload.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct StatusRequest {
+    /// `active`, `suspended` or `deactivated`.
+    pub status: String,
+}
+
+/// Membership move payload.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct MoveRequest {
+    /// Current organization.
+    pub from_organization_id: Uuid,
+    /// Destination organization.
+    pub to_organization_id: Uuid,
+}
+
+/// Organization option for move dialogs.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct OrganizationOption {
+    /// Identifier.
+    pub id: Uuid,
+    /// Display name.
+    pub name: String,
+}
+
+fn require_admin(state: &AppState, identity: CurrentIdentity) -> Result<(), ApiError> {
+    if state.is_admin(identity.0) {
+        Ok(())
+    } else {
+        Err(ApiError::Forbidden)
+    }
+}
+
+fn request_id(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get(REQUEST_ID_HEADER)
+        .and_then(|value| value.to_str().ok())
+}
+
+fn parse_user_id(parameters: &BTreeMap<String, String>) -> Result<Uuid, ApiError> {
+    parameters
+        .get("user_id")
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or(ApiError::NotFound)
+}
+
+fn admin_error(error: AdminError) -> ApiError {
+    match error {
+        AdminError::NotFound | AdminError::SourceMissing | AdminError::TargetMissing => {
+            ApiError::NotFound
+        }
+        AdminError::InvalidStatus => ApiError::Validation("invalid status".to_owned()),
+        AdminError::AlreadyMember => ApiError::Conflict("already a member".to_owned()),
+        other @ AdminError::Database(_) => ApiError::Internal(anyhow::Error::new(other)),
+    }
+}
+
+/// Lists users for administrators.
+#[utoipa::path(get, path = "/v1/admin/users", tag = "admin", responses((status = 200, body = UsersResponse), (status = 401), (status = 403)))]
+pub async fn list_users(
+    identity: CurrentIdentity,
+    State(state): State<AppState>,
+    Query(query): Query<UserQuery>,
+) -> ApiResult<Json<UsersResponse>> {
+    require_admin(&state, identity)?;
+    let users = state
+        .admin()
+        .list_users(&query.search)
+        .await
+        .map_err(admin_error)?;
+    Ok(Json(UsersResponse { users }))
+}
+
+/// Lists every organization.
+#[utoipa::path(get, path = "/v1/admin/organizations", tag = "admin", responses((status = 200, body = Vec<OrganizationOption>), (status = 401), (status = 403)))]
+pub async fn list_organizations(
+    identity: CurrentIdentity,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<OrganizationOption>>> {
+    require_admin(&state, identity)?;
+    let organizations = state.admin().organizations().await.map_err(admin_error)?;
+    Ok(Json(
+        organizations
+            .into_iter()
+            .map(|(id, name)| OrganizationOption { id, name })
+            .collect(),
+    ))
+}
+
+/// Enables, suspends or deactivates a user.
+#[utoipa::path(patch, path = "/v1/admin/users/{user_id}", tag = "admin", request_body = StatusRequest,
+    responses((status = 204), (status = 401), (status = 403), (status = 404), (status = 422)))]
+pub async fn set_status(
+    identity: CurrentIdentity,
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Path(parameters): Path<BTreeMap<String, String>>,
+    Json(request): Json<StatusRequest>,
+) -> ApiResult<StatusCode> {
+    require_admin(&state, identity)?;
+    let user_id = parse_user_id(&parameters)?;
+    let status = UserStatus::parse(&request.status)
+        .ok_or(AdminError::InvalidStatus)
+        .map_err(admin_error)?;
+    state
+        .admin()
+        .set_status(identity.0, user_id, status, request_id(&headers))
+        .await
+        .map_err(admin_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Removes a user from the platform.
+#[utoipa::path(delete, path = "/v1/admin/users/{user_id}", tag = "admin", responses((status = 204), (status = 401), (status = 403), (status = 404)))]
+pub async fn remove_user(
+    identity: CurrentIdentity,
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Path(parameters): Path<BTreeMap<String, String>>,
+) -> ApiResult<StatusCode> {
+    require_admin(&state, identity)?;
+    let user_id = parse_user_id(&parameters)?;
+    state
+        .admin()
+        .remove(identity.0, user_id, request_id(&headers))
+        .await
+        .map_err(admin_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Moves a membership between organizations.
+#[utoipa::path(post, path = "/v1/admin/users/{user_id}/move", tag = "admin", request_body = MoveRequest,
+    responses((status = 204), (status = 401), (status = 403), (status = 404), (status = 409)))]
+pub async fn move_user(
+    identity: CurrentIdentity,
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Path(parameters): Path<BTreeMap<String, String>>,
+    Json(request): Json<MoveRequest>,
+) -> ApiResult<StatusCode> {
+    require_admin(&state, identity)?;
+    let user_id = parse_user_id(&parameters)?;
+    state
+        .admin()
+        .move_membership(
+            identity.0,
+            user_id,
+            request.from_organization_id,
+            request.to_organization_id,
+            request_id(&headers),
+        )
+        .await
+        .map_err(admin_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
