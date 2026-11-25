@@ -5,9 +5,11 @@ import {
   Badge,
   Button,
   Card,
+  DescriptionList,
   Dialog,
   EmptyState,
   Header,
+  IconButton,
   LoadingState,
   Menu,
   MenuItem,
@@ -438,6 +440,10 @@ function AdminUsers({ client }: { client: ApiClient }) {
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [moving, setMoving] = useState<AdminUser | null>(null);
+  const [details, setDetails] = useState<AdminUser | null>(null);
+  const [editing, setEditing] = useState<AdminUser | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editLocale, setEditLocale] = useState('es');
   const [target, setTarget] = useState('');
   const [pending, setPending] = useState(false);
 
@@ -480,6 +486,29 @@ function AdminUsers({ client }: { client: ApiClient }) {
     }
   }
 
+  async function saveProfile() {
+    if (!editing) return;
+    try {
+      await client.updateUserProfile(editing.id, editName.trim(), editLocale.trim());
+      setEditing(null);
+      setDetails(null);
+      await load();
+      notify({ title: 'Usuario actualizado', tone: 'success' });
+    } catch (cause) {
+      notify({
+        title: 'No se pudo actualizar',
+        description: cause instanceof Error ? cause.message : 'Revisa los valores',
+        tone: 'error',
+      });
+    }
+  }
+
+  function startEditing(user: AdminUser) {
+    setEditName(user.displayName);
+    setEditLocale(user.locale);
+    setEditing(user);
+  }
+
   async function move() {
     if (!moving) return;
     const from = moving.memberships[0]?.organizationId;
@@ -510,6 +539,8 @@ function AdminUsers({ client }: { client: ApiClient }) {
         </Badge>
       ),
     },
+    { key: 'locale', header: 'Idioma' },
+    { key: 'createdAt', header: 'Alta' },
     {
       key: 'memberships',
       header: 'Organizaciones',
@@ -520,18 +551,17 @@ function AdminUsers({ client }: { client: ApiClient }) {
       header: 'Acciones',
       render: (user) => (
         <Stack gap={2} direction="row">
-          <Button size="sm" variant="secondary" onClick={() => changeStatus(user, 'active')}>
-            Habilitar
+          <Button size="sm" variant="secondary" onClick={() => startEditing(user)}>
+            Editar
           </Button>
-          <Button size="sm" variant="tertiary" onClick={() => changeStatus(user, 'suspended')}>
-            Deshabilitar
-          </Button>
-          <Button size="sm" variant="tertiary" onClick={() => setMoving(user)}>
-            Mover
-          </Button>
-          <Button size="sm" variant="danger" onClick={() => remove(user)}>
-            Eliminar
-          </Button>
+          <IconButton
+            label={`Propiedades de ${user.displayName}`}
+            variant="tertiary"
+            size="sm"
+            onClick={() => setDetails(user)}
+          >
+            <span aria-hidden="true">…</span>
+          </IconButton>
         </Stack>
       ),
     },
@@ -557,6 +587,101 @@ function AdminUsers({ client }: { client: ApiClient }) {
       </form>
       {error ? <Alert tone="error" title="Error">{error}</Alert> : null}
       <Table rows={users} columns={columns} getRowId={(user) => user.id} caption="Usuarios" />
+      <Dialog
+        open={details !== null}
+        title={`Propiedades de ${details?.displayName ?? ''}`}
+        closeLabel="Cerrar"
+        size="lg"
+        onClose={() => setDetails(null)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setDetails(null)}>
+              Cerrar
+            </Button>
+            <Button onClick={() => details && startEditing(details)}>Editar</Button>
+          </>
+        }
+      >
+        {details ? (
+          <Stack gap={4}>
+            <DescriptionList
+              items={[
+                { term: 'Identidad', description: details.id },
+                { term: 'Nombre', description: details.displayName || '—' },
+                { term: 'Correo', description: details.email || '—' },
+                {
+                  term: 'Correo verificado',
+                  description: details.emailVerified ? 'Sí' : 'No',
+                },
+                {
+                  term: 'Estado',
+                  description:
+                    details.status === 'active'
+                      ? 'Activo'
+                      : details.status === 'suspended'
+                        ? 'Suspendido'
+                        : 'Eliminado',
+                },
+                { term: 'Idioma', description: details.locale },
+                { term: 'Alta', description: details.createdAt },
+                {
+                  term: 'Organizaciones',
+                  description:
+                    details.memberships
+                      .map((membership) => `${membership.organizationName} (${membership.status})`)
+                      .join(', ') || '—',
+                },
+              ]}
+            />
+            <Stack gap={2} direction="row">
+              <Button size="sm" variant="secondary" onClick={() => changeStatus(details, 'active')}>
+                Habilitar
+              </Button>
+              <Button size="sm" variant="tertiary" onClick={() => changeStatus(details, 'suspended')}>
+                Deshabilitar
+              </Button>
+              <Button size="sm" variant="tertiary" onClick={() => setMoving(details)}>
+                Mover
+              </Button>
+              <Button size="sm" variant="danger" onClick={() => remove(details)}>
+                Eliminar
+              </Button>
+            </Stack>
+          </Stack>
+        ) : null}
+      </Dialog>
+
+      <Dialog
+        open={editing !== null}
+        title={`Editar ${editing?.displayName ?? ''}`}
+        closeLabel="Cerrar"
+        onClose={() => setEditing(null)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setEditing(null)}>
+              Cancelar
+            </Button>
+            <Button onClick={saveProfile}>Guardar</Button>
+          </>
+        }
+      >
+        <Stack gap={4}>
+          <TextField
+            label="Nombre"
+            value={editName}
+            maxLength={200}
+            onChange={(event) => setEditName(event.currentTarget.value)}
+          />
+          <TextField
+            label="Idioma"
+            value={editLocale}
+            maxLength={35}
+            hint="Etiqueta BCP 47, por ejemplo es o en-GB."
+            onChange={(event) => setEditLocale(event.currentTarget.value)}
+          />
+        </Stack>
+      </Dialog>
+
       <Dialog
         open={moving !== null}
         title={`Mover a ${moving?.displayName ?? ''}`}

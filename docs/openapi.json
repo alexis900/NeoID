@@ -186,6 +186,30 @@
       }
     },
     "/v1/admin/users/{user_id}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Updates a user profile.",
+        "operationId": "update_profile",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "422": {}
+        }
+      },
       "delete": {
         "tags": [
           "admin"
@@ -537,9 +561,16 @@
           "display_name",
           "email",
           "status",
+          "email_verified",
+          "locale",
+          "created_at",
           "memberships"
         ],
         "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "Creation date (ISO date)."
+          },
           "display_name": {
             "type": "string",
             "description": "Display name."
@@ -548,10 +579,18 @@
             "type": "string",
             "description": "Primary email."
           },
+          "email_verified": {
+            "type": "boolean",
+            "description": "Whether the primary email is verified."
+          },
           "id": {
             "type": "string",
             "format": "uuid",
             "description": "Identity id."
+          },
+          "locale": {
+            "type": "string",
+            "description": "Locale tag."
           },
           "memberships": {
             "type": "array",
@@ -784,6 +823,24 @@
           "type": {
             "type": "string",
             "description": "Stable URI identifying the problem type."
+          }
+        }
+      },
+      "ProfileRequest": {
+        "type": "object",
+        "description": "Profile update payload.",
+        "required": [
+          "display_name",
+          "locale"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "locale": {
+            "type": "string",
+            "description": "Locale tag."
           }
         }
       },

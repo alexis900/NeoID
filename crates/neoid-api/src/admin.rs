@@ -36,6 +36,15 @@ pub struct StatusRequest {
     pub status: String,
 }
 
+/// Profile update payload.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ProfileRequest {
+    /// Display name.
+    pub display_name: String,
+    /// Locale tag.
+    pub locale: String,
+}
+
 /// Membership move payload.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct MoveRequest {
@@ -81,6 +90,7 @@ fn admin_error(error: AdminError) -> ApiError {
             ApiError::NotFound
         }
         AdminError::InvalidStatus => ApiError::Validation("invalid status".to_owned()),
+        AdminError::InvalidProfile => ApiError::Validation("invalid profile".to_owned()),
         AdminError::AlreadyMember => ApiError::Conflict("already a member".to_owned()),
         other @ AdminError::Database(_) => ApiError::Internal(anyhow::Error::new(other)),
     }
@@ -136,6 +146,32 @@ pub async fn set_status(
     state
         .admin()
         .set_status(identity.0, user_id, status, request_id(&headers))
+        .await
+        .map_err(admin_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Updates a user profile.
+#[utoipa::path(put, path = "/v1/admin/users/{user_id}", tag = "admin", request_body = ProfileRequest,
+    responses((status = 204), (status = 401), (status = 403), (status = 404), (status = 422)))]
+pub async fn update_profile(
+    identity: CurrentIdentity,
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Path(parameters): Path<BTreeMap<String, String>>,
+    Json(request): Json<ProfileRequest>,
+) -> ApiResult<StatusCode> {
+    require_admin(&state, identity)?;
+    let user_id = parse_user_id(&parameters)?;
+    state
+        .admin()
+        .update_profile(
+            identity.0,
+            user_id,
+            &request.display_name,
+            &request.locale,
+            request_id(&headers),
+        )
         .await
         .map_err(admin_error)?;
     Ok(StatusCode::NO_CONTENT)

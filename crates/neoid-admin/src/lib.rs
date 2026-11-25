@@ -60,6 +60,12 @@ pub struct AdminUser {
     pub email: String,
     /// Lifecycle status.
     pub status: String,
+    /// Whether the primary email is verified.
+    pub email_verified: bool,
+    /// Locale tag.
+    pub locale: String,
+    /// Creation date (ISO date).
+    pub created_at: String,
     /// Memberships.
     pub memberships: Vec<UserMembership>,
 }
@@ -73,6 +79,9 @@ pub enum AdminError {
     /// Invalid target status.
     #[error("invalid status")]
     InvalidStatus,
+    /// Invalid profile values.
+    #[error("invalid profile")]
+    InvalidProfile,
     /// Source membership missing.
     #[error("source membership not found")]
     SourceMissing,
@@ -111,7 +120,9 @@ impl AdminService {
     /// Lists users, optionally filtered by name or email.
     pub async fn list_users(&self, search: &str) -> Result<Vec<AdminUser>, AdminError> {
         let rows = sqlx::query(
-            "SELECT i.id, i.display_name, i.status,
+            "SELECT i.id, i.display_name, i.status, i.locale,
+                    to_char(i.created_at, 'YYYY-MM-DD') AS created_at,
+                    COALESCE(e.verified_at IS NOT NULL, false) AS email_verified,
                     COALESCE(e.email, '') AS email,
                     COALESCE(
                       json_agg(
@@ -149,6 +160,9 @@ impl AdminService {
                     display_name: row.try_get("display_name")?,
                     email: row.try_get("email")?,
                     status: row.try_get("status")?,
+                    email_verified: row.try_get("email_verified")?,
+                    locale: row.try_get("locale")?,
+                    created_at: row.try_get("created_at")?,
                     memberships,
                 })
             })
@@ -188,6 +202,47 @@ impl AdminService {
             identity_id,
             "admin.user.status",
             status.as_str(),
+            request_id,
+        )
+        .await;
+        Ok(())
+    }
+
+    /// Updates the editable profile fields.
+    pub async fn update_profile(
+        &self,
+        actor: Uuid,
+        identity_id: Uuid,
+        display_name: &str,
+        locale: &str,
+        request_id: Option<&str>,
+    ) -> Result<(), AdminError> {
+        let display_name = display_name.trim();
+        let locale = locale.trim();
+        if display_name.is_empty()
+            || display_name.chars().count() > 200
+            || !(2..=35).contains(&locale.chars().count())
+        {
+            return Err(AdminError::InvalidProfile);
+        }
+        let updated = sqlx::query(
+            "UPDATE identities
+                SET display_name = $2, locale = $3, updated_at = now()
+              WHERE id = $1",
+        )
+        .bind(identity_id)
+        .bind(display_name)
+        .bind(locale)
+        .execute(&self.pool)
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Err(AdminError::NotFound);
+        }
+        self.record(
+            actor,
+            identity_id,
+            "admin.user.update",
+            "identity",
             request_id,
         )
         .await;
