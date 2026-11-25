@@ -231,6 +231,7 @@ function Gate({
   return (
     <Shell
       client={client}
+      identityId={session.identityId}
       isAdmin={session.isAdmin}
       branding={branding}
       onBranding={onBranding}
@@ -240,11 +241,13 @@ function Gate({
 
 function Shell({
   client,
+  identityId,
   isAdmin,
   branding,
   onBranding,
 }: {
   client: ApiClient;
+  identityId: string;
   isAdmin: boolean;
   branding: Branding;
   onBranding: (branding: Branding) => void;
@@ -381,7 +384,7 @@ function Shell({
         }
       >
         {view === 'users' ? (
-          <AdminUsers client={client} />
+          <AdminUsers client={client} currentIdentityId={identityId} />
         ) : view === 'settings' ? (
           <AdminSettings client={client} branding={branding} onSaved={onBranding} />
         ) : (
@@ -433,7 +436,13 @@ function Shell({
   );
 }
 
-function AdminUsers({ client }: { client: ApiClient }) {
+function AdminUsers({
+  client,
+  currentIdentityId,
+}: {
+  client: ApiClient;
+  currentIdentityId: string;
+}) {
   const { notify } = useToast();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [organizations, setOrganizations] = useState<OrganizationOption[]>([]);
@@ -528,7 +537,16 @@ function AdminUsers({ client }: { client: ApiClient }) {
   }
 
   const columns: TableColumn<AdminUser>[] = [
-    { key: 'displayName', header: 'Nombre' },
+    {
+      key: 'displayName',
+      header: 'Nombre',
+      render: (user) => (
+        <>
+          {user.displayName || '—'}
+          {user.id === currentIdentityId ? ' (tú)' : ''}
+        </>
+      ),
+    },
     { key: 'email', header: 'Correo' },
     {
       key: 'status',
@@ -637,13 +655,23 @@ function AdminUsers({ client }: { client: ApiClient }) {
               <Button size="sm" variant="secondary" onClick={() => changeStatus(details, 'active')}>
                 Habilitar
               </Button>
-              <Button size="sm" variant="tertiary" onClick={() => changeStatus(details, 'suspended')}>
+              <Button
+                size="sm"
+                variant="tertiary"
+                disabled={details.id === currentIdentityId}
+                onClick={() => changeStatus(details, 'suspended')}
+              >
                 Deshabilitar
               </Button>
               <Button size="sm" variant="tertiary" onClick={() => setMoving(details)}>
                 Mover
               </Button>
-              <Button size="sm" variant="danger" onClick={() => remove(details)}>
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={details.id === currentIdentityId}
+                onClick={() => remove(details)}
+              >
                 Eliminar
               </Button>
             </Stack>
