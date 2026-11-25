@@ -38,6 +38,9 @@ export const mockClient: ApiClient = {
   async setUserStatus() {
     return;
   },
+  async updateUserProfile() {
+    return;
+  },
   async removeUser() {
     return;
   },

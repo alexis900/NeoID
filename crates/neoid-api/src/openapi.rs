@@ -36,6 +36,7 @@ use utoipa::OpenApi;
         crate::admin::list_users,
         crate::admin::list_organizations,
         crate::admin::set_status,
+        crate::admin::update_profile,
         crate::admin::remove_user,
         crate::admin::move_user
     ),
@@ -54,6 +55,7 @@ use utoipa::OpenApi;
         crate::settings::BrandingUpdate,
         crate::admin::UsersResponse,
         crate::admin::StatusRequest,
+        crate::admin::ProfileRequest,
         crate::admin::MoveRequest,
         crate::admin::OrganizationOption
     )),

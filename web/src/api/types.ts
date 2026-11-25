@@ -33,7 +33,10 @@ export type AdminUser = {
   id: string;
   displayName: string;
   email: string;
+  emailVerified: boolean;
   status: 'active' | 'suspended' | 'deactivated';
+  locale: string;
+  createdAt: string;
   memberships: Array<{
     organizationId: string;
     organizationName: string;
@@ -52,6 +55,7 @@ export interface ApiClient {
   listAdminUsers(search: string): Promise<AdminUser[]>;
   listAdminOrganizations(): Promise<OrganizationOption[]>;
   setUserStatus(userId: string, status: AdminUser['status']): Promise<void>;
+  updateUserProfile(userId: string, displayName: string, locale: string): Promise<void>;
   removeUser(userId: string): Promise<void>;
   moveUser(userId: string, fromOrganizationId: string, toOrganizationId: string): Promise<void>;
   currentSession(): Promise<AuthSession | null>;

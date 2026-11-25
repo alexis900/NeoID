@@ -54,7 +54,10 @@ export const httpClient: ApiClient = {
       id: String(user.id),
       displayName: String(user.display_name),
       email: String(user.email),
+      emailVerified: Boolean(user.email_verified),
       status: user.status as AdminUser['status'],
+      locale: String(user.locale),
+      createdAt: String(user.created_at),
       memberships: (user.memberships as Array<Record<string, string>>).map((membership) => ({
         organizationId: membership.organization_id ?? '',
         organizationName: membership.organization_name ?? '',
@@ -72,6 +75,13 @@ export const httpClient: ApiClient = {
       body: JSON.stringify({ status }),
     });
     if (!response.ok) throw new Error('No se pudo cambiar el estado');
+  },
+  async updateUserProfile(userId, displayName, locale) {
+    const response = await request(`/v1/admin/users/${userId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ display_name: displayName, locale }),
+    });
+    if (!response.ok) throw new Error('No se pudo actualizar');
   },
   async removeUser(userId) {
     const response = await request(`/v1/admin/users/${userId}`, { method: 'DELETE' });
