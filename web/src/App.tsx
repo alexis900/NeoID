@@ -576,14 +576,14 @@ function AdminUsers({ client }: { client: ApiClient }) {
           void load();
         }}
       >
-        <Stack gap={3} direction="row">
+        <div className="neo-search">
           <TextField
             label="Buscar"
             value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
           />
           <Button type="submit">Buscar</Button>
-        </Stack>
+        </div>
       </form>
       {error ? <Alert tone="error" title="Error">{error}</Alert> : null}
       <Table rows={users} columns={columns} getRowId={(user) => user.id} caption="Usuarios" />
