@@ -56,12 +56,16 @@ export const mockClient: ApiClient = {
   async setTheme() {
     return;
   },
+  async setLocale() {
+    return;
+  },
   async currentSession() {
     return {
       identityId: 'demo-identity',
       organizationId: 'org-acme',
       isAdmin: true,
       theme: 'light' as const,
+      locale: 'es',
     };
   },
   async login() {

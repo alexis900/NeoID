@@ -28,6 +28,7 @@ import {
 } from '@neoui/react';
 import type { TableColumn } from '@neoui/react';
 import { Brand } from './Brand.js';
+import { I18nProvider, LOCALES as UI_LOCALES, useI18n } from './i18n.js';
 import { MoonIcon, MoreIcon, SettingsIcon, SunIcon, UsersIcon } from './icons.js';
 import type {
   AdminUser,
@@ -47,7 +48,7 @@ const statusTone: Record<MemberStatus, 'success' | 'warning' | 'danger'> = {
   suspended: 'danger',
 };
 
-const LOCALES = [
+const LANGUAGE_OPTIONS = [
   { value: 'es', label: 'Español (es)' },
   { value: 'en', label: 'English (en)' },
   { value: 'en-GB', label: 'English, UK (en-GB)' },
@@ -66,13 +67,7 @@ const statusLabel: Record<MemberStatus, string> = {
   suspended: 'Suspendido',
 };
 
-const columns: TableColumn<Member>[] = [
-  { key: 'name', header: 'Nombre' },
-  { key: 'email', header: 'Correo' },
-  { key: 'status', header: 'Estado', render: (member) => (
-      <Badge tone={statusTone[member.status]}>{statusLabel[member.status]}</Badge>
-    ) },
-];
+
 
 export function InvitationsSection({
   invitations,
@@ -81,15 +76,16 @@ export function InvitationsSection({
   invitations: Invitation[] | null;
   onRevoke: (invitation: Invitation) => void;
 }) {
+  const { t } = useI18n();
   if (invitations === null) return <LoadingState label="Cargando invitaciones" />;
   if (invitations.length === 0) {
     return <p>No hay invitaciones pendientes.</p>;
   }
   const columns: TableColumn<Invitation>[] = [
-    { key: 'email', header: 'Correo' },
+    { key: 'email', header: t('Correo') },
     {
       key: 'actions',
-      header: 'Acciones',
+      header: t('Acciones'),
       render: (invitation) => (
         <Button variant="tertiary" size="sm" onClick={() => onRevoke(invitation)}>
           Revocar
@@ -102,7 +98,7 @@ export function InvitationsSection({
       rows={invitations}
       columns={columns}
       getRowId={(invitation) => invitation.id}
-      caption="Invitaciones pendientes"
+      caption={t('Invitaciones pendientes')}
     />
   );
 }
@@ -116,6 +112,14 @@ export function MembersSection({
   error: string | null;
   loading: boolean;
 }) {
+  const { t } = useI18n();
+    const columns: TableColumn<Member>[] = [
+    { key: 'name', header: t('Nombre') },
+    { key: 'email', header: t('Correo') },
+    { key: 'status', header: t('Estado'), render: (member) => (
+        <Badge tone={statusTone[member.status]}>{t(statusLabel[member.status])}</Badge>
+      ) },
+  ];
   if (error) return <Alert tone="error" title="No se pudieron cargar los miembros">{error}</Alert>;
   if (loading || members === null) return <LoadingState label="Cargando miembros" />;
   if (members.length === 0) {
@@ -135,6 +139,7 @@ export function LoginScreen({
   onAuthenticated: () => void;
   onTheme: (theme: 'light' | 'dark' | 'system') => void;
 }) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<'login' | 'reset'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -153,15 +158,15 @@ export function LoginScreen({
         onAuthenticated();
       } else if (token.trim() === '') {
         await client.requestPasswordReset(email.trim());
-        setNotice('Si la cuenta existe, recibirás un enlace de recuperación.');
+        setNotice(t('Si la cuenta existe, recibirás un enlace de recuperación.'));
       } else {
         await client.confirmPasswordReset(token.trim(), password);
-        setNotice('Contraseña actualizada. Ya puedes iniciar sesión.');
+        setNotice(t('Contraseña actualizada. Ya puedes iniciar sesión.'));
         setToken('');
         setMode('login');
       }
     } catch {
-      setError('No se pudo completar la operación. Revisa los datos e inténtalo de nuevo.');
+      setError(t('No se pudo completar la operación. Revisa los datos e inténtalo de nuevo.'));
     } finally {
       setPending(false);
     }
@@ -175,7 +180,7 @@ export function LoginScreen({
     <main id="neo-main" className="neo-auth">
       <div className="neo-auth__theme">
         <IconButton
-          label={dark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+          label={dark ? t('Cambiar a modo claro') : t('Cambiar a modo oscuro')}
           variant="tertiary"
           onClick={() => {
             const next =
@@ -191,13 +196,13 @@ export function LoginScreen({
         markSrc={branding.logoUrl ?? undefined}
         productName={branding.productName}
       />
-      <h1>{mode === 'login' ? 'Iniciar sesión' : 'Recuperar cuenta'}</h1>
-      <p>Accede a la consola de NeoID con tu cuenta.</p>
-      {error ? <Alert tone="error" title="Error">{error}</Alert> : null}
-      {notice ? <Alert tone="success" title="Hecho">{notice}</Alert> : null}
+      <h1>{mode === 'login' ? t('Iniciar sesión') : t('Recuperar cuenta')}</h1>
+      <p>{t('Accede a la consola de NeoID con tu cuenta.')}</p>
+      {error ? <Alert tone="error" title={t('Error')}>{error}</Alert> : null}
+      {notice ? <Alert tone="success" title={t('Hecho')}>{notice}</Alert> : null}
       <Stack gap={4}>
         <TextField
-          label="Correo electrónico"
+          label={t('Correo electrónico')}
           type="email"
           required
           value={email}
@@ -205,24 +210,24 @@ export function LoginScreen({
         />
         {mode === 'reset' ? (
           <TextField
-            label="Token de recuperación"
-            hint="Déjalo vacío para solicitar uno nuevo."
+            label={t('Token de recuperación')}
+            hint={t('Déjalo vacío para solicitar uno nuevo.')}
             value={token}
             onChange={(event) => setToken(event.currentTarget.value)}
           />
         ) : null}
         <TextField
-          label="Contraseña"
+          label={t('Contraseña')}
           type="password"
           required={mode === 'login' || token.trim() !== ''}
           value={password}
           onChange={(event) => setPassword(event.currentTarget.value)}
         />
-        <Button loading={pending} loadingLabel="Enviando" onClick={submit}>
-          {mode === 'login' ? 'Entrar' : 'Continuar'}
+        <Button loading={pending} loadingLabel={t('Enviando')} onClick={submit}>
+          {mode === 'login' ? t('Entrar') : t('Continuar')}
         </Button>
         <Button variant="tertiary" onClick={() => setMode(mode === 'login' ? 'reset' : 'login')}>
-          {mode === 'login' ? 'He olvidado mi contraseña' : 'Volver al inicio de sesión'}
+          {mode === 'login' ? t('He olvidado mi contraseña') : t('Volver al inicio de sesión')}
         </Button>
       </Stack>
     </main>
@@ -234,11 +239,13 @@ function Gate({
   branding,
   onBranding,
   onTheme,
+  onLocale,
 }: {
   client: ApiClient;
   branding: Branding;
   onBranding: (branding: Branding) => void;
   onTheme: (theme: 'light' | 'dark' | 'system') => void;
+  onLocale: (locale: string) => void;
 }) {
   const [session, setSession] = useState<AuthSession | null | undefined>(undefined);
 
@@ -249,7 +256,10 @@ function Gate({
       .then((result) => {
         if (!active) return;
         setSession(result);
-        if (result) onTheme(result.theme);
+        if (result) {
+          onTheme(result.theme);
+          onLocale(result.locale);
+        }
       })
       .catch(() => active && setSession(null));
     return () => {
@@ -278,6 +288,7 @@ function Gate({
       branding={branding}
       onBranding={onBranding}
       onTheme={onTheme}
+      onLocale={onLocale}
     />
   );
 }
@@ -289,6 +300,7 @@ function Shell({
   branding,
   onBranding,
   onTheme,
+  onLocale,
 }: {
   client: ApiClient;
   identityId: string;
@@ -296,7 +308,9 @@ function Shell({
   branding: Branding;
   onBranding: (branding: Branding) => void;
   onTheme: (theme: 'light' | 'dark' | 'system') => void;
+  onLocale: (locale: string) => void;
 }) {
+  const { t } = useI18n();
   const [view, setView] = useState<'members' | 'users' | 'settings'>('members');
   const { notify } = useToast();
   const [organizations, setOrganizations] = useState<Organization[]>([]);
@@ -317,7 +331,7 @@ function Shell({
         setOrganizations(result);
         setOrganization(result[0] ?? null);
       })
-      .catch(() => active && setError('No se pudieron cargar las organizaciones'));
+      .catch(() => active && setError(t('No se pudieron cargar las organizaciones')));
     return () => {
       active = false;
     };
@@ -338,7 +352,7 @@ function Shell({
         setMembers(memberList);
         setInvitations(invitationList);
       })
-      .catch(() => active && setError('No se pudieron cargar los miembros'));
+      .catch(() => active && setError(t('No se pudieron cargar los miembros')));
     return () => {
       active = false;
     };
@@ -349,9 +363,9 @@ function Shell({
     try {
       await client.revoke(organization.id, invitation.id);
       setInvitations(await client.listInvitations(organization.id));
-      notify({ title: 'Invitación revocada', tone: 'success' });
+      notify({ title: t('Invitación revocada'), tone: 'success' });
     } catch {
-      notify({ title: 'No se pudo revocar', tone: 'error' });
+      notify({ title: t('No se pudo revocar'), tone: 'error' });
     }
   }
 
@@ -368,11 +382,11 @@ function Shell({
       setInvitations(invitationList);
       setInviteOpen(false);
       setEmail('');
-      notify({ title: 'Invitación enviada', tone: 'success' });
+      notify({ title: t('Invitación enviada'), tone: 'success' });
     } catch (cause) {
       notify({
-        title: 'No se pudo invitar',
-        description: cause instanceof Error ? cause.message : 'Inténtalo de nuevo',
+        title: t('No se pudo invitar'),
+        description: cause instanceof Error ? cause.message : t('Inténtalo de nuevo'),
         tone: 'error',
       });
     } finally {
@@ -386,16 +400,16 @@ function Shell({
 
   return (
     <>
-      <SkipLink>Saltar al contenido</SkipLink>
+      <SkipLink>{t('Saltar al contenido')}</SkipLink>
       <AppShell
-        openNavigationLabel="Abrir navegación"
-        closeNavigationLabel="Cerrar navegación"
+        openNavigationLabel={t('Abrir navegación')}
+        closeNavigationLabel={t('Cerrar navegación')}
         header={
           <Header
             breadcrumb={<span>{branding.productName}</span>}
             actions={
               <IconButton
-                label={dark ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+                label={dark ? t('Cambiar a modo claro') : t('Cambiar a modo oscuro')}
                 variant="tertiary"
                 size="sm"
                 onClick={() => {
@@ -412,7 +426,18 @@ function Shell({
               </IconButton>
             }
             user={
-              <Menu label="AL" triggerLabel="Cuenta de usuario" align="end">
+              <Menu label="AL" triggerLabel={t('Cuenta de usuario')} align="end">
+                {UI_LOCALES.map((option) => (
+                  <MenuItem
+                    key={option.value}
+                    onSelect={() => {
+                      onLocale(option.value);
+                      client.setLocale(option.value).catch(() => {});
+                    }}
+                  >
+                    {option.label}
+                  </MenuItem>
+                ))}
                 <MenuItem
                   onSelect={() => {
                     const next =
@@ -427,10 +452,10 @@ function Shell({
                   Cambiar tema
                 </MenuItem>
                 {isAdmin ? (
-                  <MenuItem onSelect={() => setView('users')}>Usuarios</MenuItem>
+                  <MenuItem onSelect={() => setView('users')}>{t('Usuarios')}</MenuItem>
                 ) : null}
                 {isAdmin ? (
-                  <MenuItem onSelect={() => setView('settings')}>Configuración</MenuItem>
+                  <MenuItem onSelect={() => setView('settings')}>{t('Configuración')}</MenuItem>
                 ) : null}
                 <MenuItem
                   onSelect={() => {
@@ -444,9 +469,9 @@ function Shell({
           />
         }
         sidebar={
-          <Sidebar label="Navegación principal">
+          <Sidebar label={t('Navegación principal')}>
             {isAdmin ? (
-              <SidebarGroup label="Administración">
+              <SidebarGroup label={t('Administración')}>
                 <SidebarItem
                   active={view === 'users'}
                   icon={<UsersIcon size={18} />}
@@ -463,7 +488,7 @@ function Shell({
                 </SidebarItem>
               </SidebarGroup>
             ) : null}
-            <SidebarGroup label="Organizaciones">
+            <SidebarGroup label={t('Organizaciones')}>
               {organizations.map((item) => (
                 <SidebarItem
                   key={item.id}
@@ -484,8 +509,8 @@ function Shell({
         ) : (
           <Stack gap={6}>
             <PageHeader
-              title={organization?.name ?? 'Organización'}
-              description="Miembros e invitaciones de la organización activa."
+              title={organization?.name ?? t('Organización')}
+              description={t('Miembros e invitaciones de la organización activa.')}
               actions={
                 <Button onClick={() => setInviteOpen(true)} disabled={!organization}>
                   Invitar miembro
@@ -494,7 +519,7 @@ function Shell({
             />
             <MembersSection members={members} error={error} loading={members === null && !error} />
             <Stack gap={3}>
-              <h2>Invitaciones pendientes</h2>
+              <h2>{t('Invitaciones pendientes')}</h2>
               <InvitationsSection invitations={invitations} onRevoke={revokeInvitation} />
             </Stack>
           </Stack>
@@ -503,22 +528,22 @@ function Shell({
 
       <Dialog
         open={inviteOpen}
-        title="Invitar miembro"
-        closeLabel="Cerrar"
+        title={t('Invitar miembro')}
+        closeLabel={t('Cerrar')}
         onClose={() => setInviteOpen(false)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setInviteOpen(false)}>
               Cancelar
             </Button>
-            <Button loading={pending} loadingLabel="Enviando" onClick={submitInvitation}>
+            <Button loading={pending} loadingLabel={t('Enviando')} onClick={submitInvitation}>
               Enviar invitación
             </Button>
           </>
         }
       >
         <TextField
-          label="Correo electrónico"
+          label={t('Correo electrónico')}
           type="email"
           required
           value={email}
@@ -537,6 +562,7 @@ function AdminUsers({
   client: ApiClient;
   currentIdentityId: string;
 }) {
+  const { t } = useI18n();
   const { notify } = useToast();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [organizations, setOrganizations] = useState<OrganizationOption[]>([]);
@@ -568,7 +594,7 @@ function AdminUsers({
       setError(null);
       return userList;
     } catch {
-      setError('No se pudieron cargar los usuarios');
+      setError(t('No se pudieron cargar los usuarios'));
       return [];
     }
   }
@@ -585,9 +611,9 @@ function AdminUsers({
       setDetails((current) =>
         current ? (list.find((item) => item.id === current.id) ?? null) : null,
       );
-      notify({ title: 'Estado actualizado', tone: 'success' });
+      notify({ title: t('Estado actualizado'), tone: 'success' });
     } catch {
-      notify({ title: 'No se pudo cambiar el estado', tone: 'error' });
+      notify({ title: t('No se pudo cambiar el estado'), tone: 'error' });
     }
   }
 
@@ -598,9 +624,9 @@ function AdminUsers({
       setMoving(null);
       setEditing(null);
       await load();
-      notify({ title: 'Usuario eliminado', tone: 'success' });
+      notify({ title: t('Usuario eliminado'), tone: 'success' });
     } catch {
-      notify({ title: 'No se pudo eliminar', tone: 'error' });
+      notify({ title: t('No se pudo eliminar'), tone: 'error' });
     }
   }
 
@@ -616,11 +642,11 @@ function AdminUsers({
       setDetails((current) =>
         current ? (list.find((item) => item.id === current.id) ?? null) : null,
       );
-      notify({ title: 'Usuario actualizado', tone: 'success' });
+      notify({ title: t('Usuario actualizado'), tone: 'success' });
     } catch (cause) {
       notify({
-        title: 'No se pudo actualizar',
-        description: cause instanceof Error ? cause.message : 'Revisa los valores',
+        title: t('No se pudo actualizar'),
+        description: cause instanceof Error ? cause.message : t('Revisa los valores'),
         tone: 'error',
       });
     }
@@ -648,11 +674,11 @@ function AdminUsers({
       setNewPassword('');
       setNewIsAdmin(false);
       await load();
-      notify({ title: 'Usuario creado', tone: 'success' });
+      notify({ title: t('Usuario creado'), tone: 'success' });
     } catch (cause) {
       notify({
-        title: 'No se pudo crear',
-        description: cause instanceof Error ? cause.message : 'Revisa los datos',
+        title: t('No se pudo crear'),
+        description: cause instanceof Error ? cause.message : t('Revisa los datos'),
         tone: 'error',
       });
     }
@@ -671,9 +697,9 @@ function AdminUsers({
       setDetails((current) =>
         current ? (list.find((item) => item.id === current.id) ?? null) : null,
       );
-      notify({ title: 'Usuario movido', tone: 'success' });
+      notify({ title: t('Usuario movido'), tone: 'success' });
     } catch {
-      notify({ title: 'No se pudo mover', tone: 'error' });
+      notify({ title: t('No se pudo mover'), tone: 'error' });
     } finally {
       setPending(false);
     }
@@ -682,7 +708,7 @@ function AdminUsers({
   const columns: TableColumn<AdminUser>[] = [
     {
       key: 'displayName',
-      header: 'Nombre',
+      header: t('Nombre'),
       render: (user) => (
         <>
           {user.displayName || '—'}
@@ -693,7 +719,7 @@ function AdminUsers({
     },
     {
       key: 'email',
-      header: 'Correo',
+      header: t('Correo'),
       render: (user) => (
         <>
           {user.email || '—'}
@@ -703,23 +729,23 @@ function AdminUsers({
     },
     {
       key: 'status',
-      header: 'Estado',
+      header: t('Estado'),
       render: (user) => (
         <Badge tone={user.status === 'active' ? 'success' : user.status === 'suspended' ? 'warning' : 'danger'}>
-          {user.status === 'active' ? 'Activo' : user.status === 'suspended' ? 'Suspendido' : 'Eliminado'}
+          {t(user.status === 'active' ? 'Activo' : user.status === 'suspended' ? 'Suspendido' : 'Eliminado')}
         </Badge>
       ),
     },
-    { key: 'locale', header: 'Idioma' },
-    { key: 'createdAt', header: 'Alta' },
+    { key: 'locale', header: t('Idioma') },
+    { key: 'createdAt', header: t('Alta') },
     {
       key: 'memberships',
-      header: 'Organizaciones',
+      header: t('Organizaciones'),
       render: (user) => user.memberships.map((membership) => membership.organizationName).join(', ') || '—',
     },
     {
       key: 'actions',
-      header: 'Acciones',
+      header: t('Acciones'),
       render: (user) => (
         <IconButton
           label={`Propiedades de ${user.displayName}`}
@@ -736,9 +762,9 @@ function AdminUsers({
   return (
     <Stack gap={6}>
       <PageHeader
-        title="Usuarios"
-        description="Ciclo de vida y pertenencia a organizaciones."
-        actions={<Button onClick={() => setCreating(true)}>Nuevo usuario</Button>}
+        title={t('Usuarios')}
+        description={t('Ciclo de vida y pertenencia a organizaciones.')}
+        actions={<Button onClick={() => setCreating(true)}>{t('Nuevo usuario')}</Button>}
       />
       <form
         onSubmit={(event) => {
@@ -748,37 +774,37 @@ function AdminUsers({
       >
         <div className="neo-search">
           <TextField
-            label="Buscar"
+            label={t('Buscar')}
             value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
           />
-          <Button type="submit">Buscar</Button>
+          <Button type="submit">{t('Buscar')}</Button>
         </div>
       </form>
-      {error ? <Alert tone="error" title="Error">{error}</Alert> : null}
-      <Table rows={users} columns={columns} getRowId={(user) => user.id} caption="Usuarios" />
+      {error ? <Alert tone="error" title={t('Error')}>{error}</Alert> : null}
+      <Table rows={users} columns={columns} getRowId={(user) => user.id} caption={t('Usuarios')} />
       <Dialog
         open={creating}
-        title="Nuevo usuario"
-        closeLabel="Cerrar"
+        title={t('Nuevo usuario')}
+        closeLabel={t('Cerrar')}
         onClose={() => setCreating(false)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setCreating(false)}>
               Cancelar
             </Button>
-            <Button onClick={createUser}>Crear</Button>
+            <Button onClick={createUser}>{t('Crear')}</Button>
           </>
         }
       >
         <Stack gap={4}>
           <TextField
-            label="Nombre"
+            label={t('Nombre')}
             value={newName}
             onChange={(event) => setNewName(event.currentTarget.value)}
           />
           <TextField
-            label="Correo electrónico"
+            label={t('Correo electrónico')}
             type="email"
             required
             value={newEmail}
@@ -793,11 +819,11 @@ function AdminUsers({
             onChange={(event) => setNewPassword(event.currentTarget.value)}
           />
           <SelectField
-            label="Idioma"
+            label={t('Idioma')}
             value={newLocale}
             onChange={(event) => setNewLocale(event.currentTarget.value)}
           >
-            {LOCALES.map((locale) => (
+            {LANGUAGE_OPTIONS.map((locale) => (
               <option key={locale.value} value={locale.value}>
                 {locale.label}
               </option>
@@ -814,7 +840,7 @@ function AdminUsers({
       <Dialog
         open={details !== null}
         title={`Propiedades de ${details?.displayName ?? ''}`}
-        closeLabel="Cerrar"
+        closeLabel={t('Cerrar')}
         size="lg"
         onClose={() => setDetails(null)}
         footer={
@@ -822,7 +848,7 @@ function AdminUsers({
             <Button variant="secondary" onClick={() => setDetails(null)}>
               Cerrar
             </Button>
-            <Button onClick={() => details && startEditing(details)}>Editar</Button>
+            <Button onClick={() => details && startEditing(details)}>{t('Editar')}</Button>
           </>
         }
       >
@@ -830,40 +856,42 @@ function AdminUsers({
           <Stack gap={4}>
             <DescriptionList
               items={[
-                { term: 'Identidad', description: details.id },
-                { term: 'Nombre', description: details.displayName || '—' },
-                { term: 'Correo', description: details.email || '—' },
+                { term: t('Identidad'), description: details.id },
+                { term: t('Nombre'), description: details.displayName || '—' },
+                { term: t('Correo'), description: details.email || '—' },
                 {
-                  term: 'Correo normalizado',
+                  term: t('Correo normalizado'),
                   description: details.emailNormalized || '—',
                 },
                 {
-                  term: 'Correo verificado',
+                  term: t('Correo verificado'),
                   description: details.emailVerified ? 'Sí' : 'No',
                 },
                 {
-                  term: 'Estado',
+                  term: t('Estado'),
                   description:
-                    details.status === 'active'
-                      ? 'Activo'
-                      : details.status === 'suspended'
-                        ? 'Suspendido'
-                        : 'Eliminado',
+                    t(
+                      details.status === 'active'
+                        ? 'Activo'
+                        : details.status === 'suspended'
+                          ? 'Suspendido'
+                          : 'Eliminado',
+                    ),
                 },
-                { term: 'Idioma', description: details.locale },
-                { term: 'Tema', description: details.theme },
+                { term: t('Idioma'), description: details.locale },
+                { term: t('Tema'), description: details.theme },
                 {
-                  term: 'Contraseña',
-                  description: details.hasPassword ? 'Configurada' : 'Sin contraseña',
+                  term: t('Contraseña'),
+                  description: details.hasPassword ? t('Configurada') : t('Sin contraseña'),
                 },
-                { term: 'Alta', description: details.createdAt },
-                { term: 'Última actualización', description: details.updatedAt },
+                { term: t('Alta'), description: details.createdAt },
+                { term: t('Última actualización'), description: details.updatedAt },
                 {
-                  term: 'Desactivado',
+                  term: t('Desactivado'),
                   description: details.deactivatedAt ?? '—',
                 },
                 {
-                  term: 'Organizaciones',
+                  term: t('Organizaciones'),
                   description:
                     details.memberships
                       .map(
@@ -905,33 +933,33 @@ function AdminUsers({
       <Dialog
         open={editing !== null}
         title={`Editar ${editing?.displayName ?? ''}`}
-        closeLabel="Cerrar"
+        closeLabel={t('Cerrar')}
         onClose={() => setEditing(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setEditing(null)}>
               Cancelar
             </Button>
-            <Button onClick={saveProfile}>Guardar</Button>
+            <Button onClick={saveProfile}>{t('Guardar')}</Button>
           </>
         }
       >
         <Stack gap={4}>
           <TextField
-            label="Nombre"
+            label={t('Nombre')}
             value={editName}
             maxLength={200}
             onChange={(event) => setEditName(event.currentTarget.value)}
           />
           <SelectField
-            label="Idioma"
+            label={t('Idioma')}
             value={editLocale}
             onChange={(event) => setEditLocale(event.currentTarget.value)}
           >
-            {LOCALES.some((locale) => locale.value === editLocale) ? null : (
+            {LANGUAGE_OPTIONS.some((locale) => locale.value === editLocale) ? null : (
               <option value={editLocale}>{editLocale}</option>
             )}
-            {LOCALES.map((locale) => (
+            {LANGUAGE_OPTIONS.map((locale) => (
               <option key={locale.value} value={locale.value}>
                 {locale.label}
               </option>
@@ -949,14 +977,14 @@ function AdminUsers({
       <Dialog
         open={moving !== null}
         title={`Mover a ${moving?.displayName ?? ''}`}
-        closeLabel="Cerrar"
+        closeLabel={t('Cerrar')}
         onClose={() => setMoving(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setMoving(null)}>
               Cancelar
             </Button>
-            <Button loading={pending} loadingLabel="Moviendo" onClick={move}>
+            <Button loading={pending} loadingLabel={t('Moviendo')} onClick={move}>
               Mover
             </Button>
           </>
@@ -993,6 +1021,7 @@ function AdminSettings({
   branding: Branding;
   onSaved: (branding: Branding) => void;
 }) {
+  const { t } = useI18n();
   const { notify } = useToast();
   const [productName, setProductName] = useState(branding.productName);
   const [logoUrl, setLogoUrl] = useState(branding.logoUrl ?? '');
@@ -1006,11 +1035,11 @@ function AdminSettings({
         logoUrl: logoUrl.trim() === '' ? null : logoUrl.trim(),
       });
       onSaved(saved);
-      notify({ title: 'Configuración guardada', tone: 'success' });
+      notify({ title: t('Configuración guardada'), tone: 'success' });
     } catch (cause) {
       notify({
-        title: 'No se pudo guardar',
-        description: cause instanceof Error ? cause.message : 'Revisa los valores',
+        title: t('No se pudo guardar'),
+        description: cause instanceof Error ? cause.message : t('Revisa los valores'),
         tone: 'error',
       });
     } finally {
@@ -1020,7 +1049,7 @@ function AdminSettings({
 
   return (
     <Stack gap={6}>
-      <PageHeader title="Configuración" description="Marca e identidad del producto." />
+      <PageHeader title={t('Configuración')} description="Marca e identidad del producto." />
       <Card>
         <Brand markSrc={logoUrl || undefined} productName={productName || 'NeoID'} />
       </Card>
@@ -1038,7 +1067,7 @@ function AdminSettings({
           hint="https://… o una ruta del propio sitio. Déjalo vacío para usar la marca integrada."
           onChange={(event) => setLogoUrl(event.currentTarget.value)}
         />
-        <Button loading={pending} loadingLabel="Guardando" onClick={save}>
+        <Button loading={pending} loadingLabel={t('Guardando')} onClick={save}>
           Guardar
         </Button>
       </Stack>
@@ -1047,6 +1076,7 @@ function AdminSettings({
 }
 
 export function App({ client }: { client: ApiClient }) {
+  const [locale, setLocale] = useState('es');
   const [branding, setBranding] = useState<Branding>({
     productName: 'NeoID',
     logoUrl: null,
@@ -1079,13 +1109,16 @@ export function App({ client }: { client: ApiClient }) {
   }, [client]);
 
   return (
-    <ToastProvider regionLabel="Notificaciones" closeLabel="Cerrar notificación">
-      <Gate
-        client={client}
-        branding={branding}
-        onBranding={setBranding}
-        onTheme={setTheme}
-      />
-    </ToastProvider>
+    <I18nProvider locale={locale}>
+      <ToastProvider regionLabel="Notificaciones" closeLabel="Cerrar notificación">
+        <Gate
+          client={client}
+          branding={branding}
+          onBranding={setBranding}
+          onTheme={setTheme}
+          onLocale={setLocale}
+        />
+      </ToastProvider>
+    </I18nProvider>
   );
 }

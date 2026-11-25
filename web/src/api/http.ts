@@ -132,6 +132,13 @@ export const httpClient: ApiClient = {
     });
     if (!response.ok) throw new Error('No se pudo guardar el tema');
   },
+  async setLocale(locale) {
+    const response = await request('/v1/auth/preferences', {
+      method: 'PUT',
+      body: JSON.stringify({ locale }),
+    });
+    if (!response.ok) throw new Error('No se pudo guardar el idioma');
+  },
   async currentSession() {
     const response = await request('/v1/auth/session');
     if (response.status === 401) return null;
@@ -141,12 +148,14 @@ export const httpClient: ApiClient = {
       organization_id: string | null;
       is_admin: boolean;
       theme: AuthSession['theme'];
+      locale: string;
     };
     return {
       identityId: body.identity_id,
       organizationId: body.organization_id,
       isAdmin: body.is_admin,
       theme: body.theme,
+      locale: body.locale,
     } satisfies AuthSession;
   },
   async login(email, password) {

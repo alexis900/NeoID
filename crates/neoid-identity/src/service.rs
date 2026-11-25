@@ -168,6 +168,34 @@ impl IdentityService {
         Ok(())
     }
 
+    /// Reads the preferred language tag.
+    pub async fn locale(&self, identity_id: Uuid) -> Result<String, IdentityError> {
+        let locale: Option<String> =
+            sqlx::query_scalar("SELECT locale FROM identities WHERE id = $1")
+                .bind(identity_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        locale.ok_or(IdentityError::Profile("identity not found"))
+    }
+
+    /// Persists the preferred language tag.
+    pub async fn set_locale(&self, identity_id: Uuid, locale: &str) -> Result<(), IdentityError> {
+        let locale = locale.trim();
+        if !(2..=35).contains(&locale.chars().count()) {
+            return Err(IdentityError::Profile("invalid locale"));
+        }
+        let updated =
+            sqlx::query("UPDATE identities SET locale = $2, updated_at = now() WHERE id = $1")
+                .bind(identity_id)
+                .bind(locale)
+                .execute(&self.pool)
+                .await?;
+        if updated.rows_affected() == 0 {
+            return Err(IdentityError::Profile("identity not found"));
+        }
+        Ok(())
+    }
+
     /// Consumes a verification token and activates the identity.
     pub async fn verify_email(&self, token: &str) -> Result<Uuid, IdentityError> {
         let token_hash = token::hash(token);
