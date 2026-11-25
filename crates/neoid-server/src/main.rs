@@ -51,7 +51,9 @@ async fn serve() -> Result<()> {
     let config = load_config()?;
     let pool = db::connect(&config).await?;
     let state = AppState::new(pool, config.metrics.enabled)
-        .with_cookie_secure(config.security.cookie_secure);
+        .with_cookie_secure(config.security.cookie_secure)
+        .with_trusted_proxies(config.security.trusted_proxies.clone())
+        .with_issuer_origin(config.issuer.origin().ascii_serialization());
     let app = router(state);
 
     let listener = tokio::net::TcpListener::bind(config.listen)
@@ -65,10 +67,13 @@ async fn serve() -> Result<()> {
         "neoid-server listening"
     );
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("server failed")
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("server failed")
 }
 
 async fn migrate() -> Result<()> {

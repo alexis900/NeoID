@@ -33,13 +33,8 @@ impl Mailer for ResetMailer {
 }
 
 impl ResetMailer {
-    fn last(&self) -> String {
-        self.tokens
-            .lock()
-            .expect("lock")
-            .last()
-            .expect("token")
-            .clone()
+    fn try_last(&self) -> Option<String> {
+        self.tokens.lock().expect("lock").last().cloned()
     }
 }
 
@@ -98,7 +93,7 @@ async fn fixture(threshold: u32) -> Fixture {
         },
         ThrottleConfig {
             account_threshold: threshold,
-            ip_threshold: 100,
+            ip_threshold: 10,
             window: Duration::from_secs(60),
             base_lock: Duration::from_secs(3),
             max_lock: Duration::from_secs(3),
@@ -205,10 +200,18 @@ async fn reset_changes_password_and_revokes_sessions() {
         .expect("login");
     fixture
         .auth
-        .request_password_reset(&fixture.email)
+        .request_password_reset(&fixture.email, Some("203.0.113.5"))
         .await
         .expect("request");
-    let token = fixture.mailer.last();
+    let mut token = String::new();
+    for _ in 0..50 {
+        if let Some(value) = fixture.mailer.try_last() {
+            token = value;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!token.is_empty(), "reset email was not sent");
     fixture
         .auth
         .confirm_password_reset(&token, "new correct horse battery")
@@ -279,4 +282,56 @@ async fn switches_organization_and_rotates() {
         Some(organization.id)
     );
     let _ = MembershipService::new(fixture.pool.clone(), Arc::new(DiscardingMailer));
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn ip_throttle_does_not_lock_other_addresses() {
+    let fixture = fixture(5).await;
+    let attacker = "198.51.100.9";
+    for index in 0..10 {
+        let email = EmailAddress::parse(&format!("probe-{index}-{}@example.com", Uuid::now_v7()))
+            .expect("email");
+        let _ = fixture
+            .auth
+            .login(&email, "wrong password", Some(attacker))
+            .await;
+    }
+
+    let error = fixture
+        .auth
+        .login(
+            &fixture.email,
+            "correct horse battery staple",
+            Some(attacker),
+        )
+        .await
+        .expect_err("attacking ip is locked");
+    assert!(matches!(error, AuthnError::Locked(_)), "{error}");
+
+    fixture
+        .auth
+        .login(
+            &fixture.email,
+            "correct horse battery staple",
+            Some("203.0.113.44"),
+        )
+        .await
+        .expect("other ip is not locked");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn reset_requests_are_rate_limited() {
+    let fixture = fixture(10).await;
+    for _ in 0..8 {
+        fixture
+            .auth
+            .request_password_reset(&fixture.email, Some("203.0.113.8"))
+            .await
+            .expect("request");
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let sent = fixture.mailer.tokens.lock().expect("lock").len();
+    assert!(sent <= 5, "reset was not throttled: {sent} emails");
 }

@@ -179,6 +179,10 @@ Mínimas previstas para autenticación y OIDC, que se añadirán con sus hitos:
 
 Las etiquetas nunca contienen identificadores de usuario, tenant, cliente ni IP: solo valores acotados y de baja cardinalidad.
 
+### Límites conocidos
+
+El throttle de login y recuperación vive en memoria del proceso: se reinicia con el servicio y no se comparte entre réplicas. Con una sola instancia es suficiente; antes de escalar horizontalmente debe moverse a PostgreSQL o Redis. La autorización por permisos llega en M5; hasta entonces cualquier miembro activo puede gestionar invitaciones.
+
 ## Problemas frecuentes
 
 | Síntoma | Causa habitual |

@@ -20,6 +20,8 @@ pub struct AppState {
     organizations: OrganizationService,
     auth: AuthnService,
     cookie_secure: bool,
+    trusted_proxies: Vec<String>,
+    issuer_origin: Option<String>,
 }
 
 impl AppState {
@@ -42,6 +44,8 @@ impl AppState {
             organizations,
             auth,
             cookie_secure: false,
+            trusted_proxies: Vec::new(),
+            issuer_origin: None,
         }
     }
 
@@ -74,6 +78,32 @@ impl AppState {
     #[must_use]
     pub fn organizations(&self) -> &OrganizationService {
         &self.organizations
+    }
+
+    /// Trusted proxy addresses or CIDRs for forwarded headers.
+    #[must_use]
+    pub fn with_trusted_proxies(mut self, proxies: Vec<String>) -> Self {
+        self.trusted_proxies = proxies;
+        self
+    }
+
+    /// Public issuer origin, used to validate the `Origin` header.
+    #[must_use]
+    pub fn with_issuer_origin(mut self, origin: String) -> Self {
+        self.issuer_origin = Some(origin);
+        self
+    }
+
+    /// Trusted proxies.
+    #[must_use]
+    pub fn trusted_proxies(&self) -> &[String] {
+        &self.trusted_proxies
+    }
+
+    /// Expected browser origin, if configured.
+    #[must_use]
+    pub fn issuer_origin(&self) -> Option<&str> {
+        self.issuer_origin.as_deref()
     }
 
     /// Authentication service.

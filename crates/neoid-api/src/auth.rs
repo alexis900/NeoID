@@ -1,10 +1,13 @@
 //! Login, logout, password reset and organization switching.
 
+use std::net::{IpAddr, SocketAddr};
+
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use neoid_authn::{AuthnError, SessionContext};
+use neoid_core::is_trusted_proxy;
 use neoid_identity::EmailAddress;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -58,7 +61,7 @@ fn clear_cookie(state: &AppState) -> HeaderValue {
 }
 
 /// Login payload.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct LoginRequest {
     /// Email address.
     pub email: String,
@@ -67,7 +70,7 @@ pub struct LoginRequest {
 }
 
 /// Session response.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct SessionResponse {
     /// Authenticated identity.
     pub identity_id: Uuid,
@@ -75,15 +78,33 @@ pub struct SessionResponse {
     pub organization_id: Option<Uuid>,
 }
 
+fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[String]) -> String {
+    if !is_trusted_proxy(peer, trusted_proxies) {
+        return peer.to_string();
+    }
+    headers
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map_or_else(|| peer.to_string(), str::to_owned)
+}
+
 /// Authenticates and sets the session cookie.
+#[utoipa::path(post, path = "/v1/auth/login", tag = "auth", request_body = LoginRequest,
+    responses((status = 204), (status = 401, description = "Invalid credentials"), (status = 429, description = "Too many attempts")))]
 pub async fn login(
     State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(request): Json<LoginRequest>,
 ) -> ApiResult<Response> {
     let email = EmailAddress::parse(&request.email).map_err(|_| ApiError::Unauthorized)?;
+    let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
     let login = state
         .auth()
-        .login(&email, &request.password, None)
+        .login(&email, &request.password, Some(&ip))
         .await
         .map_err(auth_error)?;
     let mut response = StatusCode::NO_CONTENT.into_response();
@@ -95,6 +116,7 @@ pub async fn login(
 }
 
 /// Revokes the current session.
+#[utoipa::path(post, path = "/v1/auth/logout", tag = "auth", responses((status = 204)))]
 pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
     if let Some(token) = session_token(&headers) {
         state.auth().logout(&token).await.map_err(auth_error)?;
@@ -107,6 +129,7 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiRes
 }
 
 /// Returns the current session.
+#[utoipa::path(get, path = "/v1/auth/session", tag = "auth", responses((status = 200, body = SessionResponse), (status = 401)))]
 pub async fn current(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -120,21 +143,25 @@ pub async fn current(
 }
 
 /// Password-reset request payload.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ResetRequest {
     /// Account email.
     pub email: String,
 }
 
 /// Requests a password reset. Always succeeds.
+#[utoipa::path(post, path = "/v1/auth/password-reset/request", tag = "auth", request_body = ResetRequest, responses((status = 204)))]
 pub async fn request_reset(
     State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(request): Json<ResetRequest>,
 ) -> ApiResult<StatusCode> {
     if let Ok(email) = EmailAddress::parse(&request.email) {
+        let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
         state
             .auth()
-            .request_password_reset(&email)
+            .request_password_reset(&email, Some(&ip))
             .await
             .map_err(auth_error)?;
     }
@@ -142,7 +169,7 @@ pub async fn request_reset(
 }
 
 /// Password-reset confirmation payload.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ResetConfirm {
     /// Reset token.
     pub token: String,
@@ -151,6 +178,7 @@ pub struct ResetConfirm {
 }
 
 /// Confirms a password reset.
+#[utoipa::path(post, path = "/v1/auth/password-reset/confirm", tag = "auth", request_body = ResetConfirm, responses((status = 204), (status = 401), (status = 422)))]
 pub async fn confirm_reset(
     State(state): State<AppState>,
     Json(request): Json<ResetConfirm>,
@@ -164,13 +192,14 @@ pub async fn confirm_reset(
 }
 
 /// Organization switch payload.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct SwitchRequest {
     /// Target organization.
     pub organization_id: Uuid,
 }
 
 /// Switches the active organization and rotates the session token.
+#[utoipa::path(post, path = "/v1/auth/organization", tag = "auth", request_body = SwitchRequest, responses((status = 204), (status = 401), (status = 404)))]
 pub async fn switch_organization(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -193,6 +222,7 @@ pub async fn switch_organization(
 }
 
 /// Lists organizations of the current identity.
+#[utoipa::path(get, path = "/v1/auth/organizations", tag = "auth", responses((status = 200, body = Vec<OrganizationResponse>), (status = 401)))]
 pub async fn list_organizations(
     State(state): State<AppState>,
     identity: CurrentIdentity,
@@ -215,7 +245,7 @@ pub async fn list_organizations(
 }
 
 /// Organization summary for navigation.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct OrganizationResponse {
     /// Identifier.
     pub id: Uuid,
@@ -226,6 +256,7 @@ pub struct OrganizationResponse {
 }
 
 /// Revokes every session of the current identity.
+#[utoipa::path(post, path = "/v1/auth/sessions/revoke-all", tag = "auth", responses((status = 204), (status = 401)))]
 pub async fn revoke_all(
     State(state): State<AppState>,
     identity: CurrentIdentity,
@@ -245,5 +276,50 @@ fn auth_error(error: AuthnError) -> ApiError {
         AuthnError::WeakPassword(reason) => ApiError::Validation(reason.to_owned()),
         AuthnError::Tenant(_) => ApiError::NotFound,
         other => ApiError::Internal(anyhow::Error::new(other)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, SocketAddr};
+
+    use axum::extract::ConnectInfo;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    use super::client_ip;
+
+    fn connect(ip: &str) -> ConnectInfo<SocketAddr> {
+        ConnectInfo(SocketAddr::new(ip.parse::<IpAddr>().expect("ip"), 1234))
+    }
+
+    #[test]
+    fn ignores_forwarded_headers_from_untrusted_peers() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", HeaderValue::from_static("9.9.9.9"));
+        assert_eq!(
+            client_ip(
+                connect("8.8.8.8").0.ip(),
+                &headers,
+                &["10.0.0.0/8".to_owned()]
+            ),
+            "8.8.8.8"
+        );
+    }
+
+    #[test]
+    fn trusts_forwarded_headers_from_configured_proxies() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("203.0.113.7, 10.0.0.2"),
+        );
+        assert_eq!(
+            client_ip(
+                connect("10.0.0.2").0.ip(),
+                &headers,
+                &["10.0.0.0/8".to_owned()]
+            ),
+            "203.0.113.7"
+        );
     }
 }

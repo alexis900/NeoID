@@ -134,6 +134,33 @@ async fn serves_the_openapi_document() {
 }
 
 #[tokio::test]
+async fn rejects_cross_origin_mutations() {
+    let app = router(state(false).with_issuer_origin("https://app.test".to_owned()));
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/v1/auth/logout")
+                .header("origin", "https://evil.test")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let response = app
+        .oneshot(
+            Request::post("/v1/auth/logout")
+                .header("origin", "https://app.test")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
 async fn readiness_fails_when_the_database_is_unreachable() {
     let response = router(state(false))
         .oneshot(

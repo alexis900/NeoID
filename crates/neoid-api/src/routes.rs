@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::{Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -63,6 +63,7 @@ pub fn router(state: AppState) -> Router {
             delete(crate::members::revoke_invitation),
         )
         .fallback(not_found)
+        .layer(middleware::from_fn_with_state(state.clone(), csrf_guard))
         .layer(PropagateRequestIdLayer::new(REQUEST_ID_HEADER))
         .layer(middleware::from_fn_with_state(state.clone(), track_metrics))
         .layer(TimeoutLayer::with_status_code(
@@ -160,6 +161,33 @@ async fn openapi() -> Response {
             .into_response(),
         Err(error) => ApiError::Internal(anyhow::Error::new(error)).into_response(),
     }
+}
+
+async fn csrf_guard(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let method = request.method();
+    let mutating = matches!(
+        *method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    );
+    if mutating {
+        if let Some(origin) = request.headers().get(header::ORIGIN) {
+            let allowed = state
+                .issuer_origin()
+                .is_some_and(|expected| origin.as_bytes() == expected.as_bytes());
+            if !allowed {
+                return ApiError::Forbidden.into_response();
+            }
+        }
+        if request
+            .headers()
+            .get("sec-fetch-site")
+            .and_then(|value| value.to_str().ok())
+            == Some("cross-site")
+        {
+            return ApiError::Forbidden.into_response();
+        }
+    }
+    next.run(request).await
 }
 
 async fn not_found() -> ApiError {

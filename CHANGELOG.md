@@ -6,6 +6,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Security
+
+- Throttle también en la solicitud de recuperación, con respuesta uniforme.
+- IP real del cliente desde proxies de confianza; se elimina el bloqueo global por `"unknown"`.
+- Validación de `Origin`/`Sec-Fetch-Site` en mutaciones autenticadas por cookie.
+- CSP, Permissions-Policy, COOP/CORP y `Cache-Control: no-store` en la API.
+- Envío de correo de recuperación fuera del camino de respuesta para no filtrar tiempos.
+- OpenAPI cubre los endpoints de autenticación y organizaciones.
+
 ## [0.2.0] - 2026-11-24
 
 ### Added
