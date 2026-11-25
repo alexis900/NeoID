@@ -35,13 +35,20 @@ export type AdminUser = {
   displayName: string;
   email: string;
   emailVerified: boolean;
+  emailNormalized: string;
   status: 'active' | 'suspended' | 'deactivated';
   locale: string;
+  theme: string;
+  hasPassword: boolean;
   createdAt: string;
+  updatedAt: string;
+  deactivatedAt: string | null;
   memberships: Array<{
     organizationId: string;
     organizationName: string;
     status: string;
+    joinedAt: string | null;
+    createdAt: string;
   }>;
 };
 

@@ -47,6 +47,10 @@ pub struct UserMembership {
     pub organization_name: String,
     /// Membership status.
     pub status: String,
+    /// Join date.
+    pub joined_at: Option<String>,
+    /// Creation date.
+    pub created_at: String,
 }
 
 /// User row for the admin console.
@@ -62,10 +66,20 @@ pub struct AdminUser {
     pub status: String,
     /// Whether the primary email is verified.
     pub email_verified: bool,
+    /// Normalized email used for lookups.
+    pub email_normalized: String,
     /// Locale tag.
     pub locale: String,
-    /// Creation date (ISO date).
+    /// Saved theme.
+    pub theme: String,
+    /// Whether a password credential exists.
+    pub has_password: bool,
+    /// Creation date.
     pub created_at: String,
+    /// Last update.
+    pub updated_at: String,
+    /// Deactivation date, if any.
+    pub deactivated_at: Option<String>,
     /// Memberships.
     pub memberships: Vec<UserMembership>,
 }
@@ -147,15 +161,23 @@ impl AdminService {
     pub async fn list_users(&self, search: &str) -> Result<Vec<AdminUser>, AdminError> {
         let rows = sqlx::query(
             "SELECT i.id, i.display_name, i.status, i.locale,
-                    to_char(i.created_at, 'YYYY-MM-DD') AS created_at,
+                    to_char(i.created_at, 'YYYY-MM-DD HH24:MI') AS created_at,
+                    to_char(i.updated_at, 'YYYY-MM-DD HH24:MI') AS updated_at,
+                    to_char(i.deactivated_at, 'YYYY-MM-DD HH24:MI') AS deactivated_at,
+                    i.theme,
                     COALESCE(e.verified_at IS NOT NULL, false) AS email_verified,
                     COALESCE(e.email, '') AS email,
+                    COALESCE(e.email_normalized, '') AS email_normalized,
+                    EXISTS (SELECT 1 FROM password_credentials c WHERE c.identity_id = i.id)
+                      AS has_password,
                     COALESCE(
                       json_agg(
                         json_build_object(
                           'organization_id', o.id,
                           'organization_name', o.name,
-                          'status', m.status
+                          'status', m.status,
+                          'joined_at', to_char(m.joined_at, 'YYYY-MM-DD HH24:MI'),
+                          'created_at', to_char(m.created_at, 'YYYY-MM-DD HH24:MI')
                         ) ORDER BY o.name
                       ) FILTER (WHERE m.id IS NOT NULL),
                       '[]'::json
@@ -167,7 +189,7 @@ impl AdminService {
               WHERE $1 = ''
                  OR i.display_name ILIKE '%' || $1 || '%'
                  OR e.email ILIKE '%' || $1 || '%'
-              GROUP BY i.id, e.email, e.verified_at
+              GROUP BY i.id, e.email, e.email_normalized, e.verified_at
               ORDER BY i.created_at DESC
               LIMIT 100",
         )
@@ -187,8 +209,13 @@ impl AdminService {
                     email: row.try_get("email")?,
                     status: row.try_get("status")?,
                     email_verified: row.try_get("email_verified")?,
+                    email_normalized: row.try_get("email_normalized")?,
                     locale: row.try_get("locale")?,
+                    theme: row.try_get("theme")?,
+                    has_password: row.try_get("has_password")?,
                     created_at: row.try_get("created_at")?,
+                    updated_at: row.try_get("updated_at")?,
+                    deactivated_at: row.try_get("deactivated_at")?,
                     memberships,
                 })
             })

@@ -640,7 +640,16 @@ function AdminUsers({
         </>
       ),
     },
-    { key: 'email', header: 'Correo' },
+    {
+      key: 'email',
+      header: 'Correo',
+      render: (user) => (
+        <>
+          {user.email || '—'}
+          {user.emailVerified ? ' ✓' : ''}
+        </>
+      ),
+    },
     {
       key: 'status',
       header: 'Estado',
@@ -722,6 +731,10 @@ function AdminUsers({
                 { term: 'Nombre', description: details.displayName || '—' },
                 { term: 'Correo', description: details.email || '—' },
                 {
+                  term: 'Correo normalizado',
+                  description: details.emailNormalized || '—',
+                },
+                {
                   term: 'Correo verificado',
                   description: details.emailVerified ? 'Sí' : 'No',
                 },
@@ -735,12 +748,25 @@ function AdminUsers({
                         : 'Eliminado',
                 },
                 { term: 'Idioma', description: details.locale },
+                { term: 'Tema', description: details.theme },
+                {
+                  term: 'Contraseña',
+                  description: details.hasPassword ? 'Configurada' : 'Sin contraseña',
+                },
                 { term: 'Alta', description: details.createdAt },
+                { term: 'Última actualización', description: details.updatedAt },
+                {
+                  term: 'Desactivado',
+                  description: details.deactivatedAt ?? '—',
+                },
                 {
                   term: 'Organizaciones',
                   description:
                     details.memberships
-                      .map((membership) => `${membership.organizationName} (${membership.status})`)
+                      .map(
+                        (membership) =>
+                          `${membership.organizationName} · ${membership.status} · alta ${membership.createdAt}${membership.joinedAt ? ` · ingreso ${membership.joinedAt}` : ''}`,
+                      )
                       .join(', ') || '—',
                 },
               ]}
