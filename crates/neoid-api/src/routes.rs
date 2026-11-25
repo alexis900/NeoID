@@ -28,14 +28,19 @@ pub fn router(state: AppState) -> Router {
         .route("/metrics", get(metrics))
         .route("/openapi.json", get(openapi))
         .route("/v1/branding", get(crate::settings::branding))
-        .route("/v1/admin/users", get(crate::admin::list_users))
+        .route(
+            "/v1/admin/users",
+            get(crate::admin::list_users).post(crate::admin::create_user),
+        )
         .route(
             "/v1/admin/organizations",
             get(crate::admin::list_organizations),
         )
         .route(
             "/v1/admin/users/{user_id}",
-            axum::routing::patch(crate::admin::set_status).delete(crate::admin::remove_user),
+            axum::routing::patch(crate::admin::set_status)
+                .put(crate::admin::update_profile)
+                .delete(crate::admin::remove_user),
         )
         .route(
             "/v1/admin/users/{user_id}/admin",
