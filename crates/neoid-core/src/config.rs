@@ -405,6 +405,46 @@ fn invalid(field: &str, reason: &str) -> ConfigError {
     }
 }
 
+/// Returns true when `ip` matches an address or CIDR in `entries`.
+#[must_use]
+pub fn is_trusted_proxy(ip: std::net::IpAddr, entries: &[String]) -> bool {
+    entries.iter().any(|entry| matches_network(ip, entry))
+}
+
+fn matches_network(ip: std::net::IpAddr, entry: &str) -> bool {
+    if let Ok(single) = entry.parse::<std::net::IpAddr>() {
+        return single == ip;
+    }
+    let Some((address, prefix)) = entry.split_once('/') else {
+        return false;
+    };
+    let Ok(network) = address.parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    let Ok(prefix) = prefix.parse::<u8>() else {
+        return false;
+    };
+    match (ip, network) {
+        (std::net::IpAddr::V4(ip), std::net::IpAddr::V4(network)) if prefix <= 32 => {
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u32::MAX << (32 - u32::from(prefix))
+            };
+            u32::from(ip) & mask == u32::from(network) & mask
+        }
+        (std::net::IpAddr::V6(ip), std::net::IpAddr::V6(network)) if prefix <= 128 => {
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u128::MAX << (128 - u32::from(prefix))
+            };
+            u128::from(ip) & mask == u128::from(network) & mask
+        }
+        _ => false,
+    }
+}
+
 fn is_address_or_cidr(value: &str) -> bool {
     if value.parse::<std::net::IpAddr>().is_ok() {
         return true;
@@ -507,6 +547,27 @@ mod tests {
         })
         .expect_err("must fail");
         assert!(error.to_string().contains("sslmode"), "{error}");
+    }
+
+    #[test]
+    fn matches_trusted_proxies() {
+        let entries = vec!["10.0.0.1".to_owned(), "192.168.0.0/16".to_owned()];
+        assert!(super::is_trusted_proxy(
+            "10.0.0.1".parse().expect("ip"),
+            &entries
+        ));
+        assert!(super::is_trusted_proxy(
+            "192.168.4.9".parse().expect("ip"),
+            &entries
+        ));
+        assert!(!super::is_trusted_proxy(
+            "10.0.0.2".parse().expect("ip"),
+            &entries
+        ));
+        assert!(!super::is_trusted_proxy(
+            "172.16.0.1".parse().expect("ip"),
+            &entries
+        ));
     }
 
     #[test]

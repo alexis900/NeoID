@@ -84,10 +84,369 @@
           }
         }
       }
+    },
+    "/v1/auth/login": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Authenticates and sets the session cookie.",
+        "operationId": "login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {
+            "description": "Invalid credentials"
+          },
+          "429": {
+            "description": "Too many attempts"
+          }
+        }
+      }
+    },
+    "/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Revokes the current session.",
+        "operationId": "logout",
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/v1/auth/organization": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Switches the active organization and rotates the session token.",
+        "operationId": "switch_organization",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "404": {}
+        }
+      }
+    },
+    "/v1/auth/organizations": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Lists organizations of the current identity.",
+        "operationId": "list_organizations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OrganizationResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {}
+        }
+      }
+    },
+    "/v1/auth/password-reset/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Confirms a password reset.",
+        "operationId": "confirm_reset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetConfirm"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/auth/password-reset/request": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Requests a password reset. Always succeeds.",
+        "operationId": "request_reset",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {}
+        }
+      }
+    },
+    "/v1/auth/session": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Returns the current session.",
+        "operationId": "current",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            }
+          },
+          "401": {}
+        }
+      }
+    },
+    "/v1/auth/sessions/revoke-all": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Revokes every session of the current identity.",
+        "operationId": "revoke_all",
+        "responses": {
+          "204": {},
+          "401": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/invitations": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Lists live invitations of the scoped organization.",
+        "operationId": "list_invitations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InvitationResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Invites an email to the scoped organization.",
+        "operationId": "invite_member",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "404": {},
+          "409": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/invitations/{invitation_id}": {
+      "delete": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Revokes a live invitation of the scoped organization.",
+        "operationId": "revoke_invitation",
+        "responses": {
+          "204": {},
+          "401": {},
+          "404": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/members": {
+      "get": {
+        "tags": [
+          "organizations"
+        ],
+        "summary": "Lists the members of the scoped organization.",
+        "operationId": "list_members",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MemberResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {}
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "InvitationResponse": {
+        "type": "object",
+        "description": "Invitation row returned by the API.",
+        "required": [
+          "id",
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Invited email."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Invitation identifier."
+          }
+        }
+      },
+      "InviteRequest": {
+        "type": "object",
+        "description": "Payload to invite a member.",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Email address to invite."
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "description": "Login payload.",
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Email address."
+          },
+          "password": {
+            "type": "string",
+            "description": "Password."
+          }
+        }
+      },
+      "MemberResponse": {
+        "type": "object",
+        "description": "Member row returned by the API.",
+        "required": [
+          "identity_id",
+          "display_name",
+          "email",
+          "status"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "email": {
+            "type": "string",
+            "description": "Primary email."
+          },
+          "identity_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identity identifier."
+          },
+          "status": {
+            "type": "string",
+            "description": "Membership status."
+          }
+        }
+      },
+      "OrganizationResponse": {
+        "type": "object",
+        "description": "Organization summary for navigation.",
+        "required": [
+          "id",
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identifier."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Public slug."
+          }
+        }
+      },
       "ProblemDetails": {
         "type": "object",
         "description": "Machine-readable error payload returned by every failing API request.",
@@ -124,6 +483,73 @@
           "type": {
             "type": "string",
             "description": "Stable URI identifying the problem type."
+          }
+        }
+      },
+      "ResetConfirm": {
+        "type": "object",
+        "description": "Password-reset confirmation payload.",
+        "required": [
+          "token",
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "New password."
+          },
+          "token": {
+            "type": "string",
+            "description": "Reset token."
+          }
+        }
+      },
+      "ResetRequest": {
+        "type": "object",
+        "description": "Password-reset request payload.",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Account email."
+          }
+        }
+      },
+      "SessionResponse": {
+        "type": "object",
+        "description": "Session response.",
+        "required": [
+          "identity_id"
+        ],
+        "properties": {
+          "identity_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Authenticated identity."
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Active organization, if any."
+          }
+        }
+      },
+      "SwitchRequest": {
+        "type": "object",
+        "description": "Organization switch payload.",
+        "required": [
+          "organization_id"
+        ],
+        "properties": {
+          "organization_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Target organization."
           }
         }
       }

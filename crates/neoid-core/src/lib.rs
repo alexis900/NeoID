@@ -2,4 +2,4 @@
 
 pub mod config;
 
-pub use config::{Config, ConfigError, Environment};
+pub use config::{Config, ConfigError, Environment, is_trusted_proxy};

@@ -13,7 +13,7 @@ use crate::state::AppState;
 use crate::tenant::CurrentIdentity;
 
 /// Member row returned by the API.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct MemberResponse {
     /// Identity identifier.
     pub identity_id: Uuid,
@@ -26,7 +26,7 @@ pub struct MemberResponse {
 }
 
 /// Invitation row returned by the API.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct InvitationResponse {
     /// Invitation identifier.
     pub id: Uuid,
@@ -35,13 +35,15 @@ pub struct InvitationResponse {
 }
 
 /// Payload to invite a member.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct InviteRequest {
     /// Email address to invite.
     pub email: String,
 }
 
 /// Lists the members of the scoped organization.
+#[utoipa::path(get, path = "/v1/organizations/{organization_id}/members", tag = "organizations",
+    responses((status = 200, body = Vec<MemberResponse>), (status = 401), (status = 404)))]
 pub async fn list_members(
     scope: TenantScope,
     State(state): State<AppState>,
@@ -65,6 +67,8 @@ pub async fn list_members(
 }
 
 /// Lists live invitations of the scoped organization.
+#[utoipa::path(get, path = "/v1/organizations/{organization_id}/invitations", tag = "organizations",
+    responses((status = 200, body = Vec<InvitationResponse>), (status = 401), (status = 404)))]
 pub async fn list_invitations(
     scope: TenantScope,
     State(state): State<AppState>,
@@ -86,6 +90,8 @@ pub async fn list_invitations(
 }
 
 /// Invites an email to the scoped organization.
+#[utoipa::path(post, path = "/v1/organizations/{organization_id}/invitations", tag = "organizations",
+    request_body = InviteRequest, responses((status = 204), (status = 401), (status = 404), (status = 409), (status = 422)))]
 pub async fn invite_member(
     scope: TenantScope,
     identity: CurrentIdentity,
@@ -103,6 +109,8 @@ pub async fn invite_member(
 }
 
 /// Revokes a live invitation of the scoped organization.
+#[utoipa::path(delete, path = "/v1/organizations/{organization_id}/invitations/{invitation_id}", tag = "organizations",
+    responses((status = 204), (status = 401), (status = 404)))]
 pub async fn revoke_invitation(
     scope: TenantScope,
     State(state): State<AppState>,

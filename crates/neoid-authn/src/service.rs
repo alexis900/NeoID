@@ -70,6 +70,7 @@ pub struct AuthnService {
     pool: PgPool,
     sessions: SessionService,
     throttle: Arc<Throttle>,
+    reset_throttle: Arc<Throttle>,
     membership: MembershipService,
     mailer: Arc<dyn Mailer>,
     dummy_hash: String,
@@ -90,6 +91,7 @@ impl AuthnService {
             pool: pool.clone(),
             sessions: SessionService::new(pool, sessions),
             throttle: Arc::new(Throttle::new(throttle)),
+            reset_throttle: Arc::new(Throttle::new(ThrottleConfig::default())),
             membership,
             mailer,
             dummy_hash,
@@ -200,7 +202,24 @@ impl AuthnService {
     }
 
     /// Requests a password reset. Always succeeds to avoid enumeration.
-    pub async fn request_password_reset(&self, email: &EmailAddress) -> Result<(), AuthnError> {
+    pub async fn request_password_reset(
+        &self,
+        email: &EmailAddress,
+        ip: Option<&str>,
+    ) -> Result<(), AuthnError> {
+        let now = Instant::now();
+        let ip_key = ip.unwrap_or("unknown");
+        if self
+            .reset_throttle
+            .check(email.normalized(), ip_key, now)
+            .is_err()
+        {
+            // Same response as a real request: never reveal throttling.
+            return Ok(());
+        }
+        self.reset_throttle
+            .record_failure(email.normalized(), ip_key, now);
+
         let identity: Option<Uuid> = sqlx::query_scalar(
             "SELECT identity_id FROM identity_emails
               WHERE email_normalized = $1 AND verified_at IS NOT NULL",
@@ -228,8 +247,15 @@ impl AuthnService {
         .execute(&self.pool)
         .await?;
 
-        self.mailer
-            .send_password_reset(email.original(), plaintext.expose())?;
+        let mailer = Arc::clone(&self.mailer);
+        let to = email.original().to_owned();
+        let token = plaintext.expose().to_owned();
+        // Detached: SMTP latency must not reveal whether the account exists.
+        tokio::task::spawn_blocking(move || {
+            if let Err(error) = mailer.send_password_reset(&to, &token) {
+                tracing::error!(%error, "cannot send password reset email");
+            }
+        });
         Ok(())
     }
 

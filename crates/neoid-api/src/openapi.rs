@@ -17,9 +17,32 @@ use utoipa::OpenApi;
     paths(
         crate::routes::health,
         crate::routes::ready,
-        crate::routes::metrics
+        crate::routes::metrics,
+        crate::auth::login,
+        crate::auth::logout,
+        crate::auth::current,
+        crate::auth::request_reset,
+        crate::auth::confirm_reset,
+        crate::auth::switch_organization,
+        crate::auth::revoke_all,
+        crate::auth::list_organizations,
+        crate::members::list_members,
+        crate::members::list_invitations,
+        crate::members::invite_member,
+        crate::members::revoke_invitation
     ),
-    components(schemas(crate::problem::ProblemDetails)),
+    components(schemas(
+        crate::problem::ProblemDetails,
+        crate::auth::LoginRequest,
+        crate::auth::SessionResponse,
+        crate::auth::ResetRequest,
+        crate::auth::ResetConfirm,
+        crate::auth::SwitchRequest,
+        crate::auth::OrganizationResponse,
+        crate::members::MemberResponse,
+        crate::members::InvitationResponse,
+        crate::members::InviteRequest
+    )),
     tags(
         (name = "operations", description = "Liveness, readiness and metrics")
     )
