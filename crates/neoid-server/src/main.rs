@@ -55,6 +55,21 @@ async fn serve() -> Result<()> {
         .with_trusted_proxies(config.security.trusted_proxies.clone())
         .with_issuer_origin(config.issuer.origin().ascii_serialization())
         .with_admin_identities(config.admin.identity_ids.clone());
+
+    state
+        .admin()
+        .ensure_admins(&config.admin.identity_ids)
+        .await
+        .context("cannot persist platform administrators")?;
+    let mut administrators = config.admin.identity_ids.clone();
+    administrators.extend(
+        state
+            .admin()
+            .list_admins()
+            .await
+            .context("cannot load platform administrators")?,
+    );
+    let state = state.with_admin_identities(administrators);
     let app = router(state);
 
     let listener = tokio::net::TcpListener::bind(config.listen)

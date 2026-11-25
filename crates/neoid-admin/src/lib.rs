@@ -120,6 +120,29 @@ impl AdminService {
         }
     }
 
+    /// Loads persisted platform administrators.
+    pub async fn list_admins(&self) -> Result<Vec<Uuid>, AdminError> {
+        Ok(
+            sqlx::query_scalar("SELECT identity_id FROM platform_admins")
+                .fetch_all(&self.pool)
+                .await?,
+        )
+    }
+
+    /// Persists environment-configured administrators so they survive restarts.
+    pub async fn ensure_admins(&self, identities: &[Uuid]) -> Result<(), AdminError> {
+        for identity in identities {
+            sqlx::query(
+                "INSERT INTO platform_admins (identity_id)
+                 VALUES ($1) ON CONFLICT (identity_id) DO NOTHING",
+            )
+            .bind(identity)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(())
+    }
+
     /// Lists users, optionally filtered by name or email.
     pub async fn list_users(&self, search: &str) -> Result<Vec<AdminUser>, AdminError> {
         let rows = sqlx::query(
