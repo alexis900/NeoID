@@ -525,7 +525,7 @@ function Shell({
         sidebar={
           <Sidebar label={t('Navegación principal')}>
             {isAdmin ? (
-              <SidebarGroup label={t('Administración')}>
+              <SidebarGroup label={t('Administración')} collapsible>
                 <SidebarItem
                   active={view === 'users'}
                   icon={<UsersIcon size={18} />}
@@ -542,7 +542,7 @@ function Shell({
                 </SidebarItem>
               </SidebarGroup>
             ) : null}
-            <SidebarGroup label="Cuenta">
+            <SidebarGroup label="Cuenta" collapsible>
               <SidebarItem
                 active={view === 'account'}
                 icon={<SettingsIcon size={18} />}
@@ -551,7 +551,7 @@ function Shell({
                 {t('Mi cuenta')}
               </SidebarItem>
             </SidebarGroup>
-            <SidebarGroup label={t('Organizaciones')}>
+            <SidebarGroup label={t('Organizaciones')} collapsible>
               {organizations.map((item) => (
                 <SidebarItem
                   key={item.id}
