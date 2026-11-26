@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-admin"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "neoid-audit",
  "neoid-authn",
@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-api"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -903,11 +903,11 @@ dependencies = [
 
 [[package]]
 name = "neoid-applications"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "neoid-audit"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sqlx",
  "uuid",
@@ -915,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-authn"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "argon2",
  "getrandom 0.3.4",
@@ -933,11 +933,11 @@ dependencies = [
 
 [[package]]
 name = "neoid-authz"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "neoid-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde",
  "thiserror",
@@ -948,11 +948,11 @@ dependencies = [
 
 [[package]]
 name = "neoid-groups"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "neoid-identity"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "getrandom 0.3.4",
@@ -966,11 +966,11 @@ dependencies = [
 
 [[package]]
 name = "neoid-oidc"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "neoid-organizations"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "neoid-audit",
  "neoid-core",
@@ -985,7 +985,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-settings"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "neoid-core",
  "serde",
@@ -2434,7 +2434,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "serde_json",
  "toml",

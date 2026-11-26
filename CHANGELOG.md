@@ -6,11 +6,19 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-11-26
+
 ### Added
 
 - Tema claro/oscuro/sistema por identidad, guardado en el perfil y expuesto en la cabecera.
 - Administradores de plataforma persistidos en `platform_admins`.
-- Gestión de usuarios desde la consola: estado, edición de perfil, movimiento entre organizaciones y propiedades detalladas.
+- Gestión de usuarios desde la consola: creación, estado, edición de nombre e idioma, rol de administrador, movimiento entre organizaciones y propiedades detalladas.
+- Preferencias de cuenta para todos los usuarios: tema e idioma, sin acceso al panel de administración.
+- Cambio de contraseña desde la cuenta con verificación de la actual y revocación de sesiones.
+- i18n es/en en login, navegación, usuarios, propiedades y configuración.
+- Branding editable: nombre del producto y logo.
+- Iconos locales de IconMCP y contenido centrado en pantallas anchas.
+- NeoUI 0.1.4: diálogos sin scroll innecesario, desplegables pulidos y campos igualados solo en fila.
 
 ### Security
 
