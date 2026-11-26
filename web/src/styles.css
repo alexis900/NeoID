@@ -1,3 +1,11 @@
+/* NeoUI controls use width:100% together with padding and borders; without
+   border-box they overflow their container and cause horizontal scrolling. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
 body {
   margin: 0;
   background: var(--neo-surface-canvas);

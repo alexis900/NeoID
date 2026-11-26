@@ -6,6 +6,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Fixed
+
+- Los controles de formulario ya no desbordan su contenedor ni generan scroll horizontal.
+
 ## [0.2.2] - 2026-11-26
 
 ### Added
