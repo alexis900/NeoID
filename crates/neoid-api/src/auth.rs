@@ -210,6 +210,31 @@ pub async fn confirm_reset(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Password change payload.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct ChangePasswordRequest {
+    /// Current password.
+    pub current_password: String,
+    /// New password.
+    pub new_password: String,
+}
+
+/// Changes the password of the current identity.
+#[utoipa::path(put, path = "/v1/auth/password", tag = "auth", request_body = ChangePasswordRequest,
+    responses((status = 204), (status = 401), (status = 422)))]
+pub async fn change_password(
+    identity: CurrentIdentity,
+    State(state): State<AppState>,
+    Json(request): Json<ChangePasswordRequest>,
+) -> ApiResult<StatusCode> {
+    state
+        .auth()
+        .change_password(identity.0, &request.current_password, &request.new_password)
+        .await
+        .map_err(auth_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Theme payload.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct PreferencesRequest {

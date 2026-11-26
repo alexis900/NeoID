@@ -420,6 +420,30 @@
         }
       }
     },
+    "/v1/auth/password": {
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Changes the password of the current identity.",
+        "operationId": "change_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "422": {}
+        }
+      }
+    },
     "/v1/auth/password-reset/confirm": {
       "post": {
         "tags": [
@@ -477,7 +501,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ThemeRequest"
+                "$ref": "#/components/schemas/PreferencesRequest"
               }
             }
           },
@@ -772,6 +796,24 @@
           }
         }
       },
+      "ChangePasswordRequest": {
+        "type": "object",
+        "description": "Password change payload.",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "description": "Current password."
+          },
+          "new_password": {
+            "type": "string",
+            "description": "New password."
+          }
+        }
+      },
       "CreateUserRequest": {
         "type": "object",
         "description": "New user payload.",
@@ -961,6 +1003,26 @@
           }
         }
       },
+      "PreferencesRequest": {
+        "type": "object",
+        "description": "Theme payload.",
+        "properties": {
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "BCP 47 language tag."
+          },
+          "theme": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`light`, `dark` or `system`."
+          }
+        }
+      },
       "ProblemDetails": {
         "type": "object",
         "description": "Machine-readable error payload returned by every failing API request.",
@@ -1055,7 +1117,8 @@
         "required": [
           "identity_id",
           "is_admin",
-          "theme"
+          "theme",
+          "locale"
         ],
         "properties": {
           "identity_id": {
@@ -1066,6 +1129,10 @@
           "is_admin": {
             "type": "boolean",
             "description": "Whether the identity can change instance settings."
+          },
+          "locale": {
+            "type": "string",
+            "description": "Preferred language tag."
           },
           "organization_id": {
             "type": [
@@ -1105,19 +1172,6 @@
             "type": "string",
             "format": "uuid",
             "description": "Target organization."
-          }
-        }
-      },
-      "ThemeRequest": {
-        "type": "object",
-        "description": "Theme payload.",
-        "required": [
-          "theme"
-        ],
-        "properties": {
-          "theme": {
-            "type": "string",
-            "description": "`light`, `dark` or `system`."
           }
         }
       },

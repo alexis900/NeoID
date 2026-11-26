@@ -132,6 +132,16 @@ export const httpClient: ApiClient = {
     });
     if (!response.ok) throw new Error('No se pudo guardar el tema');
   },
+  async changePassword(currentPassword, newPassword) {
+    const response = await request('/v1/auth/password', {
+      method: 'PUT',
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    });
+    if (!response.ok) throw new Error('No se pudo cambiar la contraseña');
+  },
   async setLocale(locale) {
     const response = await request('/v1/auth/preferences', {
       method: 'PUT',

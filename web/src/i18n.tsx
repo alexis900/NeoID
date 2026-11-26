@@ -3,6 +3,11 @@ import { createContext, useContext, type ReactNode } from 'react';
 const en: Record<string, string> = {
   'Usuarios': 'Users',
   'Mi cuenta': 'My account',
+  'Cambiar contraseña': 'Change password',
+  'Contraseña actual': 'Current password',
+  'Nueva contraseña': 'New password',
+  'Contraseña actualizada': 'Password updated',
+  'No se pudo cambiar la contraseña': 'Could not change the password',
   'Preferencias guardadas': 'Preferences saved',
   'Tema e idioma de tu cuenta.': 'Theme and language for your account.',
   'Sistema': 'System',

@@ -78,6 +78,7 @@ export interface ApiClient {
   moveUser(userId: string, fromOrganizationId: string, toOrganizationId: string): Promise<void>;
   setTheme(theme: 'light' | 'dark' | 'system'): Promise<void>;
   setLocale(locale: string): Promise<void>;
+  changePassword(currentPassword: string, newPassword: string): Promise<void>;
   currentSession(): Promise<AuthSession | null>;
   login(email: string, password: string): Promise<void>;
   logout(): Promise<void>;

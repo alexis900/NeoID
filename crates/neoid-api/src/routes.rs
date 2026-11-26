@@ -58,6 +58,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/auth/logout", post(crate::auth::logout))
         .route("/v1/auth/session", get(crate::auth::current))
         .route(
+            "/v1/auth/password",
+            axum::routing::put(crate::auth::change_password),
+        )
+        .route(
             "/v1/auth/preferences",
             axum::routing::put(crate::auth::update_preferences),
         )
