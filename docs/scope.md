@@ -23,7 +23,7 @@ NeoID es un sistema de gestión de identidades y acceso para comunidades y aplic
 
 Estas capacidades **no forman parte** de la implementación actual y no deben condicionar el diseño:
 
-- Servidor LDAP y protocolo LDAP.
+- Ser servidor LDAP o implementar el protocolo LDAP. Una pasarela de solo lectura hacia directorios externos está prevista **después de 1.0** (ver [roadmap](roadmap.md)).
 - Kerberos y KDC.
 - Controlador de dominio.
 - Compatibilidad con Active Directory.
@@ -47,4 +47,4 @@ Cualquier ampliación debe:
 2. Evaluarse como proyecto o adaptador separado, sin contaminar el núcleo.
 3. Demostrar que no degrada aislamiento, auditoría ni simplicidad de despliegue.
 
-Una futura pasarela LDAP sería un adaptador de solo lectura sobre NeoID, nunca el modelo de datos principal.
+Una futura pasarela LDAP sería un adaptador de solo lectura sobre NeoID, nunca el modelo de datos principal. Está registrada como integración posterior a 1.0 en el [roadmap](roadmap.md) y en la decisión D15.
