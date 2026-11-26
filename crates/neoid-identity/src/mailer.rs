@@ -9,6 +9,11 @@ pub trait Mailer: Send + Sync {
     /// Delivers an email-verification link or token to the address.
     fn send_verification(&self, to: &str, token: &str) -> Result<(), MailerError>;
 
+    /// Sends a test message from the admin settings screen.
+    fn send_test(&self, to: &str) -> Result<(), MailerError> {
+        self.send_verification(to, "test-token")
+    }
+
     /// Delivers a password-reset token. The default implementation does
     /// nothing so existing mailers stay valid.
     fn send_password_reset(&self, _to: &str, _token: &str) -> Result<(), MailerError> {

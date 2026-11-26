@@ -47,6 +47,23 @@ export const mockClient: ApiClient = {
   async createAdminUser() {
     return;
   },
+  async getEmailSettings() {
+    return {
+      mode: 'discard' as const,
+      host: '',
+      port: 587,
+      username: '',
+      from: '',
+      tls: true,
+      passwordConfigured: false,
+    };
+  },
+  async updateEmailSettings() {
+    return;
+  },
+  async testEmail() {
+    return;
+  },
   async removeUser() {
     return;
   },

@@ -92,7 +92,10 @@ pub struct OrganizationOption {
     pub name: String,
 }
 
-async fn require_admin(state: &AppState, identity: CurrentIdentity) -> Result<(), ApiError> {
+pub(crate) async fn require_admin(
+    state: &AppState,
+    identity: CurrentIdentity,
+) -> Result<(), ApiError> {
     if state.is_admin(identity.0).await {
         Ok(())
     } else {

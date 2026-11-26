@@ -5,6 +5,7 @@ mod healthcheck;
 mod telemetry;
 
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use neoid_api::{AppState, router};
@@ -50,8 +51,16 @@ async fn serve() -> Result<()> {
     telemetry::init();
     let config = load_config()?;
     let pool = db::connect(&config).await?;
-    let mailer = neoid_email::build(&config.email, config.issuer.as_str());
-    let state = AppState::with_mailer(pool, config.metrics.enabled, mailer)
+    let email_settings =
+        neoid_email::EmailSettingsService::new(pool.clone(), config.security.master_key.expose());
+    let mailer: Arc<dyn neoid_identity::mailer::Mailer> =
+        Arc::new(neoid_email::DynamicMailer::new(
+            email_settings.clone(),
+            config.email.clone(),
+            config.issuer.to_string(),
+        ));
+    let state = AppState::with_mailer(pool, config.metrics.enabled, Arc::clone(&mailer))
+        .with_email_service(email_settings, mailer)
         .with_cookie_secure(config.security.cookie_secure)
         .with_trusted_proxies(config.security.trusted_proxies.clone())
         .with_issuer_origin(config.issuer.origin().ascii_serialization())

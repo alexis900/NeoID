@@ -35,6 +35,7 @@ import type {
   ApiClient,
   AuthSession,
   Branding,
+  EmailSettings,
   Invitation,
   Member,
   MemberStatus,
@@ -1199,6 +1200,49 @@ function AdminSettings({
   const [productName, setProductName] = useState(branding.productName);
   const [logoUrl, setLogoUrl] = useState(branding.logoUrl ?? '');
   const [pending, setPending] = useState(false);
+  const [email, setEmail] = useState<EmailSettings | null>(null);
+  const [emailPassword, setEmailPassword] = useState('');
+  const [emailPending, setEmailPending] = useState(false);
+  const [testing, setTesting] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    client
+      .getEmailSettings()
+      .then((result) => active && setEmail(result))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [client]);
+
+  async function saveEmail() {
+    if (!email) return;
+    setEmailPending(true);
+    try {
+      await client.updateEmailSettings(email, emailPassword);
+      setEmailPassword('');
+      const refreshed = await client.getEmailSettings();
+      setEmail(refreshed);
+      notify({ title: t('Configuración de correo guardada'), tone: 'success' });
+    } catch {
+      notify({ title: t('No se pudo guardar el correo'), tone: 'error' });
+    } finally {
+      setEmailPending(false);
+    }
+  }
+
+  async function testEmail() {
+    setTesting(true);
+    try {
+      await client.testEmail();
+      notify({ title: t('Correo de prueba enviado'), tone: 'success' });
+    } catch {
+      notify({ title: t('No se pudo enviar la prueba'), tone: 'error' });
+    } finally {
+      setTesting(false);
+    }
+  }
 
   async function save() {
     setPending(true);

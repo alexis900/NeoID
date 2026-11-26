@@ -59,6 +59,11 @@ pub fn router(state: AppState) -> Router {
             post(crate::admin::move_user),
         )
         .route(
+            "/v1/admin/email",
+            get(crate::email_admin::read_email).put(crate::email_admin::update_email),
+        )
+        .route("/v1/admin/email/test", post(crate::email_admin::test_email))
+        .route(
             "/v1/admin/settings",
             get(crate::settings::read_settings).put(crate::settings::update_settings),
         )

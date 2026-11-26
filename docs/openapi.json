@@ -85,6 +85,66 @@
         }
       }
     },
+    "/v1/admin/email": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Reads the editable email configuration.",
+        "operationId": "read_email",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailSettingsResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {}
+        }
+      },
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Saves the email configuration.",
+        "operationId": "update_email",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/admin/email/test": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Sends a test message to the administrator.",
+        "operationId": "test_email",
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "502": {}
+        }
+      }
+    },
     "/v1/admin/organizations": {
       "get": {
         "tags": [
@@ -894,6 +954,90 @@
             "type": "string",
             "format": "uuid",
             "description": "Identity id."
+          }
+        }
+      },
+      "EmailSettingsRequest": {
+        "type": "object",
+        "description": "Email settings update.",
+        "required": [
+          "mode"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Envelope sender."
+          },
+          "host": {
+            "type": "string",
+            "description": "SMTP host."
+          },
+          "mode": {
+            "type": "string",
+            "description": "`smtp`, `file` or `discard`."
+          },
+          "password": {
+            "type": "string",
+            "description": "New password; empty keeps the current one."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "SMTP port.",
+            "minimum": 0
+          },
+          "tls": {
+            "type": "boolean",
+            "description": "Whether TLS is required."
+          },
+          "username": {
+            "type": "string",
+            "description": "SMTP username."
+          }
+        }
+      },
+      "EmailSettingsResponse": {
+        "type": "object",
+        "description": "Email settings returned to administrators.",
+        "required": [
+          "mode",
+          "host",
+          "port",
+          "username",
+          "from",
+          "tls",
+          "password_configured"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "description": "Envelope sender."
+          },
+          "host": {
+            "type": "string",
+            "description": "SMTP host."
+          },
+          "mode": {
+            "type": "string",
+            "description": "`smtp`, `file` or `discard`."
+          },
+          "password_configured": {
+            "type": "boolean",
+            "description": "Whether a password is stored."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "SMTP port.",
+            "minimum": 0
+          },
+          "tls": {
+            "type": "boolean",
+            "description": "Whether TLS is required."
+          },
+          "username": {
+            "type": "string",
+            "description": "SMTP username."
           }
         }
       },
