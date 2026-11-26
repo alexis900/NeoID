@@ -62,6 +62,12 @@ export const mockClient: ApiClient = {
   async changePassword() {
     return;
   },
+  async invitationInfo() {
+    return { organizationName: 'Demo Org', email: 'demo@example.test' };
+  },
+  async acceptInvitation() {
+    return;
+  },
   async currentSession() {
     return {
       identityId: 'demo-identity',

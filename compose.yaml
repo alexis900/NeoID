@@ -12,6 +12,7 @@ x-app: &app
   read_only: true
   tmpfs:
     - /tmp:size=16m,mode=1777
+    - /var/mail:size=16m,mode=1777
   cap_drop:
     - ALL
   security_opt:
@@ -25,6 +26,14 @@ x-app: &app
     NEOID_ISSUER: ${NEOID_ISSUER:-https://localhost}
     NEOID_TRUSTED_PROXIES: 172.28.0.0/16
     NEOID_ADMIN_IDENTITIES: ${NEOID_ADMIN_IDENTITIES:-}
+    NEOID_EMAIL_MODE: ${NEOID_EMAIL_MODE:-discard}
+    NEOID_EMAIL_HOST: ${NEOID_EMAIL_HOST:-}
+    NEOID_EMAIL_PORT: ${NEOID_EMAIL_PORT:-587}
+    NEOID_EMAIL_USERNAME: ${NEOID_EMAIL_USERNAME:-}
+    NEOID_EMAIL_PASSWORD: ${NEOID_EMAIL_PASSWORD:-}
+    NEOID_EMAIL_FROM: ${NEOID_EMAIL_FROM:-no-reply@localhost}
+    NEOID_EMAIL_DIRECTORY: /var/mail
+    NEOID_EMAIL_TLS: ${NEOID_EMAIL_TLS:-true}
     RUST_LOG: ${RUST_LOG:-info,tower_http=warn}
   secrets:
     - database_url

@@ -132,6 +132,18 @@ export const httpClient: ApiClient = {
     });
     if (!response.ok) throw new Error('No se pudo guardar el tema');
   },
+  async invitationInfo(token) {
+    const body = await json<{ organization_name: string; email: string }>(
+      `/v1/invitations/${encodeURIComponent(token)}`,
+    );
+    return { organizationName: body.organization_name, email: body.email };
+  },
+  async acceptInvitation(token) {
+    const response = await request(`/v1/invitations/${encodeURIComponent(token)}/accept`, {
+      method: 'POST',
+    });
+    if (!response.ok) throw new Error('No se pudo aceptar la invitación');
+  },
   async changePassword(currentPassword, newPassword) {
     const response = await request('/v1/auth/password', {
       method: 'PUT',

@@ -22,6 +22,7 @@ neoid-oidc = [
 ]
 neoid-audit = ["neoid-core"]
 neoid-settings = ["neoid-core"]
+neoid-email = ["neoid-core", "neoid-identity"]
 neoid-admin = ["neoid-core", "neoid-identity", "neoid-organizations", "neoid-authn", "neoid-audit"]
 neoid-api = [
     "neoid-core",

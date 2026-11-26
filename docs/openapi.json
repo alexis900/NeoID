@@ -568,6 +568,42 @@
         }
       }
     },
+    "/v1/invitations/{token}": {
+      "get": {
+        "tags": [
+          "invitations"
+        ],
+        "summary": "Returns an invitation if the token is valid.",
+        "operationId": "invitation",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationView"
+                }
+              }
+            }
+          },
+          "404": {}
+        }
+      }
+    },
+    "/v1/invitations/{token}/accept": {
+      "post": {
+        "tags": [
+          "invitations"
+        ],
+        "summary": "Accepts an invitation for the current identity.",
+        "operationId": "accept_invitation",
+        "responses": {
+          "204": {},
+          "401": {},
+          "404": {},
+          "422": {}
+        }
+      }
+    },
     "/v1/organizations/{organization_id}/invitations": {
       "get": {
         "tags": [
@@ -877,6 +913,24 @@
             "type": "string",
             "format": "uuid",
             "description": "Invitation identifier."
+          }
+        }
+      },
+      "InvitationView": {
+        "type": "object",
+        "description": "Public invitation details.",
+        "required": [
+          "organization_name",
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Invited email."
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Organization name."
           }
         }
       },

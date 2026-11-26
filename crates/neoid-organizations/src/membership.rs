@@ -83,6 +83,15 @@ pub struct Member {
     pub status: MembershipStatus,
 }
 
+/// Public information of a live invitation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvitationInfo {
+    /// Organization name.
+    pub organization_name: String,
+    /// Invited email.
+    pub email: String,
+}
+
 /// A live invitation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingInvitation {
@@ -212,6 +221,33 @@ impl MembershipService {
         self.mailer
             .send_invitation(email.original(), plaintext.expose(), &organization)?;
         Ok(invitation_id)
+    }
+
+    /// Reads an invitation by token. Expired, revoked and used tokens are indistinguishable.
+    pub async fn invitation_info(
+        &self,
+        token: &str,
+    ) -> Result<Option<InvitationInfo>, MembershipError> {
+        let hash = token::hash(token);
+        let row = sqlx::query(
+            "SELECT o.name AS organization_name, i.email
+               FROM organization_invitations i
+               JOIN organizations o ON o.id = i.organization_id
+              WHERE i.token_hash = $1
+                AND i.accepted_at IS NULL
+                AND i.revoked_at IS NULL
+                AND i.expires_at > now()",
+        )
+        .bind(hash.as_slice())
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        Ok(Some(InvitationInfo {
+            organization_name: row.try_get("organization_name")?,
+            email: row.try_get("email")?,
+        }))
     }
 
     /// Accepts an invitation for an identity whose verified email matches.

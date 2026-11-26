@@ -27,6 +27,14 @@ pub fn router(state: AppState) -> Router {
         .route("/readyz", get(ready))
         .route("/metrics", get(metrics))
         .route("/openapi.json", get(openapi))
+        .route(
+            "/v1/invitations/{token}",
+            get(crate::invitations::invitation),
+        )
+        .route(
+            "/v1/invitations/{token}/accept",
+            post(crate::invitations::accept_invitation),
+        )
         .route("/v1/branding", get(crate::settings::branding))
         .route(
             "/v1/admin/users",

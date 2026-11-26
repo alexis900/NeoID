@@ -7,6 +7,7 @@ use sqlx::PgPool;
 
 use neoid_admin::AdminService;
 use neoid_authn::{AuthnService, SessionConfig, ThrottleConfig};
+use neoid_identity::mailer::Mailer;
 use neoid_identity::{DiscardingMailer, IdentityService};
 use neoid_organizations::{MembershipService, OrganizationService};
 use neoid_settings::SettingsService;
@@ -35,14 +36,20 @@ impl AppState {
     /// Builds the state from its dependencies.
     #[must_use]
     pub fn new(pool: PgPool, metrics_enabled: bool) -> Self {
-        let memberships = MembershipService::new(pool.clone(), Arc::new(DiscardingMailer));
+        Self::with_mailer(pool, metrics_enabled, Arc::new(DiscardingMailer))
+    }
+
+    /// Builds the state with the configured mailer.
+    #[must_use]
+    pub fn with_mailer(pool: PgPool, metrics_enabled: bool, mailer: Arc<dyn Mailer>) -> Self {
+        let memberships = MembershipService::new(pool.clone(), Arc::clone(&mailer));
         let organizations = OrganizationService::new(pool.clone());
         let settings = SettingsService::new(pool.clone());
         let admin = AdminService::new(pool.clone());
         let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
         let auth = AuthnService::new(
             pool.clone(),
-            Arc::new(DiscardingMailer),
+            mailer,
             SessionConfig::default(),
             ThrottleConfig::default(),
         );
