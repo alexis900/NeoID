@@ -35,7 +35,8 @@ neoid-api = [
     "neoid-oidc",
     "neoid-audit",
     "neoid-settings",
+    "neoid-email",
     "neoid-admin",
 ]
 # Composition root: reads configuration and mounts the API router.
-neoid-server = ["neoid-api", "neoid-core"]
+neoid-server = ["neoid-api", "neoid-core", "neoid-email", "neoid-identity"]
