@@ -8,6 +8,7 @@ import {
   Checkbox,
   DescriptionList,
   Dialog,
+  Disclosure,
   EmptyState,
   Header,
   IconButton,
@@ -21,6 +22,7 @@ import {
   SidebarItem,
   SkipLink,
   Stack,
+  Switch,
   Table,
   TextField,
   ToastProvider,
@@ -375,6 +377,11 @@ function Shell({
   theme: 'light' | 'dark' | 'system';
 }) {
   const { t } = useI18n();
+  const [groupsOpenByDefault] = useState(() =>
+    typeof window === 'undefined' || !window.matchMedia
+      ? true
+      : window.matchMedia('(min-width: 768px)').matches,
+  );
   const [view, setView] = useState<'members' | 'account' | 'users' | 'settings'>('members');
   const { notify } = useToast();
   const [organizations, setOrganizations] = useState<Organization[]>([]);
@@ -525,7 +532,7 @@ function Shell({
         sidebar={
           <Sidebar label={t('Navegación principal')}>
             {isAdmin ? (
-              <SidebarGroup label={t('Administración')} collapsible defaultOpen={false}>
+              <SidebarGroup label={t('Administración')} collapsible defaultOpen={groupsOpenByDefault}>
                 <SidebarItem
                   active={view === 'users'}
                   icon={<UsersIcon size={18} />}
@@ -542,7 +549,7 @@ function Shell({
                 </SidebarItem>
               </SidebarGroup>
             ) : null}
-            <SidebarGroup label="Cuenta" collapsible defaultOpen={false}>
+            <SidebarGroup label="Cuenta" collapsible defaultOpen={groupsOpenByDefault}>
               <SidebarItem
                 active={view === 'account'}
                 icon={<SettingsIcon size={18} />}
@@ -551,7 +558,7 @@ function Shell({
                 {t('Mi cuenta')}
               </SidebarItem>
             </SidebarGroup>
-            <SidebarGroup label={t('Organizaciones')} collapsible defaultOpen={false}>
+            <SidebarGroup label={t('Organizaciones')} collapsible defaultOpen={groupsOpenByDefault}>
               {organizations.map((item) => (
                 <SidebarItem
                   key={item.id}
@@ -1204,6 +1211,8 @@ function AdminSettings({
   const [emailPassword, setEmailPassword] = useState('');
   const [emailPending, setEmailPending] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [sections, setSections] = useState({ branding: false, email: false });
+  const allOpen = sections.branding && sections.email;
 
   useEffect(() => {
     let active = true;
@@ -1266,31 +1275,51 @@ function AdminSettings({
 
   return (
     <Stack gap={6}>
-      <PageHeader title={t('Configuración')} description="Marca e identidad del producto." />
-      <Card>
-        <Brand markSrc={logoUrl || undefined} productName={productName || 'NeoID'} />
-      </Card>
-      <Stack gap={4}>
-        <TextField
-          label="Nombre del producto"
-          value={productName}
-          maxLength={40}
-          onChange={(event) => setProductName(event.currentTarget.value)}
-          hint="Se muestra en el login y en la cabecera."
-        />
-        <TextField
-          label="URL del logo"
-          value={logoUrl}
-          hint="https://… o una ruta del propio sitio. Déjalo vacío para usar la marca integrada."
-          onChange={(event) => setLogoUrl(event.currentTarget.value)}
-        />
-        <Button loading={pending} loadingLabel={t('Guardando')} onClick={save}>
-          Guardar
-        </Button>
-      </Stack>
+      <PageHeader
+        title={t('Configuración')}
+        description={t('Marca, correo y otras opciones del producto.')}
+      />
+      <Switch
+        label={t('Mostrar todas las secciones')}
+        hint={t('Desactivado solo se ven los apartados principales.')}
+        checked={allOpen}
+        onCheckedChange={(next) => setSections({ branding: next, email: next })}
+      />
+      <Disclosure
+        title={t('Marca e identidad')}
+        description={t('Nombre y logo del producto.')}
+        open={sections.branding}
+        onOpenChange={(next) => setSections((value) => ({ ...value, branding: next }))}
+      >
+        <Card>
+          <Brand markSrc={logoUrl || undefined} productName={productName || 'NeoID'} />
+        </Card>
+        <Stack gap={4}>
+          <TextField
+            label={t('Nombre del producto')}
+            value={productName}
+            maxLength={40}
+            onChange={(event) => setProductName(event.currentTarget.value)}
+            hint={t('Se muestra en el login y en la cabecera.')}
+          />
+          <TextField
+            label={t('URL del logo')}
+            value={logoUrl}
+            hint={t('https://… o una ruta del propio sitio. Déjalo vacío para usar la marca integrada.')}
+            onChange={(event) => setLogoUrl(event.currentTarget.value)}
+          />
+          <Button loading={pending} loadingLabel={t('Guardando')} onClick={save}>
+            {t('Guardar')}
+          </Button>
+        </Stack>
+      </Disclosure>
 
-      <Stack gap={4}>
-        <h2>{t('Correo')}</h2>
+      <Disclosure
+        title={t('Correo')}
+        description={t('Envío de verificaciones, invitaciones y restablecimientos.')}
+        open={sections.email}
+        onOpenChange={(next) => setSections((value) => ({ ...value, email: next }))}
+      >
         {email ? (
           <>
             <SelectField
@@ -1364,7 +1393,7 @@ function AdminSettings({
         ) : (
           <LoadingState label={t('Cargando correo')} />
         )}
-      </Stack>
+      </Disclosure>
     </Stack>
   );
 }
