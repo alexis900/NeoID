@@ -2,6 +2,7 @@
 
 pub mod admin;
 pub mod auth;
+pub mod email_admin;
 pub mod error;
 pub mod invitations;
 pub mod members;

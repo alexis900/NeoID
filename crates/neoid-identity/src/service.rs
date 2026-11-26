@@ -168,6 +168,17 @@ impl IdentityService {
         Ok(())
     }
 
+    /// Primary email of an identity.
+    pub async fn primary_email(&self, identity_id: Uuid) -> Result<String, IdentityError> {
+        let email: Option<String> = sqlx::query_scalar(
+            "SELECT email FROM identity_emails WHERE identity_id = $1 AND is_primary",
+        )
+        .bind(identity_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        email.ok_or(IdentityError::Profile("identity not found"))
+    }
+
     /// Reads the preferred language tag.
     pub async fn locale(&self, identity_id: Uuid) -> Result<String, IdentityError> {
         let locale: Option<String> =

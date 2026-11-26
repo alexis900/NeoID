@@ -36,6 +36,16 @@ export type Branding = {
   logoUrl: string | null;
 };
 
+export type EmailSettings = {
+  mode: 'smtp' | 'file' | 'discard';
+  host: string;
+  port: number;
+  username: string;
+  from: string;
+  tls: boolean;
+  passwordConfigured: boolean;
+};
+
 export type AdminUser = {
   id: string;
   displayName: string;
@@ -81,6 +91,9 @@ export interface ApiClient {
   }): Promise<void>;
   removeUser(userId: string): Promise<void>;
   moveUser(userId: string, fromOrganizationId: string, toOrganizationId: string): Promise<void>;
+  getEmailSettings(): Promise<EmailSettings>;
+  updateEmailSettings(settings: EmailSettings, password: string): Promise<void>;
+  testEmail(): Promise<void>;
   setTheme(theme: 'light' | 'dark' | 'system'): Promise<void>;
   setLocale(locale: string): Promise<void>;
   changePassword(currentPassword: string, newPassword: string): Promise<void>;

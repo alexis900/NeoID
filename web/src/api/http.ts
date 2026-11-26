@@ -3,6 +3,7 @@ import type {
   ApiClient,
   AuthSession,
   Branding,
+  EmailSettings,
   Invitation,
   Member,
   Organization,
@@ -83,6 +84,45 @@ export const httpClient: ApiClient = {
       body: JSON.stringify({ status }),
     });
     if (!response.ok) throw new Error('No se pudo cambiar el estado');
+  },
+  async getEmailSettings() {
+    const body = await json<{
+      mode: EmailSettings['mode'];
+      host: string;
+      port: number;
+      username: string;
+      from: string;
+      tls: boolean;
+      password_configured: boolean;
+    }>('/v1/admin/email');
+    return {
+      mode: body.mode,
+      host: body.host,
+      port: body.port,
+      username: body.username,
+      from: body.from,
+      tls: body.tls,
+      passwordConfigured: body.password_configured,
+    } satisfies EmailSettings;
+  },
+  async updateEmailSettings(settings, password) {
+    const response = await request('/v1/admin/email', {
+      method: 'PUT',
+      body: JSON.stringify({
+        mode: settings.mode,
+        host: settings.host,
+        port: settings.port,
+        username: settings.username,
+        password,
+        from: settings.from,
+        tls: settings.tls,
+      }),
+    });
+    if (!response.ok) throw new Error('No se pudo guardar el correo');
+  },
+  async testEmail() {
+    const response = await request('/v1/admin/email/test', { method: 'POST' });
+    if (!response.ok) throw new Error('No se pudo enviar la prueba');
   },
   async setUserAdmin(userId, isAdmin) {
     const response = await request(`/v1/admin/users/${userId}/admin`, {

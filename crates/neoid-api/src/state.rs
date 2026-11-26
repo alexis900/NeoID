@@ -7,6 +7,7 @@ use sqlx::PgPool;
 
 use neoid_admin::AdminService;
 use neoid_authn::{AuthnService, SessionConfig, ThrottleConfig};
+use neoid_email::EmailSettingsService;
 use neoid_identity::mailer::Mailer;
 use neoid_identity::{DiscardingMailer, IdentityService};
 use neoid_organizations::{MembershipService, OrganizationService};
@@ -29,6 +30,8 @@ pub struct AppState {
     settings: SettingsService,
     admin: AdminService,
     identities: IdentityService,
+    mailer: Arc<dyn Mailer>,
+    email_settings: Option<EmailSettingsService>,
     admins: HashSet<uuid::Uuid>,
 }
 
@@ -49,7 +52,7 @@ impl AppState {
         let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
         let auth = AuthnService::new(
             pool.clone(),
-            mailer,
+            Arc::clone(&mailer),
             SessionConfig::default(),
             ThrottleConfig::default(),
         );
@@ -66,6 +69,8 @@ impl AppState {
             settings,
             admin,
             identities,
+            mailer,
+            email_settings: None,
             admins: HashSet::new(),
         }
     }
@@ -125,6 +130,30 @@ impl AppState {
     #[must_use]
     pub fn issuer_origin(&self) -> Option<&str> {
         self.issuer_origin.as_deref()
+    }
+
+    /// Attaches the editable email configuration.
+    #[must_use]
+    pub fn with_email_service(
+        mut self,
+        settings: EmailSettingsService,
+        mailer: Arc<dyn Mailer>,
+    ) -> Self {
+        self.email_settings = Some(settings);
+        self.mailer = mailer;
+        self
+    }
+
+    /// Outbound mailer.
+    #[must_use]
+    pub fn mailer(&self) -> &Arc<dyn Mailer> {
+        &self.mailer
+    }
+
+    /// Email settings service, when configured.
+    #[must_use]
+    pub fn email_settings(&self) -> Option<&EmailSettingsService> {
+        self.email_settings.as_ref()
     }
 
     /// Identity profile service.
