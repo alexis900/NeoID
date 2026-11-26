@@ -180,6 +180,20 @@ M0 y M1 pueden avanzar en paralelo. La consola funcional empieza en M2 con lo qu
 
 **Puerta:** criterios AC-01..AC-12 completos; migración documentada; backup/restore probado; tag `v1.0.0`.
 
+## Después de 1.0 — integraciones
+
+Estas capacidades no forman parte de 1.0 ni condicionan el diseño actual. Cada una exige un ADR con caso de uso, coste operativo y análisis de seguridad antes de empezar.
+
+| Integración | Enfoque previsto |
+|---|---|
+| **LDAP de solo lectura** | Pasarela que consulta y autentica contra un directorio existente (OpenLDAP, Active Directory) y lo mapea a identidades y membresías de NeoID. NeoID **no** será servidor LDAP, no soportará unión de equipos Windows, GPO ni Netlogon. |
+| SAML 2.0 | Federación de aplicaciones que no soportan OIDC. |
+| SCIM | Aprovisionamiento de usuarios y grupos desde sistemas externos. |
+| Passkeys/WebAuthn | Segundo factor sin contraseña, con el modelo preparado desde M4. |
+| Federación social | Login con proveedores externos, tras revisar el impacto en soporte y privacidad. |
+
+La pasarela LDAP se evaluará como adaptador aislado: credenciales y consultas salen de NeoID, nunca al revés; un fallo del directorio no debe degradar la autenticación local.
+
 ## Resumen
 
 | Hito | Versión | Tema |

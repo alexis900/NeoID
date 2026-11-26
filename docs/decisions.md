@@ -20,6 +20,7 @@ Registro de decisiones abiertas y cerradas. Las decisiones de arquitectura con c
 | D12 | Passkeys/WebAuthn | Aplazada | Fuera de 0.x; esquema preparado | Post-1.0 |
 | D13 | Licencia | Abierta | Privado por ahora | Release |
 | D14 | `sqlx` 0.9.1 vs 0.8.x | Abierta | Validar en M1; fijar 0.8.x si hay fricción | M1 |
+| D15 | Integración LDAP | **Aplazada** | Pasarela de solo lectura después de 1.0; nunca servidor LDAP ni unión a dominio | Post-1.0 |
 
 ## D1 — NeoUI desde cero
 
