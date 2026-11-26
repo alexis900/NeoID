@@ -33,12 +33,14 @@ No se implementan implicit, hybrid, client credentials ni device code en 0.x.
   "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
   "id_token_signing_alg_values_supported": ["RS256"],
   "subject_types_supported": ["public"],
-  "scopes_supported": ["openid", "profile", "email", "offline_access", "neoid.roles"],
-  "claims_supported": ["sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr", "azp", "sid", "email", "email_verified", "name", "locale", "org", "org_id", "roles", "groups"]
+  "scopes_supported": ["openid", "profile", "email", "offline_access", "neoid.roles", "neoid.permissions"],
+  "claims_supported": ["sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr", "azp", "sid", "email", "email_verified", "name", "locale", "org", "org_id", "roles", "groups", "permissions"]
 }
 ```
 
 `issuer` debe ser una URL absoluta HTTPS sin barra final, configurada de forma explícita.
+
+Los scopes de aplicación (`<app>.*`) se registran por aplicación y cliente; no se enumeran en discovery. Un cliente solo puede solicitar los que tenga en `client_allowed_scopes`.
 
 ## Authorization Code + PKCE
 
@@ -68,9 +70,18 @@ Errores de autorización se devuelven a `redirect_uri` con `error` y `state`. Er
 | `profile` | `name`, `locale`, `updated_at` |
 | `email` | `email`, `email_verified` |
 | `neoid.roles` | `org`, `org_id`, `roles`, `groups` |
+| `neoid.permissions` | `permissions` (solo claves de la aplicación solicitante) |
 | `offline_access` | Habilita refresh token |
 
 `sub` es el UUID global de la identidad (D5). `acr` refleja el nivel de autenticación; `amr` lista los métodos usados (`pwd`, `totp`). `sid` identifica la sesión del OP para logout.
+
+## Permisos por aplicación
+
+Los permisos de aplicación se definen en el catálogo global con el namespace `<app>.<resource>.<action>` y se declaran en `application_permissions`. Cada permiso se expone como un scope con la misma clave.
+
+Los permisos efectivos de un token son la intersección de los permisos concedidos por roles y grupos, los declarados por la aplicación, los permitidos al cliente y los solicitados en la authorization request. El claim `permissions` solo se incluye si el cliente solicita `neoid.permissions` y nunca contiene permisos de organización ni de otras aplicaciones.
+
+La evaluación y las invariantes están en [ADR-0009](../adr/0009-application-permissions.md). El primer caso de uso es [NeoDNS](../applications/neodns.md).
 
 ## ID Token
 
@@ -86,6 +97,7 @@ Claims obligatorios: `iss`, `sub`, `aud`, `exp`, `iat`. Añadidos: `auth_time`, 
 
 - JWT RS256 con `typ: at+jwt` (RFC 9068).
 - `iss`, `sub`, `aud`, `client_id`, `scope`, `org_id`, `sid`, `jti`, `iat`, `exp`.
+- `permissions` cuando el cliente solicita `neoid.permissions`; contiene solo las claves efectivas de esa aplicación.
 - Vida 10 min.
 - `aud` identifica la API o recurso; por defecto, el propio NeoID.
 - Revocación explícita mediante `jti` en `access_token_revocations`.

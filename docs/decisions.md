@@ -21,6 +21,7 @@ Registro de decisiones abiertas y cerradas. Las decisiones de arquitectura con c
 | D13 | Licencia | Abierta | Privado por ahora | Release |
 | D14 | `sqlx` 0.9.1 vs 0.8.x | Abierta | Validar en M1; fijar 0.8.x si hay fricción | M1 |
 | D15 | Integración LDAP | **Aplazada** | Pasarela de solo lectura después de 1.0; nunca servidor LDAP ni unión a dominio | Post-1.0 |
+| D16 | Permisos por aplicación | **Aceptada** | Catálogo global namespaced + `application_permissions`; scopes 1:1 y roles de organización | M6 |
 
 ## D1 — NeoUI desde cero
 
@@ -43,6 +44,12 @@ JWT firmado permite validación offline por las aplicaciones, que es el caso de 
 ## D4 — RLS
 
 El aislamiento se garantiza en aplicación con `TenantScope`, claves compuestas y tests. RLS exige fijar el tenant por transacción y complica el pool. Se evaluará antes de 1.0 con una medición de coste y una prueba de concepto.
+
+## D16 — Permisos por aplicación
+
+Los permisos de aplicación viven en el catálogo global con el namespace `<app>.<resource>.<action>` y se declaran por aplicación en `application_permissions`. Cada permiso se expone como un scope con la misma clave. Los roles siguen siendo de organización y los permisos efectivos se filtran por aplicación, cliente y scopes solicitados.
+
+La decisión completa, alternativas y consecuencias están en [ADR-0009](adr/0009-application-permissions.md). El primer caso de uso es [NeoDNS](applications/neodns.md).
 
 ## Proceso
 

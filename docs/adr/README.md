@@ -12,6 +12,7 @@ Cada ADR registra una decisión con su contexto, alternativas y consecuencias. U
 | [0006](0006-configuration-and-secrets.md) | Configuración validada y secretos por fichero | Aceptado |
 | [0007](0007-deployment-topology.md) | Despliegue en un host con Compose | Aceptado |
 | [0008](0008-tenant-scope-location.md) | `TenantScope` vive con las membresías | Aceptado |
+| [0009](0009-application-permissions.md) | Permisos por aplicación | Aceptado |
 
 ## Convención
 

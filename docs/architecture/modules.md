@@ -62,14 +62,16 @@ Una flecha significa «puede depender de». Las dependencias no declaradas está
 
 - Catálogo de permisos, roles de sistema y personalizados.
 - Asignación directa y por grupo; evaluación de permisos efectivos.
+- Filtrado de permisos por aplicación y scopes para la emisión de tokens.
 - Invariantes: no amplificación, último owner, coherencia de ámbito.
 - **Posee:** `roles`, `permissions`, `role_permissions`, `membership_roles`, `group_roles`, `platform_role_assignments`.
 
 ### `applications`
 
 - Aplicaciones, clientes OAuth, secretos, redirect URIs y scopes permitidos.
+- Catálogo de permisos declarado por aplicación (`application_permissions`).
 - Políticas de acceso por miembro, grupo o rol.
-- **Posee:** `applications`, `oauth_clients`, `client_redirect_uris`, `client_allowed_scopes`, `application_group_access`, `application_role_access`.
+- **Posee:** `applications`, `application_permissions`, `oauth_clients`, `client_redirect_uris`, `client_allowed_scopes`, `scopes`, `application_group_access`, `application_role_access`.
 
 ### `oidc`
 
@@ -127,6 +129,6 @@ Una flecha significa «puede depender de». Las dependencias no declaradas está
 | `groups` | Coherencia de organización en composición |
 | `authn` | Contraseña, sesión, throttle, TOTP, replay |
 | `authz` | Matriz rol × permiso, no amplificación, último owner |
-| `applications` | Redirect URI exacta, secretos, scopes |
+| `applications` | Redirect URI exacta, secretos, scopes, namespace de permisos |
 | `oidc` | PKCE, nonce, código de un uso, rotación, revocación |
 | `audit` | Append-only, cadena de integridad |

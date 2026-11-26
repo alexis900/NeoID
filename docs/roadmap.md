@@ -125,6 +125,7 @@ M0 y M1 pueden avanzar en paralelo. La consola funcional empieza en M2 con lo qu
 - Refresh rotation y detección de reutilización.
 - UserInfo, revocación y logout.
 - Políticas de acceso por aplicación.
+- Permisos por aplicación con scopes 1:1 y claim `permissions`.
 - Arnés de conformidad.
 
 **Puerta:** flujo completo con `openidconnect`; casos negativos rechazados; reutilización de refresh revoca la familia; D2/D3 ratificadas por ADR.

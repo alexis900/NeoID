@@ -9,7 +9,7 @@ NeoID es un sistema de gestión de identidades y acceso para comunidades y aplic
 - Organizaciones y aislamiento entre ellas.
 - Membresías e invitaciones.
 - Grupos y composición de grupos.
-- Roles y permisos globales y organizativos.
+- Roles y permisos globales, organizativos y por aplicación.
 - Aplicaciones y clientes OAuth.
 - Autenticación con contraseña y sesiones.
 - Tokens de acceso y refresco.
