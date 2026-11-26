@@ -253,6 +253,13 @@ export const httpClient: ApiClient = {
       name: organization.name,
     }));
   },
+  async switchOrganization(organizationId) {
+    const response = await request('/v1/auth/organization', {
+      method: 'POST',
+      body: JSON.stringify({ organization_id: organizationId }),
+    });
+    if (!response.ok) throw new Error('No se pudo cambiar de organización');
+  },
   async listMembers(organizationId) {
     return json<Member[]>(`/v1/organizations/${organizationId}/members`);
   },

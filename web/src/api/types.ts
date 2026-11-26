@@ -105,6 +105,7 @@ export interface ApiClient {
   requestPasswordReset(email: string): Promise<void>;
   confirmPasswordReset(token: string, password: string): Promise<void>;
   listOrganizations(): Promise<Organization[]>;
+  switchOrganization(organizationId: string): Promise<void>;
   listMembers(organizationId: string): Promise<Member[]>;
   listInvitations(organizationId: string): Promise<Invitation[]>;
   invite(organizationId: string, email: string): Promise<void>;

@@ -1,17 +1,27 @@
 //! Router behavior that does not require a live database.
 
 use axum::body::Body;
+use axum::extract::Extension;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
-use neoid_api::{AppState, router};
+use neoid_api::{AppState, CurrentIdentity, router};
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
+use uuid::Uuid;
 
 fn state(metrics_enabled: bool) -> AppState {
     let pool = PgPoolOptions::new()
         .connect_lazy("postgres://neoid:neoid@127.0.0.1:1/neoid")
         .expect("lazy pool");
     AppState::new(pool, metrics_enabled)
+}
+
+fn state_without_database() -> AppState {
+    let pool = PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(50))
+        .connect_lazy("postgres://neoid:neoid@127.0.0.1:1/neoid")
+        .expect("lazy pool");
+    AppState::new(pool, false)
 }
 
 async fn body_of(response: axum::response::Response) -> String {
@@ -178,4 +188,25 @@ async fn readiness_fails_when_the_database_is_unreachable() {
             .and_then(|value| value.to_str().ok()),
         Some("application/problem+json")
     );
+}
+
+#[tokio::test]
+async fn email_admin_endpoints_require_a_platform_admin() {
+    let app = router(state_without_database()).layer(Extension(CurrentIdentity(Uuid::now_v7())));
+    let requests = [
+        Request::get("/v1/admin/email")
+            .body(Body::empty())
+            .expect("request"),
+        Request::put("/v1/admin/email")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"mode":"discard"}"#))
+            .expect("request"),
+        Request::post("/v1/admin/email/test")
+            .body(Body::empty())
+            .expect("request"),
+    ];
+    for request in requests {
+        let response = app.clone().oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
 }
