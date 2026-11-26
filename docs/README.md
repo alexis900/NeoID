@@ -9,6 +9,7 @@ Punto de entrada a la documentación de NeoID.
 | [Módulos](architecture/modules.md) | Responsabilidades y fronteras |
 | [Repositorios](architecture/repositories.md) | Relación con NeoUI |
 | [Modelo de datos](architecture/data-model.md) | Esquema e invariantes |
+| [NeoDNS](applications/neodns.md) | Integración y permisos por aplicación |
 | [NeoUI](architecture/neoui.md) | Interfaz compartida desde cero |
 | [Desarrollo local](development.md) | Entorno reproducible, tests y convenciones |
 | [Despliegue](deployment.md) | Docker, Compose, secretos y operación |
@@ -17,7 +18,7 @@ Punto de entrada a la documentación de NeoID.
 | [Perfil OIDC](security/oidc-profile.md) | Superficie de protocolo |
 | [Roadmap](roadmap.md) | Hitos y puertas |
 | [Criterios de aceptación](acceptance-criteria.md) | Definition of Done |
-| [Decisiones](decisions.md) | Estado de D1–D14 |
+| [Decisiones](decisions.md) | Estado de D1–D16 |
 | [Backlog](issues.md) | Issues previstas |
 | [ADRs](adr/README.md) | Decisiones con contexto |
 

@@ -88,6 +88,9 @@ La identidad no pertenece a ninguna organización. Es la cuenta única que se re
 
 `key` PK, `description`, `category`. Catálogo global sembrado por migración/código. No editable por organizaciones.
 
+- Los permisos de aplicación usan la forma `<app>.<resource>.<action>` y `category` es el slug de la aplicación.
+- Un permiso de aplicación exige una fila en `application_permissions` y no puede declararse desde otra aplicación.
+
 ### `role_permissions`
 
 `role_id`, `permission_key`.
@@ -130,7 +133,16 @@ org.audit.read             org.invitation.manage
 
 `id`, `organization_id`, `slug`, `name`, `description`, `status`, `access_policy` (`open`, `members`, `groups`, `roles`), `created_at`.
 
-- `UNIQUE (organization_id, slug)`.
+- `UNIQUE (slug)` global.
+- El slug es inmutable porque forma parte de las claves de permiso y de los scopes.
+
+### `application_permissions`
+
+`application_id`, `permission_key`.
+
+- Declara el catálogo de permisos que consume la aplicación.
+- `permission_key` debe existir en `permissions` y empezar por `<application.slug>.`.
+- `PRIMARY KEY (application_id, permission_key)`.
 
 ### `oauth_clients`
 
@@ -147,6 +159,9 @@ org.audit.read             org.invitation.manage
 ### `scopes`
 
 `key` PK, `description`, `claims` (text[]). Catálogo estándar y `neoid.*`.
+
+- Los scopes de aplicación reutilizan la clave del permiso (`<app>.*`).
+- `neoid.permissions` solicita el claim `permissions` en el access token.
 
 ### `application_group_access` / `application_role_access`
 
@@ -216,6 +231,9 @@ org.audit.read             org.invitation.manage
 8. Las claves privadas nunca se almacenan en claro.
 9. La auditoría no se modifica ni se elimina.
 10. El último `owner` de una organización no puede eliminarse.
+11. Una aplicación solo declara permisos de su namespace `<app>.*`.
+12. Un cliente solo solicita scopes incluidos en `client_allowed_scopes`.
+13. Los permisos efectivos de un token son la intersección de permisos concedidos, permisos declarados por la aplicación y scopes permitidos y solicitados.
 
 ## Retención
 

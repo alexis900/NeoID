@@ -6,6 +6,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Added
+
+- ADR-0009: permisos por aplicación con scopes 1:1 y claim `permissions`.
+- Diseño de integración de NeoDNS con permisos de zonas, registros y administración.
+
 ### Fixed
 
 - Los controles de formulario ya no desbordan su contenedor ni generan scroll horizontal.

@@ -89,6 +89,8 @@ Issues previstas. No están creadas todavía. Se crearán con labels `area/*`, `
 | 51 | Arnés de conformidad OIDC | security |
 | 52 | Pantallas de aplicaciones y clientes | web |
 
+El diseño de permisos por aplicación y el onboarding de NeoDNS se trackean en la issue [#72](https://github.com/alexis900/NeoID/issues/72).
+
 ## M7 — Auditoría y endurecimiento
 
 | # | Título | Área |
