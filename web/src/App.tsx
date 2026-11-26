@@ -566,6 +566,9 @@ function AccountSettings({
   const [theme, setTheme] = useState<'light' | 'dark' | 'system'>(initialTheme);
   const [language, setLanguage] = useState(locale);
   const [pending, setPending] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [changing, setChanging] = useState(false);
 
   useEffect(() => {
     setLanguage(locale);
@@ -589,6 +592,19 @@ function AccountSettings({
       notify({ title: t('No se pudo guardar'), tone: 'error' });
     } finally {
       setPending(false);
+    }
+  }
+
+  async function updatePassword() {
+    setChanging(true);
+    try {
+      await client.changePassword(currentPassword, newPassword);
+      notify({ title: t('Contraseña actualizada'), tone: 'success' });
+      window.location.reload();
+    } catch {
+      notify({ title: t('No se pudo cambiar la contraseña'), tone: 'error' });
+    } finally {
+      setChanging(false);
     }
   }
 
@@ -620,6 +636,26 @@ function AccountSettings({
         </SelectField>
         <Button loading={pending} loadingLabel={t('Guardando')} onClick={save}>
           {t('Guardar')}
+        </Button>
+      </Stack>
+
+      <Stack gap={4}>
+        <h2>{t('Cambiar contraseña')}</h2>
+        <TextField
+          label={t('Contraseña actual')}
+          type="password"
+          value={currentPassword}
+          onChange={(event) => setCurrentPassword(event.currentTarget.value)}
+        />
+        <TextField
+          label={t('Nueva contraseña')}
+          type="password"
+          hint={t('Mínimo 12 caracteres; no puede contener el correo ni el nombre.')}
+          value={newPassword}
+          onChange={(event) => setNewPassword(event.currentTarget.value)}
+        />
+        <Button loading={changing} loadingLabel={t('Guardando')} onClick={updatePassword}>
+          {t('Cambiar contraseña')}
         </Button>
       </Stack>
     </Stack>

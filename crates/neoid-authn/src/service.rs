@@ -165,6 +165,51 @@ impl AuthnService {
         Ok(Login { token, identity_id })
     }
 
+    /// Changes the password after verifying the current one and revokes every session.
+    pub async fn change_password(
+        &self,
+        identity_id: Uuid,
+        current_password: &str,
+        new_password: &str,
+    ) -> Result<(), AuthnError> {
+        let row = sqlx::query(
+            "SELECT c.password_hash, i.display_name, e.email
+               FROM password_credentials c
+               JOIN identities i ON i.id = c.identity_id
+               JOIN identity_emails e ON e.identity_id = i.id AND e.is_primary
+              WHERE c.identity_id = $1",
+        )
+        .bind(identity_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(AuthnError::InvalidCredentials)?;
+
+        let stored: String = row.try_get("password_hash")?;
+        let display_name: String = row.try_get("display_name")?;
+        let email: String = row.try_get("email")?;
+        if !password::verify(&stored, current_password) {
+            return Err(AuthnError::InvalidCredentials);
+        }
+        PasswordPolicy::default()
+            .validate(new_password, &email, &display_name)
+            .map_err(AuthnError::WeakPassword)?;
+        let phc =
+            password::hash(new_password).map_err(|_| AuthnError::WeakPassword("hash failed"))?;
+        sqlx::query(
+            "UPDATE password_credentials
+                SET password_hash = $2, params_version = params_version + 1, updated_at = now()
+              WHERE identity_id = $1",
+        )
+        .bind(identity_id)
+        .bind(phc)
+        .execute(&self.pool)
+        .await?;
+        self.sessions
+            .revoke_all(identity_id, "password changed")
+            .await?;
+        Ok(())
+    }
+
     /// Revokes the session behind a token.
     pub async fn logout(&self, token: &str) -> Result<(), AuthnError> {
         self.sessions.revoke(token, "logout").await?;

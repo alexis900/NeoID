@@ -59,6 +59,9 @@ export const mockClient: ApiClient = {
   async setLocale() {
     return;
   },
+  async changePassword() {
+    return;
+  },
   async currentSession() {
     return {
       identityId: 'demo-identity',
