@@ -2,6 +2,7 @@
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::HeaderMap;
 use axum::http::StatusCode;
 use neoid_core::config::EmailMode;
 use neoid_email::EmailSettings;
@@ -9,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::admin::require_admin;
 use crate::error::{ApiError, ApiResult};
+use crate::request_id::REQUEST_ID_HEADER;
 use crate::state::AppState;
 use crate::tenant::CurrentIdentity;
 
@@ -98,6 +100,7 @@ pub async fn read_email(
 pub async fn update_email(
     identity: CurrentIdentity,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(request): Json<EmailSettingsRequest>,
 ) -> ApiResult<StatusCode> {
     require_admin(&state, identity).await?;
@@ -107,36 +110,44 @@ pub async fn update_email(
         "discard" => EmailMode::Discard,
         _ => return Err(ApiError::Validation("invalid email mode".to_owned())),
     };
-    if mode == EmailMode::Smtp && (request.host.trim().is_empty() || request.from.trim().is_empty())
-    {
-        return Err(ApiError::Validation(
-            "smtp requires host and from".to_owned(),
-        ));
-    }
-    let settings = state
+    let settings = EmailSettings {
+        mode,
+        host: request.host.trim().to_owned(),
+        port: request.port,
+        username: request.username.trim().to_owned(),
+        from: request.from.trim().to_owned(),
+        tls: request.tls,
+        password_configured: !request.password.is_empty(),
+    };
+    neoid_email::validate(&settings).map_err(ApiError::Validation)?;
+    let service = state
         .email_settings()
         .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("email service unavailable")))?;
-    settings
-        .update(
-            &EmailSettings {
-                mode,
-                host: request.host.trim().to_owned(),
-                port: request.port,
-                username: request.username.trim().to_owned(),
-                from: request.from.trim().to_owned(),
-                tls: request.tls,
-                password_configured: !request.password.is_empty(),
-            },
-            Some(&request.password),
-            identity.0,
-        )
+    service
+        .update(&settings, Some(&request.password), identity.0)
         .await
         .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
+    let audit = neoid_audit::AuditService::new(state.pool().clone());
+    let request_id = headers
+        .get(REQUEST_ID_HEADER)
+        .and_then(|value| value.to_str().ok());
+    if let Err(error) = audit
+        .record_allowed(
+            Some(identity.0),
+            None,
+            "admin.email.update",
+            Some("email_settings"),
+            request_id,
+        )
+        .await
+    {
+        tracing::error!(%error, "cannot record email settings update");
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Sends a test message to the administrator.
-#[utoipa::path(post, path = "/v1/admin/email/test", tag = "admin", responses((status = 204), (status = 401), (status = 403), (status = 502)))]
+#[utoipa::path(post, path = "/v1/admin/email/test", tag = "admin", responses((status = 204), (status = 401), (status = 403), (status = 500)))]
 pub async fn test_email(
     identity: CurrentIdentity,
     State(state): State<AppState>,

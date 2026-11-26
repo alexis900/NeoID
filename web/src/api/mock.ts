@@ -109,6 +109,9 @@ export const mockClient: ApiClient = {
   async listOrganizations() {
     return organizations;
   },
+  async switchOrganization() {
+    return;
+  },
   async listMembers(organizationId) {
     return members[organizationId] ?? [];
   },

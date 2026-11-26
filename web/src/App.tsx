@@ -302,6 +302,18 @@ function Gate({
   theme: 'light' | 'dark' | 'system';
 }) {
   const [session, setSession] = useState<AuthSession | null | undefined>(undefined);
+  const [inviteToken] = useState(() =>
+    typeof window === 'undefined'
+      ? null
+      : new URLSearchParams(window.location.search).get('invite'),
+  );
+
+  useEffect(() => {
+    if (!inviteToken || typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('invite');
+    window.history.replaceState({}, '', url);
+  }, [inviteToken]);
 
   useEffect(() => {
     let active = true;
@@ -322,10 +334,6 @@ function Gate({
   }, [client]);
 
   if (session === undefined) return <LoadingState label="Comprobando sesión" />;
-  const inviteToken =
-    typeof window === 'undefined'
-      ? null
-      : new URLSearchParams(window.location.search).get('invite');
 
   if (session === null) {
     return (
@@ -347,6 +355,7 @@ function Gate({
     <Shell
       client={client}
       identityId={session.identityId}
+      activeOrganizationId={session.organizationId}
       isAdmin={session.isAdmin}
       branding={branding}
       onBranding={onBranding}
@@ -360,6 +369,7 @@ function Gate({
 function Shell({
   client,
   identityId,
+  activeOrganizationId,
   isAdmin,
   branding,
   onBranding,
@@ -369,6 +379,7 @@ function Shell({
 }: {
   client: ApiClient;
   identityId: string;
+  activeOrganizationId: string | null;
   isAdmin: boolean;
   branding: Branding;
   onBranding: (branding: Branding) => void;
@@ -400,13 +411,25 @@ function Shell({
       .then((result) => {
         if (!active) return;
         setOrganizations(result);
-        setOrganization(result[0] ?? null);
+        setOrganization(
+          result.find((item) => item.id === activeOrganizationId) ?? result[0] ?? null,
+        );
       })
       .catch(() => active && setError(t('No se pudieron cargar las organizaciones')));
     return () => {
       active = false;
     };
   }, [client]);
+
+  async function selectOrganization(item: Organization) {
+    if (item.id === organization?.id) return;
+    try {
+      await client.switchOrganization(item.id);
+      setOrganization(item);
+    } catch {
+      notify({ title: t('No se pudo cambiar de organización'), tone: 'error' });
+    }
+  }
 
   useEffect(() => {
     if (!organization) return;
@@ -563,7 +586,7 @@ function Shell({
                 <SidebarItem
                   key={item.id}
                   active={item.id === organization?.id}
-                  onClick={() => setOrganization(item)}
+                  onClick={() => void selectOrganization(item)}
                 >
                   {item.name}
                 </SidebarItem>

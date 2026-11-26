@@ -134,6 +134,7 @@ const en: Record<string, string> = {
   'Selecciona…': 'Select…',
   'No se pudieron cargar los usuarios': 'Could not load users',
   'No se pudieron cargar las organizaciones': 'Could not load organizations',
+  'No se pudo cambiar de organización': 'Could not switch organization',
   'No se pudieron cargar los miembros': 'Could not load members',
   'Estado actualizado': 'Status updated',
   'No se pudo cambiar el estado': 'Could not change the status',

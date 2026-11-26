@@ -11,7 +11,8 @@ use http_body_util::BodyExt as _;
 use neoid_api::{AppState, CurrentIdentity, router};
 use neoid_identity::{EmailAddress, IdentityService, Mailer, MailerError, Registration};
 use neoid_organizations::{
-    MembershipService, NewOrganization, OrganizationPolicy, OrganizationService, Slug,
+    MembershipError, MembershipService, NewOrganization, OrganizationPolicy, OrganizationService,
+    Slug,
 };
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -191,4 +192,96 @@ async fn members_and_invitations_are_scoped_to_the_tenant() {
     // The service is not needed directly; keep it alive to prove the mailer
     // boundary compiles against the same pool.
     let _ = membership_service;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn switching_and_accepting_require_membership_and_matching_email() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let identities = IdentityService::new(pool.clone(), Arc::new(CapturingMailer));
+    let membership_service = MembershipService::new(pool.clone(), Arc::new(CapturingMailer));
+
+    let first = organization(&organizations).await;
+    let second = organization(&organizations).await;
+
+    let invited_email =
+        EmailAddress::parse(&format!("invited-{}@example.com", Uuid::now_v7())).expect("email");
+    let invited_id = identities
+        .register(Registration::new(invited_email.clone()))
+        .await
+        .expect("identity");
+    sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
+        .bind(invited_id)
+        .execute(&pool)
+        .await
+        .expect("verify");
+    sqlx::query(
+        "INSERT INTO memberships (id, organization_id, identity_id, status, joined_at)
+         VALUES ($1, $2, $3, 'active', now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(first)
+    .bind(invited_id)
+    .execute(&pool)
+    .await
+    .expect("membership");
+
+    let denied = membership_service
+        .switch_organization(invited_id, second, None)
+        .await;
+    assert!(matches!(denied, Err(MembershipError::NotAMember)));
+
+    let token = format!("invite-{}", Uuid::now_v7());
+    let token_hash = neoid_identity::token::hash(&token);
+    sqlx::query(
+        "INSERT INTO organization_invitations
+            (id, organization_id, email, email_normalized, token_hash, expires_at, invited_by)
+         VALUES ($1, $2, $3, $4, $5, now() + make_interval(days => 1), $6)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(second)
+    .bind(invited_email.original())
+    .bind(invited_email.normalized())
+    .bind(token_hash.as_slice())
+    .bind(invited_id)
+    .execute(&pool)
+    .await
+    .expect("invitation");
+
+    let other_email =
+        EmailAddress::parse(&format!("other-{}@example.com", Uuid::now_v7())).expect("email");
+    let other_id = identities
+        .register(Registration::new(other_email))
+        .await
+        .expect("identity");
+    sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
+        .bind(other_id)
+        .execute(&pool)
+        .await
+        .expect("verify");
+
+    let mismatch = membership_service.accept(&token, other_id).await;
+    assert!(matches!(mismatch, Err(MembershipError::EmailMismatch)));
+
+    let accepted = membership_service.accept(&token, invited_id).await;
+    accepted.expect("accepted");
+    let joined: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM memberships
+             WHERE organization_id = $1 AND identity_id = $2 AND status = 'active'
+         )",
+    )
+    .bind(second)
+    .bind(invited_id)
+    .fetch_one(&pool)
+    .await
+    .expect("membership lookup");
+    assert!(joined);
+
+    let replay = membership_service.accept(&token, invited_id).await;
+    assert!(matches!(
+        replay,
+        Err(MembershipError::InvalidInvitation | MembershipError::AlreadyMember)
+    ));
 }

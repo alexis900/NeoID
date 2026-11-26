@@ -1,6 +1,7 @@
 //! Outbound email: SMTP, files for development, or discard.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
@@ -44,6 +45,7 @@ impl SmtpMailer {
         let mut builder = SmtpTransport::relay(&config.host)
             .map_err(|_| MailerError)?
             .port(config.port);
+        builder = builder.timeout(Some(Duration::from_secs(15)));
         if !config.tls {
             builder = builder.tls(Tls::None);
         }
@@ -233,6 +235,27 @@ pub struct EmailSettings {
     pub tls: bool,
     /// Whether a password is stored.
     pub password_configured: bool,
+}
+
+/// Rejects settings that would fail or silently degrade at delivery time.
+///
+/// # Errors
+///
+/// Returns a stable message when the sender, host or port is invalid.
+pub fn validate(settings: &EmailSettings) -> Result<(), String> {
+    if settings.mode == EmailMode::Smtp {
+        if settings.host.trim().is_empty() {
+            return Err("smtp host is required".to_owned());
+        }
+        if settings.port == 0 {
+            return Err("smtp port must be between 1 and 65535".to_owned());
+        }
+        settings
+            .from
+            .parse::<Mailbox>()
+            .map_err(|_| "invalid sender address".to_owned())?;
+    }
+    Ok(())
 }
 
 impl EmailSettings {

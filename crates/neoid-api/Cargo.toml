@@ -10,6 +10,7 @@ publish.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 neoid-admin.workspace = true
+neoid-audit.workspace = true
 neoid-authn.workspace = true
 neoid-core.workspace = true
 neoid-email.workspace = true

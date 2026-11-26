@@ -6,6 +6,28 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-11-26
+
+### Added
+
+- Configuración de correo editable desde la consola: modo SMTP, archivo local o descarte, remitente, TLS y correo de prueba.
+- Contraseña SMTP cifrada con AES-256-GCM mediante `master_key`, sin devolverla por la API.
+- Invitaciones por correo con consulta pública del token y aceptación autenticada.
+- Selector de organización persistente en la sesión mediante `POST /v1/auth/organization`.
+- Secciones plegables en Configuración y vista compacta para mostrar solo los apartados principales.
+
+### Changed
+
+- Los grupos de navegación arrancan desplegados en escritorio y plegados en móvil.
+- El token de invitación se elimina de la barra de direcciones después de leerlo.
+- Los envíos SMTP tienen un tiempo máximo de espera de 15 segundos.
+
+### Security
+
+- Los cambios de configuración de correo se registran en la auditoría con el actor y el recurso.
+- Nueva prueba negativa: los endpoints de correo exigen administrador de plataforma.
+- Nuevas pruebas de cambio de organización sin membresía, invitación a otro correo y reutilización de token.
+
 ## [0.2.1] - 2026-11-26
 
 ### Added
