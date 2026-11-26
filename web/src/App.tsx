@@ -1288,6 +1288,83 @@ function AdminSettings({
           Guardar
         </Button>
       </Stack>
+
+      <Stack gap={4}>
+        <h2>{t('Correo')}</h2>
+        {email ? (
+          <>
+            <SelectField
+              label={t('Modo')}
+              value={email.mode}
+              onChange={(event) =>
+                setEmail({
+                  ...email,
+                  mode: event.currentTarget.value as EmailSettings['mode'],
+                })
+              }
+            >
+              <option value="discard">{t('Descartar (sin envío)')}</option>
+              <option value="file">{t('Archivo local')}</option>
+              <option value="smtp">SMTP</option>
+            </SelectField>
+            <TextField
+              label={t('Servidor SMTP')}
+              value={email.host}
+              onChange={(event) => setEmail({ ...email, host: event.currentTarget.value })}
+            />
+            <TextField
+              label={t('Puerto')}
+              type="number"
+              value={String(email.port)}
+              onChange={(event) =>
+                setEmail({ ...email, port: Number(event.currentTarget.value) })
+              }
+            />
+            <TextField
+              label={t('Usuario SMTP')}
+              value={email.username}
+              onChange={(event) => setEmail({ ...email, username: event.currentTarget.value })}
+            />
+            <TextField
+              label={t('Contraseña SMTP')}
+              type="password"
+              value={emailPassword}
+              hint={
+                email.passwordConfigured
+                  ? t('Ya hay una contraseña guardada; déjalo vacío para conservarla.')
+                  : t('Sin contraseña guardada.')
+              }
+              onChange={(event) => setEmailPassword(event.currentTarget.value)}
+            />
+            <TextField
+              label={t('Remitente')}
+              type="email"
+              value={email.from}
+              onChange={(event) => setEmail({ ...email, from: event.currentTarget.value })}
+            />
+            <Checkbox
+              label={t('Exigir TLS')}
+              checked={email.tls}
+              onChange={(event) => setEmail({ ...email, tls: event.currentTarget.checked })}
+            />
+            <Stack gap={2} direction="row">
+              <Button loading={emailPending} loadingLabel={t('Guardando')} onClick={saveEmail}>
+                {t('Guardar correo')}
+              </Button>
+              <Button
+                variant="secondary"
+                loading={testing}
+                loadingLabel={t('Enviando')}
+                onClick={testEmail}
+              >
+                {t('Enviar prueba')}
+              </Button>
+            </Stack>
+          </>
+        ) : (
+          <LoadingState label={t('Cargando correo')} />
+        )}
+      </Stack>
     </Stack>
   );
 }
