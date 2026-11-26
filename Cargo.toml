@@ -13,11 +13,13 @@ anyhow = "1"
 argon2 = { version = "0.5", features = ["std"] }
 axum = "0.8"
 base64 = "0.22"
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "rustls-tls", "hostname"] }
 neoid-admin = { path = "crates/neoid-admin" }
 neoid-api = { path = "crates/neoid-api" }
 neoid-audit = { path = "crates/neoid-audit" }
 neoid-authn = { path = "crates/neoid-authn" }
 neoid-core = { path = "crates/neoid-core" }
+neoid-email = { path = "crates/neoid-email" }
 neoid-identity = { path = "crates/neoid-identity" }
 neoid-organizations = { path = "crates/neoid-organizations" }
 neoid-settings = { path = "crates/neoid-settings" }

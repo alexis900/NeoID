@@ -50,7 +50,8 @@ async fn serve() -> Result<()> {
     telemetry::init();
     let config = load_config()?;
     let pool = db::connect(&config).await?;
-    let state = AppState::new(pool, config.metrics.enabled)
+    let mailer = neoid_email::build(&config.email, config.issuer.as_str());
+    let state = AppState::with_mailer(pool, config.metrics.enabled, mailer)
         .with_cookie_secure(config.security.cookie_secure)
         .with_trusted_proxies(config.security.trusted_proxies.clone())
         .with_issuer_origin(config.issuer.origin().ascii_serialization())

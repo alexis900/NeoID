@@ -129,6 +129,80 @@ pub struct SecurityConfig {
     pub trusted_proxies: Vec<String>,
 }
 
+/// Email delivery mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EmailMode {
+    /// Do not deliver; only used in tests and early development.
+    #[default]
+    Discard,
+    /// Write `.eml` files to a directory.
+    File,
+    /// Deliver through SMTP.
+    Smtp,
+}
+
+/// Outbound email settings.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmailConfig {
+    /// Delivery mode.
+    #[serde(default)]
+    pub mode: EmailMode,
+    /// SMTP host.
+    #[serde(default)]
+    pub host: String,
+    /// SMTP port.
+    #[serde(default = "default_smtp_port")]
+    pub port: u16,
+    /// SMTP username.
+    #[serde(default)]
+    pub username: String,
+    /// SMTP password.
+    #[serde(default)]
+    pub password: Secret,
+    /// Envelope sender.
+    #[serde(default = "default_mail_from")]
+    pub from: String,
+    /// Directory for `file` mode.
+    #[serde(default = "default_mail_directory")]
+    pub directory: String,
+    /// Require TLS for SMTP (disable only for a local sink).
+    #[serde(default = "default_mail_tls")]
+    pub tls: bool,
+}
+
+impl Default for EmailConfig {
+    fn default() -> Self {
+        Self {
+            mode: EmailMode::Discard,
+            host: String::new(),
+            port: default_smtp_port(),
+            username: String::new(),
+            password: Secret::default(),
+            from: default_mail_from(),
+            directory: default_mail_directory(),
+            tls: default_mail_tls(),
+        }
+    }
+}
+
+fn default_smtp_port() -> u16 {
+    587
+}
+
+fn default_mail_from() -> String {
+    "no-reply@localhost".to_owned()
+}
+
+fn default_mail_directory() -> String {
+    "var/mail".to_owned()
+}
+
+fn default_mail_tls() -> bool {
+    true
+}
+
 /// Platform administrators identified by identity id.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -169,6 +243,9 @@ pub struct Config {
     /// Platform administrators.
     #[serde(default)]
     pub admin: AdminConfig,
+    /// Outbound email.
+    #[serde(default)]
+    pub email: EmailConfig,
 }
 
 /// Configuration failure. Never includes secret values.
@@ -236,6 +313,7 @@ impl Config {
     }
 
     /// Applies `NEOID_*` overrides using the given lookup function.
+    #[allow(clippy::too_many_lines)]
     pub fn apply_environment(
         &mut self,
         lookup: impl Fn(&str) -> Option<String>,
@@ -281,6 +359,43 @@ impl Config {
         if let Some(value) = lookup("NEOID_METRICS_ENABLED") {
             self.metrics.enabled = value.parse().map_err(|_| ConfigError::Environment {
                 variable: "NEOID_METRICS_ENABLED",
+            })?;
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_MODE") {
+            self.email.mode = match value.as_str() {
+                "discard" => EmailMode::Discard,
+                "file" => EmailMode::File,
+                "smtp" => EmailMode::Smtp,
+                _ => {
+                    return Err(ConfigError::Environment {
+                        variable: "NEOID_EMAIL_MODE",
+                    });
+                }
+            };
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_HOST") {
+            self.email.host = value;
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_PORT") {
+            self.email.port = value.parse().map_err(|_| ConfigError::Environment {
+                variable: "NEOID_EMAIL_PORT",
+            })?;
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_USERNAME") {
+            self.email.username = value;
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_PASSWORD") {
+            self.email.password = Secret::new(value);
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_FROM") {
+            self.email.from = value;
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_DIRECTORY") {
+            self.email.directory = value;
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_TLS") {
+            self.email.tls = value.parse().map_err(|_| ConfigError::Environment {
+                variable: "NEOID_EMAIL_TLS",
             })?;
         }
         if let Some(value) = lookup("NEOID_ADMIN_IDENTITIES") {
@@ -357,6 +472,14 @@ impl Config {
                 "must be true in production",
             ));
         }
+        if self.email.mode == EmailMode::Smtp
+            && (self.email.host.is_empty() || self.email.port == 0 || self.email.from.is_empty())
+        {
+            return Err(invalid("email", "smtp mode requires host, port and from"));
+        }
+        if self.email.mode == EmailMode::File && self.email.directory.is_empty() {
+            return Err(invalid("email.directory", "must not be empty"));
+        }
         if production && self.security.master_key.len() < 32 {
             return Err(invalid(
                 "security.master_key",
@@ -388,6 +511,14 @@ const ENVIRONMENT_VARIABLES: &[&str] = &[
     "NEOID_METRICS_ENABLED",
     "NEOID_TRUSTED_PROXIES",
     "NEOID_ADMIN_IDENTITIES",
+    "NEOID_EMAIL_MODE",
+    "NEOID_EMAIL_HOST",
+    "NEOID_EMAIL_PORT",
+    "NEOID_EMAIL_USERNAME",
+    "NEOID_EMAIL_PASSWORD",
+    "NEOID_EMAIL_FROM",
+    "NEOID_EMAIL_DIRECTORY",
+    "NEOID_EMAIL_TLS",
 ];
 
 /// Reads every override from the process environment.

@@ -6,7 +6,8 @@ pub mod service;
 pub mod slug;
 
 pub use membership::{
-    Member, MembershipError, MembershipService, MembershipStatus, PendingInvitation, TenantScope,
+    InvitationInfo, Member, MembershipError, MembershipService, MembershipStatus,
+    PendingInvitation, TenantScope,
 };
 pub use policy::{OrganizationPolicy, PolicyError};
 pub use service::{

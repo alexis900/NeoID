@@ -1,3 +1,8 @@
+export type InvitationInfo = {
+  organizationName: string;
+  email: string;
+};
+
 export type Organization = {
   id: string;
   name: string;
@@ -79,6 +84,8 @@ export interface ApiClient {
   setTheme(theme: 'light' | 'dark' | 'system'): Promise<void>;
   setLocale(locale: string): Promise<void>;
   changePassword(currentPassword: string, newPassword: string): Promise<void>;
+  invitationInfo(token: string): Promise<InvitationInfo>;
+  acceptInvitation(token: string): Promise<void>;
   currentSession(): Promise<AuthSession | null>;
   login(email: string, password: string): Promise<void>;
   logout(): Promise<void>;
