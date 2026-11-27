@@ -1,0 +1,19 @@
+# Variante LAN/local de NeoID.
+#
+# Se usa junto a compose.yaml para el despliegue ya existente: reutiliza la red
+# `neoid_internal` (donde viven la base de datos y el front HTTP interno) y fija
+# el issuer público que termina el Caddy global de la máquina.
+#
+#   docker compose -p neoid-local -f compose.yaml -f deploy/compose.lan.yaml up -d --no-deps neoid
+
+services:
+  neoid:
+    environment:
+      NEOID_ISSUER: https://10.0.1.10
+    networks:
+      - internal
+
+networks:
+  internal:
+    external: true
+    name: neoid_internal
