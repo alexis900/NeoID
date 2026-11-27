@@ -148,6 +148,10 @@ impl Mailer for SmtpMailer {
             ),
         )
     }
+
+    fn send_security_notice(&self, to: &str, subject: &str, body: &str) -> Result<(), MailerError> {
+        self.send(to, subject, body.to_owned())
+    }
 }
 
 struct FileMailer {
@@ -222,6 +226,10 @@ impl Mailer for FileMailer {
                 self.link("invite", token)
             ),
         )
+    }
+
+    fn send_security_notice(&self, to: &str, subject: &str, body: &str) -> Result<(), MailerError> {
+        self.write(to, subject, body)
     }
 }
 
@@ -642,6 +650,11 @@ impl Mailer for DynamicMailer {
     ) -> Result<(), MailerError> {
         let inner = block_on(self.inner())?;
         inner.send_invitation(to, token, organization)
+    }
+
+    fn send_security_notice(&self, to: &str, subject: &str, body: &str) -> Result<(), MailerError> {
+        let inner = block_on(self.inner())?;
+        inner.send_security_notice(to, subject, body)
     }
 }
 

@@ -207,6 +207,67 @@ impl IdentityService {
         Ok(())
     }
 
+    /// Reads the preferred IANA time zone.
+    pub async fn timezone(&self, identity_id: Uuid) -> Result<String, IdentityError> {
+        let timezone: Option<String> =
+            sqlx::query_scalar("SELECT timezone FROM identities WHERE id = $1")
+                .bind(identity_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        timezone.ok_or(IdentityError::Profile("identity not found"))
+    }
+
+    /// Persists an IANA time zone after checking it against the tz database.
+    pub async fn set_timezone(
+        &self,
+        identity_id: Uuid,
+        timezone: &str,
+    ) -> Result<(), IdentityError> {
+        let timezone = timezone.trim();
+        if timezone.parse::<chrono_tz::Tz>().is_err() {
+            return Err(IdentityError::Profile("invalid timezone"));
+        }
+        let updated =
+            sqlx::query("UPDATE identities SET timezone = $2, updated_at = now() WHERE id = $1")
+                .bind(identity_id)
+                .bind(timezone)
+                .execute(&self.pool)
+                .await?;
+        if updated.rows_affected() == 0 {
+            return Err(IdentityError::Profile("identity not found"));
+        }
+        Ok(())
+    }
+
+    /// Whether the identity receives security notices by email.
+    pub async fn security_notifications(&self, identity_id: Uuid) -> Result<bool, IdentityError> {
+        let enabled: Option<bool> =
+            sqlx::query_scalar("SELECT notify_security_email FROM identities WHERE id = $1")
+                .bind(identity_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        enabled.ok_or(IdentityError::Profile("identity not found"))
+    }
+
+    /// Enables or disables security notices.
+    pub async fn set_security_notifications(
+        &self,
+        identity_id: Uuid,
+        enabled: bool,
+    ) -> Result<(), IdentityError> {
+        let updated = sqlx::query(
+            "UPDATE identities SET notify_security_email = $2, updated_at = now() WHERE id = $1",
+        )
+        .bind(identity_id)
+        .bind(enabled)
+        .execute(&self.pool)
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Err(IdentityError::Profile("identity not found"));
+        }
+        Ok(())
+    }
+
     /// Consumes a verification token and activates the identity.
     pub async fn verify_email(&self, token: &str) -> Result<Uuid, IdentityError> {
         let token_hash = token::hash(token);

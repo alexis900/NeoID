@@ -82,6 +82,10 @@ pub struct SessionResponse {
     pub theme: String,
     /// Preferred language tag.
     pub locale: String,
+    /// Preferred IANA time zone.
+    pub timezone: String,
+    /// Whether security notices are sent by email.
+    pub notify_security_email: bool,
 }
 
 fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[String]) -> String {
@@ -152,12 +156,24 @@ pub async fn current(
         .locale(session.identity_id)
         .await
         .unwrap_or_else(|_| "es".to_owned());
+    let timezone = state
+        .identities()
+        .timezone(session.identity_id)
+        .await
+        .unwrap_or_else(|_| "UTC".to_owned());
+    let notify_security_email = state
+        .identities()
+        .security_notifications(session.identity_id)
+        .await
+        .unwrap_or(true);
     Ok(Json(SessionResponse {
         identity_id: session.identity_id,
         organization_id: session.organization_id,
         is_admin: state.is_admin(session.identity_id).await,
         theme,
         locale,
+        timezone,
+        notify_security_email,
     }))
 }
 
@@ -242,6 +258,10 @@ pub struct PreferencesRequest {
     pub theme: Option<String>,
     /// BCP 47 language tag.
     pub locale: Option<String>,
+    /// IANA time zone name.
+    pub timezone: Option<String>,
+    /// Whether security notices are sent by email.
+    pub notify_security_email: Option<bool>,
 }
 
 /// Saves the interface theme of the current identity.
@@ -252,7 +272,11 @@ pub async fn update_preferences(
     State(state): State<AppState>,
     Json(request): Json<PreferencesRequest>,
 ) -> ApiResult<StatusCode> {
-    if request.theme.is_none() && request.locale.is_none() {
+    if request.theme.is_none()
+        && request.locale.is_none()
+        && request.timezone.is_none()
+        && request.notify_security_email.is_none()
+    {
         return Err(ApiError::Validation("nothing to update".to_owned()));
     }
     if let Some(theme) = request.theme.as_deref() {
@@ -266,6 +290,20 @@ pub async fn update_preferences(
         state
             .identities()
             .set_locale(identity.0, locale)
+            .await
+            .map_err(preference_error)?;
+    }
+    if let Some(timezone) = request.timezone.as_deref() {
+        state
+            .identities()
+            .set_timezone(identity.0, timezone)
+            .await
+            .map_err(preference_error)?;
+    }
+    if let Some(enabled) = request.notify_security_email {
+        state
+            .identities()
+            .set_security_notifications(identity.0, enabled)
             .await
             .map_err(preference_error)?;
     }

@@ -482,6 +482,8 @@ function Gate({
       onTheme={onTheme}
       onLocale={onLocale}
       theme={theme}
+      timezone={session.timezone}
+      notifySecurityEmail={session.notifySecurityEmail}
     />
   );
 }
@@ -496,6 +498,8 @@ function Shell({
   onTheme,
   onLocale,
   theme,
+  timezone,
+  notifySecurityEmail,
 }: {
   client: ApiClient;
   identityId: string;
@@ -506,6 +510,8 @@ function Shell({
   onTheme: (theme: 'light' | 'dark' | 'system') => void;
   onLocale: (locale: string) => void;
   theme: 'light' | 'dark' | 'system';
+  timezone: string;
+  notifySecurityEmail: boolean;
 }) {
   const { t } = useI18n();
   const [groupsOpenByDefault] = useState(() =>
@@ -716,7 +722,14 @@ function Shell({
         }
       >
         {view === 'account' ? (
-          <AccountSettings client={client} initialTheme={theme} onTheme={onTheme} onLocale={onLocale} />
+          <AccountSettings
+            client={client}
+            initialTheme={theme}
+            initialTimezone={timezone}
+            initialNotifySecurityEmail={notifySecurityEmail}
+            onTheme={onTheme}
+            onLocale={onLocale}
+          />
         ) : view === 'users' ? (
           <AdminUsers client={client} currentIdentityId={identityId} />
         ) : view === 'settings' ? (
@@ -773,11 +786,15 @@ function Shell({
 function AccountSettings({
   client,
   initialTheme,
+  initialTimezone,
+  initialNotifySecurityEmail,
   onTheme,
   onLocale,
 }: {
   client: ApiClient;
   initialTheme: 'light' | 'dark' | 'system';
+  initialTimezone: string;
+  initialNotifySecurityEmail: boolean;
   onTheme: (theme: 'light' | 'dark' | 'system') => void;
   onLocale: (locale: string) => void;
 }) {
@@ -785,6 +802,18 @@ function AccountSettings({
   const { notify } = useToast();
   const [theme, setTheme] = useState<'light' | 'dark' | 'system'>(initialTheme);
   const [language, setLanguage] = useState(locale);
+  const [timezone, setTimezone] = useState(initialTimezone);
+  const [securityEmails, setSecurityEmails] = useState(initialNotifySecurityEmail);
+  const [zones] = useState<string[]>(() => {
+    const supported = (
+      Intl as unknown as { supportedValuesOf?: (key: string) => string[] }
+    ).supportedValuesOf?.('timeZone');
+    const base =
+      Array.isArray(supported) && supported.length > 0
+        ? supported
+        : ['UTC', 'Europe/Madrid', 'Europe/London', 'America/New_York', 'America/Los_Angeles'];
+    return base.includes(initialTimezone) ? base : [initialTimezone, ...base];
+  });
   const [pending, setPending] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -799,6 +828,8 @@ function AccountSettings({
     try {
       await client.setTheme(theme);
       await client.setLocale(language);
+      await client.setTimezone(timezone);
+      await client.setSecurityNotifications(securityEmails);
       onTheme(theme);
       onLocale(language);
       document.documentElement.dataset.theme =
@@ -830,7 +861,10 @@ function AccountSettings({
 
   return (
     <Stack gap={6}>
-      <PageHeader title={t('Mi cuenta')} description={t('Tema e idioma de tu cuenta.')} />
+      <PageHeader
+        title={t('Mi cuenta')}
+        description={t('Tema, idioma, zona horaria y avisos de tu cuenta.')}
+      />
       <Stack gap={4}>
         <SelectField
           label={t('Tema')}
@@ -854,6 +888,22 @@ function AccountSettings({
             </option>
           ))}
         </SelectField>
+        <SelectField
+          label={t('Zona horaria')}
+          value={timezone}
+          onChange={(event) => setTimezone(event.currentTarget.value)}
+        >
+          {zones.map((zone) => (
+            <option key={zone} value={zone}>
+              {zone}
+            </option>
+          ))}
+        </SelectField>
+        <Checkbox
+          label={t('Avisarme por email de cambios de seguridad')}
+          checked={securityEmails}
+          onChange={(event) => setSecurityEmails(event.currentTarget.checked)}
+        />
         <Button loading={pending} loadingLabel={t('Guardando')} onClick={save}>
           {t('Guardar')}
         </Button>

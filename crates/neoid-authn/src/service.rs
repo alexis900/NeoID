@@ -162,7 +162,70 @@ impl AuthnService {
 
         self.throttle.record_success(account);
         let token = self.sessions.create(identity_id, ip, None).await?;
+        self.notify_new_login(identity_id, ip).await;
         Ok(Login { token, identity_id })
+    }
+
+    /// Sends a notice when the identity signs in from a different address.
+    async fn notify_new_login(&self, identity_id: Uuid, ip: Option<&str>) {
+        let previous: Option<String> =
+            sqlx::query_scalar("SELECT last_login_ip FROM identities WHERE id = $1")
+                .bind(identity_id)
+                .fetch_one(&self.pool)
+                .await
+                .unwrap_or(None);
+        if let Some(ip) = ip
+            && previous.as_deref() != Some(ip)
+        {
+            self.send_security_notice(
+                identity_id,
+                "Nuevo inicio de sesión en NeoID",
+                format!(
+                    "Se ha iniciado sesión en tu cuenta desde la dirección IP {ip}.\n\n\
+                     Si no has sido tú, cambia tu contraseña y revisa tus sesiones.\n"
+                ),
+            )
+            .await;
+        }
+        if let Err(error) = sqlx::query(
+            "UPDATE identities SET last_login_ip = $2, last_login_at = now() WHERE id = $1",
+        )
+        .bind(identity_id)
+        .bind(ip)
+        .execute(&self.pool)
+        .await
+        {
+            tracing::error!(%error, "cannot record the last login");
+        }
+    }
+
+    /// Delivers a security notice when the identity has them enabled.
+    async fn send_security_notice(&self, identity_id: Uuid, subject: &str, body: String) {
+        let row = sqlx::query(
+            "SELECT e.email, i.notify_security_email
+               FROM identities i
+               JOIN identity_emails e ON e.identity_id = i.id AND e.is_primary
+              WHERE i.id = $1",
+        )
+        .bind(identity_id)
+        .fetch_optional(&self.pool)
+        .await;
+        let Ok(Some(row)) = row else {
+            return;
+        };
+        if !row.try_get("notify_security_email").unwrap_or(false) {
+            return;
+        }
+        let Ok(email) = row.try_get::<String, _>("email") else {
+            return;
+        };
+        let mailer = Arc::clone(&self.mailer);
+        let subject = subject.to_owned();
+        tokio::task::spawn_blocking(move || {
+            if let Err(error) = mailer.send_security_notice(&email, &subject, &body) {
+                tracing::error!(%error, "cannot send security notice");
+            }
+        });
     }
 
     /// Changes the password after verifying the current one and revokes every session.
@@ -207,6 +270,14 @@ impl AuthnService {
         self.sessions
             .revoke_all(identity_id, "password changed")
             .await?;
+        self.send_security_notice(
+            identity_id,
+            "Contraseña cambiada en NeoID",
+            "La contraseña de tu cuenta se ha cambiado y se han cerrado las demás sesiones.\n\n\
+             Si no has sido tú, contacta con el administrador.\n"
+                .to_owned(),
+        )
+        .await;
         Ok(())
     }
 
@@ -365,6 +436,14 @@ impl AuthnService {
         .await?;
 
         transaction.commit().await?;
+        self.send_security_notice(
+            identity_id,
+            "Contraseña restablecida en NeoID",
+            "La contraseña de tu cuenta se ha restablecido y se han cerrado las demás sesiones.\n\n\
+             Si no has sido tú, contacta con el administrador.\n"
+                .to_owned(),
+        )
+        .await;
         Ok(())
     }
 }

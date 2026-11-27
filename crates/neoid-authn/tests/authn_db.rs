@@ -19,6 +19,7 @@ use uuid::Uuid;
 #[derive(Default)]
 struct ResetMailer {
     tokens: Mutex<Vec<String>>,
+    notices: Mutex<Vec<String>>,
 }
 
 impl Mailer for ResetMailer {
@@ -28,6 +29,16 @@ impl Mailer for ResetMailer {
 
     fn send_password_reset(&self, _to: &str, token: &str) -> Result<(), MailerError> {
         self.tokens.lock().expect("lock").push(token.to_owned());
+        Ok(())
+    }
+
+    fn send_security_notice(
+        &self,
+        _to: &str,
+        subject: &str,
+        _body: &str,
+    ) -> Result<(), MailerError> {
+        self.notices.lock().expect("lock").push(subject.to_owned());
         Ok(())
     }
 }
@@ -334,4 +345,46 @@ async fn reset_requests_are_rate_limited() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     let sent = fixture.mailer.tokens.lock().expect("lock").len();
     assert!(sent <= 5, "reset was not throttled: {sent} emails");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn notifies_new_logins_and_password_changes() {
+    let fixture = fixture(10).await;
+    let password = "correct horse battery staple";
+    fixture
+        .auth
+        .login(&fixture.email, password, Some("10.0.0.1"))
+        .await
+        .expect("first login");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fixture.mailer.notices.lock().expect("lock").len(), 1);
+
+    fixture
+        .auth
+        .login(&fixture.email, password, Some("10.0.0.1"))
+        .await
+        .expect("same address");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fixture.mailer.notices.lock().expect("lock").len(), 1);
+
+    fixture
+        .auth
+        .login(&fixture.email, password, Some("10.0.0.2"))
+        .await
+        .expect("new address");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fixture.mailer.notices.lock().expect("lock").len(), 2);
+
+    fixture
+        .auth
+        .change_password(
+            fixture.identity_id,
+            password,
+            "an unrelated long passphrase 42",
+        )
+        .await
+        .expect("change password");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fixture.mailer.notices.lock().expect("lock").len(), 3);
 }

@@ -196,3 +196,51 @@ async fn reissues_verification_for_unverified_addresses_only() {
         .expect("unknown address");
     assert_eq!(mailer.sent.lock().expect("mailer lock").len(), initial + 1);
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn stores_timezone_and_security_notification_preferences() {
+    let pool = pool().await;
+    let service = IdentityService::new(pool.clone(), Arc::new(CapturingMailer::default()));
+    let identity_id = service
+        .register(Registration::new(unique_email()))
+        .await
+        .expect("register");
+
+    assert_eq!(
+        service.timezone(identity_id).await.expect("timezone"),
+        "UTC"
+    );
+    assert!(
+        service
+            .security_notifications(identity_id)
+            .await
+            .expect("notifications")
+    );
+
+    service
+        .set_timezone(identity_id, "Europe/Madrid")
+        .await
+        .expect("valid timezone");
+    assert_eq!(
+        service.timezone(identity_id).await.expect("timezone"),
+        "Europe/Madrid"
+    );
+    assert!(
+        service
+            .set_timezone(identity_id, "Mars/Olympus")
+            .await
+            .is_err()
+    );
+
+    service
+        .set_security_notifications(identity_id, false)
+        .await
+        .expect("disable");
+    assert!(
+        !service
+            .security_notifications(identity_id)
+            .await
+            .expect("notifications")
+    );
+}

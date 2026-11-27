@@ -201,6 +201,20 @@ export const httpClient: ApiClient = {
     });
     if (!response.ok) throw new Error('No se pudo guardar el idioma');
   },
+  async setTimezone(timezone) {
+    const response = await request('/v1/auth/preferences', {
+      method: 'PUT',
+      body: JSON.stringify({ timezone }),
+    });
+    if (!response.ok) throw new Error('No se pudo guardar la zona horaria');
+  },
+  async setSecurityNotifications(enabled) {
+    const response = await request('/v1/auth/preferences', {
+      method: 'PUT',
+      body: JSON.stringify({ notify_security_email: enabled }),
+    });
+    if (!response.ok) throw new Error('No se pudieron guardar los avisos');
+  },
   async currentSession() {
     const response = await request('/v1/auth/session');
     if (response.status === 401) return null;
@@ -211,6 +225,8 @@ export const httpClient: ApiClient = {
       is_admin: boolean;
       theme: AuthSession['theme'];
       locale: string;
+      timezone: string;
+      notify_security_email: boolean;
     };
     return {
       identityId: body.identity_id,
@@ -218,6 +234,8 @@ export const httpClient: ApiClient = {
       isAdmin: body.is_admin,
       theme: body.theme,
       locale: body.locale,
+      timezone: body.timezone,
+      notifySecurityEmail: body.notify_security_email,
     } satisfies AuthSession;
   },
   async login(email, password) {

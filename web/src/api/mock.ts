@@ -76,6 +76,12 @@ export const mockClient: ApiClient = {
   async setLocale() {
     return;
   },
+  async setTimezone() {
+    return;
+  },
+  async setSecurityNotifications() {
+    return;
+  },
   async changePassword() {
     return;
   },
@@ -92,6 +98,8 @@ export const mockClient: ApiClient = {
       isAdmin: true,
       theme: 'light' as const,
       locale: 'es',
+      timezone: 'Europe/Madrid',
+      notifySecurityEmail: true,
     };
   },
   async login() {

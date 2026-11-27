@@ -44,6 +44,10 @@ const en: Record<string, string> = {
   'No se pudo cambiar la contraseña': 'Could not change the password',
   'Preferencias guardadas': 'Preferences saved',
   'Tema e idioma de tu cuenta.': 'Theme and language for your account.',
+  'Tema, idioma, zona horaria y avisos de tu cuenta.':
+    'Theme, language, time zone and account notices.',
+  'Zona horaria': 'Time zone',
+  'Avisarme por email de cambios de seguridad': 'Email me about security changes',
   'Sistema': 'System',
   'Claro': 'Light',
   'Oscuro': 'Dark',

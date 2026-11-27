@@ -140,6 +140,13 @@ Sin `unsafe-inline` ni `unsafe-eval`. Si se necesita un nonce, se genera por res
 | Rotación del refresh token | Si el proveedor emite uno nuevo, se persiste el nuevo |
 | Fallo de renovación | Error de envío; no se degrada a contraseña |
 
+## Avisos de seguridad
+
+- Preferencia por identidad (`identities.notify_security_email`, activa por defecto).
+- Se envían en un inicio de sesión desde una IP distinta, al cambiar la contraseña y al restablecerla.
+- El aviso solo incluye la IP y una recomendación; nunca tokens ni datos sensibles.
+- El envío es asíncrono y no bloquea ni altera la decisión de autenticación.
+
 ## Registro y auditoría
 
 Se auditan, como mínimo:

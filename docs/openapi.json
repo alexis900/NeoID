@@ -1290,12 +1290,26 @@
             ],
             "description": "BCP 47 language tag."
           },
+          "notify_security_email": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether security notices are sent by email."
+          },
           "theme": {
             "type": [
               "string",
               "null"
             ],
             "description": "`light`, `dark` or `system`."
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "IANA time zone name."
           }
         }
       },
@@ -1407,7 +1421,9 @@
           "identity_id",
           "is_admin",
           "theme",
-          "locale"
+          "locale",
+          "timezone",
+          "notify_security_email"
         ],
         "properties": {
           "identity_id": {
@@ -1423,6 +1439,10 @@
             "type": "string",
             "description": "Preferred language tag."
           },
+          "notify_security_email": {
+            "type": "boolean",
+            "description": "Whether security notices are sent by email."
+          },
           "organization_id": {
             "type": [
               "string",
@@ -1434,6 +1454,10 @@
           "theme": {
             "type": "string",
             "description": "Saved theme: light, dark or system."
+          },
+          "timezone": {
+            "type": "string",
+            "description": "Preferred IANA time zone."
           }
         }
       },

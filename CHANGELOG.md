@@ -8,6 +8,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Added
 
+- Preferencias de cuenta: zona horaria IANA validada en servidor y avisos de seguridad por email (nuevo inicio de sesión desde otra IP, cambio y restablecimiento de contraseña).
 - La consola procesa `?reset=` del correo de recuperación y abre el formulario con el token ya rellenado.
 - Verificación de correo por HTTP: `POST /v1/auth/email/verify` consume el token y activa la identidad, `POST /v1/auth/email/verification` reenvía con respuesta uniforme y throttle, y la consola procesa `?verify=` y ofrece reenviar desde el login.
 - Correo saliente con OAuth2 (`XOAUTH2`) para Outlook y Microsoft 365: flujo de dispositivo `neoid-server email-oauth2`, refresh token cifrado en `email_settings`, renovación automática del access token, conexión y desconexión auditadas y ADR-0010.
