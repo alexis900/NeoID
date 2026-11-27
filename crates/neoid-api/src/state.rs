@@ -49,7 +49,7 @@ impl AppState {
         let organizations = OrganizationService::new(pool.clone());
         let settings = SettingsService::new(pool.clone());
         let admin = AdminService::new(pool.clone());
-        let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
+        let identities = IdentityService::new(pool.clone(), Arc::clone(&mailer));
         let auth = AuthnService::new(
             pool.clone(),
             Arc::clone(&mailer),

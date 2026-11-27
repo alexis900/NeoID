@@ -126,6 +126,20 @@ Sin `unsafe-inline` ni `unsafe-eval`. Si se necesita un nonce, se genera por res
 - Configuración validada al arrancar: issuer, cookies seguras, longitud de master key, URL de BD, proxies de confianza.
 - Fallo rápido ante configuración insegura en producción.
 
+## Correo saliente
+
+| Control | Valor |
+|---|---|
+| Autenticación | `password` (`AUTH PLAIN`/`LOGIN`) u `oauth2` (`AUTH XOAUTH2`) |
+| Contraseña SMTP | AES-256-GCM con clave derivada de `master_key`; nunca en claro |
+| Refresh token OAuth2 | AES-256-GCM en `email_settings`; nunca en configuración, logs ni respuestas |
+| Access token | Solo en memoria, renovado 60 s antes de caducar |
+| Scopes OAuth2 | `https://outlook.office.com/SMTP.Send offline_access` (mínimo) |
+| Client secret | Fichero o entorno (`NEOID_EMAIL_OAUTH2_CLIENT_SECRET_FILE`), nunca en BD ni logs |
+| Conexión y desconexión | Auditadas (`admin.email.update`, `admin.email.oauth2.disconnect`) |
+| Rotación del refresh token | Si el proveedor emite uno nuevo, se persiste el nuevo |
+| Fallo de renovación | Error de envío; no se degrada a contraseña |
+
 ## Registro y auditoría
 
 Se auditan, como mínimo:

@@ -255,6 +255,61 @@ impl IdentityService {
         transaction.commit().await?;
         Ok(identity_id)
     }
+
+    /// Reissues a verification token for an unverified primary email.
+    ///
+    /// Unknown or already verified addresses succeed without sending anything,
+    /// so callers can answer uniformly. A token is never reissued more than
+    /// once per minute.
+    pub async fn resend_verification(&self, email: &EmailAddress) -> Result<(), IdentityError> {
+        let normalized = email.normalized();
+        let row = sqlx::query(
+            "SELECT identity_id, email
+               FROM identity_emails
+              WHERE email_normalized = $1
+                AND verified_at IS NULL
+                AND is_primary",
+        )
+        .bind(normalized)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(());
+        };
+        let identity_id: Uuid = row.try_get("identity_id")?;
+        let recent: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM email_tokens
+                  WHERE identity_id = $1
+                    AND purpose = 'verify_email'
+                    AND used_at IS NULL
+                    AND created_at > now() - interval '60 seconds'
+             )",
+        )
+        .bind(identity_id)
+        .fetch_one(&self.pool)
+        .await?;
+        if recent {
+            return Ok(());
+        }
+        let plaintext = PlainToken::generate()?;
+        let token_hash = token::hash(plaintext.expose());
+        sqlx::query(
+            "INSERT INTO email_tokens
+                (id, identity_id, purpose, token_hash, email, expires_at)
+             VALUES ($1, $2, 'verify_email', $3, $4, now() + make_interval(hours => $5))",
+        )
+        .bind(Uuid::now_v7())
+        .bind(identity_id)
+        .bind(token_hash.as_slice())
+        .bind(normalized)
+        .bind(VERIFICATION_TTL_HOURS)
+        .execute(&self.pool)
+        .await?;
+        self.mailer
+            .send_verification(email.original(), plaintext.expose())?;
+        Ok(())
+    }
 }
 
 async fn mark_token_used(

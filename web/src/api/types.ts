@@ -102,6 +102,8 @@ export interface ApiClient {
   currentSession(): Promise<AuthSession | null>;
   login(email: string, password: string): Promise<void>;
   logout(): Promise<void>;
+  verifyEmail(token: string): Promise<void>;
+  requestEmailVerification(email: string): Promise<void>;
   requestPasswordReset(email: string): Promise<void>;
   confirmPasswordReset(token: string, password: string): Promise<void>;
   listOrganizations(): Promise<Organization[]>;

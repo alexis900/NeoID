@@ -63,6 +63,7 @@ pub fn router(state: AppState) -> Router {
             get(crate::email_admin::read_email).put(crate::email_admin::update_email),
         )
         .route("/v1/admin/email/test", post(crate::email_admin::test_email))
+        .merge(extra_routes())
         .route(
             "/v1/admin/settings",
             get(crate::settings::read_settings).put(crate::settings::update_settings),
@@ -121,6 +122,26 @@ pub fn router(state: AppState) -> Router {
         .layer(CatchPanicLayer::new())
         .layer(SetRequestIdLayer::new(REQUEST_ID_HEADER, MakeRequestIdV7))
         .with_state(state)
+}
+
+fn admin_email_oauth2_routes() -> Router<AppState> {
+    Router::new().route(
+        "/v1/admin/email/oauth2",
+        delete(crate::email_admin::disconnect_oauth),
+    )
+}
+
+fn auth_email_routes() -> Router<AppState> {
+    Router::new()
+        .route("/v1/auth/email/verify", post(crate::email_verify::verify))
+        .route(
+            "/v1/auth/email/verification",
+            post(crate::email_verify::resend),
+        )
+}
+
+fn extra_routes() -> Router<AppState> {
+    admin_email_oauth2_routes().merge(auth_email_routes())
 }
 
 #[utoipa::path(

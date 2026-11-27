@@ -100,6 +100,12 @@ export const mockClient: ApiClient = {
   async logout() {
     return;
   },
+  async verifyEmail() {
+    return;
+  },
+  async requestEmailVerification() {
+    return;
+  },
   async requestPasswordReset() {
     return;
   },

@@ -41,7 +41,7 @@
 
 		# The shell is revalidated so a deploy is picked up on normal reload;
 		# hashed assets stay cacheable.
-		@shell path /index.html
+		@shell path / /index.html
 		header @shell Cache-Control "no-cache"
 
 		file_server

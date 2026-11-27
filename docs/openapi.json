@@ -130,6 +130,20 @@
         }
       }
     },
+    "/v1/admin/email/oauth2": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Disconnects the OAuth2 account and returns to password authentication.",
+        "operationId": "disconnect_oauth",
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {}
+        }
+      }
+    },
     "/v1/admin/email/test": {
       "post": {
         "tags": [
@@ -389,6 +403,53 @@
           "403": {},
           "404": {},
           "409": {}
+        }
+      }
+    },
+    "/v1/auth/email/verification": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Sends a new verification message for an unverified address.",
+        "description": "The response is always `202` so the endpoint cannot be used to discover\nwhich addresses exist.",
+        "operationId": "resend",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendVerificationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/auth/email/verify": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Consumes a verification token and activates the identity.",
+        "operationId": "verify",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyEmailRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "422": {}
         }
       }
     },
@@ -964,6 +1025,13 @@
           "mode"
         ],
         "properties": {
+          "auth": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`password` or `oauth2`; omitted keeps the current method."
+          },
           "from": {
             "type": "string",
             "description": "Envelope sender."
@@ -1001,14 +1069,20 @@
         "description": "Email settings returned to administrators.",
         "required": [
           "mode",
+          "auth",
           "host",
           "port",
           "username",
           "from",
           "tls",
-          "password_configured"
+          "password_configured",
+          "oauth2_configured"
         ],
         "properties": {
+          "auth": {
+            "type": "string",
+            "description": "`password` or `oauth2`."
+          },
           "from": {
             "type": "string",
             "description": "Envelope sender."
@@ -1020,6 +1094,10 @@
           "mode": {
             "type": "string",
             "description": "`smtp`, `file` or `discard`."
+          },
+          "oauth2_configured": {
+            "type": "boolean",
+            "description": "Whether an OAuth2 refresh token is stored."
           },
           "password_configured": {
             "type": "boolean",
@@ -1278,6 +1356,19 @@
           }
         }
       },
+      "ResendVerificationRequest": {
+        "type": "object",
+        "description": "Request for a new verification message.",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Address whose verification is missing."
+          }
+        }
+      },
       "ResetConfirm": {
         "type": "object",
         "description": "Password-reset confirmation payload.",
@@ -1422,6 +1513,19 @@
               "$ref": "#/components/schemas/AdminUser"
             },
             "description": "Matching users."
+          }
+        }
+      },
+      "VerifyEmailRequest": {
+        "type": "object",
+        "description": "Verification token from the email link.",
+        "required": [
+          "token"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Single-use token included in the message."
           }
         }
       }

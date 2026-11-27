@@ -8,10 +8,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Added
 
+- La consola procesa `?reset=` del correo de recuperación y abre el formulario con el token ya rellenado.
+- Verificación de correo por HTTP: `POST /v1/auth/email/verify` consume el token y activa la identidad, `POST /v1/auth/email/verification` reenvía con respuesta uniforme y throttle, y la consola procesa `?verify=` y ofrece reenviar desde el login.
+- Correo saliente con OAuth2 (`XOAUTH2`) para Outlook y Microsoft 365: flujo de dispositivo `neoid-server email-oauth2`, refresh token cifrado en `email_settings`, renovación automática del access token, conexión y desconexión auditadas y ADR-0010.
 - ADR-0009: permisos por aplicación con scopes 1:1 y claim `permissions`.
 - Diseño de integración de NeoDNS con permisos de zonas, registros y administración.
 
 ### Fixed
+
+- SMTP usa STARTTLS en cualquier puerto distinto de 465; antes `lettre` intentaba TLS implícito y el envío por 587 fallaba con `InvalidContentType`.
+- La verificación de correo usaba un mailer de descarte en el estado, así que nunca se enviaba; ahora comparte el mailer configurado.
 
 - Los controles de formulario ya no desbordan su contenedor ni generan scroll horizontal.
 

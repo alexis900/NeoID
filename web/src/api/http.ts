@@ -230,6 +230,19 @@ export const httpClient: ApiClient = {
   async logout() {
     await request('/v1/auth/logout', { method: 'POST' });
   },
+  async verifyEmail(token) {
+    const response = await request('/v1/auth/email/verify', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    });
+    if (!response.ok) throw new Error('No se pudo verificar el correo');
+  },
+  async requestEmailVerification(email) {
+    await request('/v1/auth/email/verification', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  },
   async requestPasswordReset(email) {
     await request('/v1/auth/password-reset/request', {
       method: 'POST',

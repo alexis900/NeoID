@@ -12,9 +12,13 @@ getrandom.workspace = true
 lettre.workspace = true
 neoid-core.workspace = true
 neoid-identity.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 sqlx.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
+ureq.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 

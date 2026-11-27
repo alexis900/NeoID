@@ -13,6 +13,7 @@ Cada ADR registra una decisión con su contexto, alternativas y consecuencias. U
 | [0007](0007-deployment-topology.md) | Despliegue en un host con Compose | Aceptado |
 | [0008](0008-tenant-scope-location.md) | `TenantScope` vive con las membresías | Aceptado |
 | [0009](0009-application-permissions.md) | Permisos por aplicación | Aceptado |
+| [0010](0010-email-oauth2.md) | OAuth2 para el correo saliente | Aceptado |
 
 ## Convención
 

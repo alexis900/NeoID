@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::http::StatusCode;
-use neoid_core::config::EmailMode;
+use neoid_core::config::{EmailAuth, EmailMode};
 use neoid_email::EmailSettings;
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +19,8 @@ use crate::tenant::CurrentIdentity;
 pub struct EmailSettingsResponse {
     /// `smtp`, `file` or `discard`.
     pub mode: String,
+    /// `password` or `oauth2`.
+    pub auth: String,
     /// SMTP host.
     pub host: String,
     /// SMTP port.
@@ -31,6 +33,8 @@ pub struct EmailSettingsResponse {
     pub tls: bool,
     /// Whether a password is stored.
     pub password_configured: bool,
+    /// Whether an OAuth2 refresh token is stored.
+    pub oauth2_configured: bool,
 }
 
 /// Email settings update.
@@ -38,6 +42,9 @@ pub struct EmailSettingsResponse {
 pub struct EmailSettingsRequest {
     /// `smtp`, `file` or `discard`.
     pub mode: String,
+    /// `password` or `oauth2`; omitted keeps the current method.
+    #[serde(default)]
+    pub auth: Option<String>,
     /// SMTP host.
     #[serde(default)]
     pub host: String,
@@ -84,12 +91,14 @@ pub async fn read_email(
         Some(settings) => response(settings),
         None => EmailSettingsResponse {
             mode: "discard".to_owned(),
+            auth: "password".to_owned(),
             host: String::new(),
             port: 587,
             username: String::new(),
             from: String::new(),
             tls: true,
             password_configured: false,
+            oauth2_configured: false,
         },
     }))
 }
@@ -110,21 +119,42 @@ pub async fn update_email(
         "discard" => EmailMode::Discard,
         _ => return Err(ApiError::Validation("invalid email mode".to_owned())),
     };
+    let service = state
+        .email_settings()
+        .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("email service unavailable")))?;
+    let existing = service
+        .get()
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
+    let auth = match request.auth.as_deref() {
+        Some("password") => EmailAuth::Password,
+        Some("oauth2") => EmailAuth::OAuth2,
+        Some(_) => return Err(ApiError::Validation("invalid email auth".to_owned())),
+        None => existing
+            .as_ref()
+            .map_or(EmailAuth::Password, |settings| settings.auth),
+    };
+    let password_configured = !request.password.is_empty()
+        || existing
+            .as_ref()
+            .is_some_and(|settings| settings.password_configured);
+    let oauth2_configured = existing
+        .as_ref()
+        .is_some_and(|settings| settings.oauth2_configured);
     let settings = EmailSettings {
         mode,
+        auth,
         host: request.host.trim().to_owned(),
         port: request.port,
         username: request.username.trim().to_owned(),
         from: request.from.trim().to_owned(),
         tls: request.tls,
-        password_configured: !request.password.is_empty(),
+        password_configured,
+        oauth2_configured,
     };
     neoid_email::validate(&settings).map_err(ApiError::Validation)?;
-    let service = state
-        .email_settings()
-        .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("email service unavailable")))?;
     service
-        .update(&settings, Some(&request.password), identity.0)
+        .update(&settings, Some(&request.password), None, identity.0)
         .await
         .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
     let audit = neoid_audit::AuditService::new(state.pool().clone());
@@ -173,11 +203,51 @@ fn response(settings: EmailSettings) -> EmailSettingsResponse {
             EmailMode::Discard => "discard",
         }
         .to_owned(),
+        auth: match settings.auth {
+            EmailAuth::Password => "password",
+            EmailAuth::OAuth2 => "oauth2",
+        }
+        .to_owned(),
         host: settings.host,
         port: settings.port,
         username: settings.username,
         from: settings.from,
         tls: settings.tls,
         password_configured: settings.password_configured,
+        oauth2_configured: settings.oauth2_configured,
     }
+}
+
+/// Disconnects the OAuth2 account and returns to password authentication.
+#[utoipa::path(delete, path = "/v1/admin/email/oauth2", tag = "admin", responses((status = 204), (status = 401), (status = 403)))]
+pub async fn disconnect_oauth(
+    identity: CurrentIdentity,
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<StatusCode> {
+    require_admin(&state, identity).await?;
+    let service = state
+        .email_settings()
+        .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("email service unavailable")))?;
+    service
+        .disconnect_oauth2()
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
+    let audit = neoid_audit::AuditService::new(state.pool().clone());
+    let request_id = headers
+        .get(REQUEST_ID_HEADER)
+        .and_then(|value| value.to_str().ok());
+    if let Err(error) = audit
+        .record_allowed(
+            Some(identity.0),
+            None,
+            "admin.email.oauth2.disconnect",
+            Some("email_settings"),
+            request_id,
+        )
+        .await
+    {
+        tracing::error!(%error, "cannot record email oauth2 disconnection");
+    }
+    Ok(StatusCode::NO_CONTENT)
 }

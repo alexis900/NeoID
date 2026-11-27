@@ -34,6 +34,14 @@ pnpm --dir web build     # build estático
 pnpm --dir web test      # tests y axe
 ```
 
+El despliegue con el `Caddyfile` del repositorio sirve la consola en `/app/`, así que el build debe generar rutas bajo ese prefijo y usar el cliente HTTP real:
+
+```bash
+VITE_API_MODE=http VITE_BASE=/app/ pnpm --dir web build
+```
+
+Sin `VITE_BASE` los assets se referencian desde `/` y la consola queda en blanco al abrir `/app/`; sin `VITE_API_MODE=http` se usa el cliente en memoria y la consola no llama a la API.
+
 Hasta M3 la consola usa `web/src/api/mock.ts`; la autorización siempre se decide en el backend.
 
 ## Base de datos

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   AppShell,
@@ -125,17 +125,21 @@ export function LoginScreen({
   branding,
   onAuthenticated,
   onTheme,
+  initialResetToken,
 }: {
   client: ApiClient;
   branding: Branding;
   onAuthenticated: () => void;
   onTheme: (theme: 'light' | 'dark' | 'system') => void;
+  initialResetToken?: string | null;
 }) {
   const { t } = useI18n();
-  const [mode, setMode] = useState<'login' | 'reset'>('login');
+  const [mode, setMode] = useState<'login' | 'reset'>(
+    initialResetToken ? 'reset' : 'login',
+  );
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [token, setToken] = useState('');
+  const [token, setToken] = useState(initialResetToken ?? '');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -159,6 +163,24 @@ export function LoginScreen({
       }
     } catch {
       setError(t('No se pudo completar la operación. Revisa los datos e inténtalo de nuevo.'));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function resendVerification() {
+    setError(null);
+    setNotice(null);
+    if (email.trim() === '') {
+      setError(t('Escribe tu correo electrónico.'));
+      return;
+    }
+    setPending(true);
+    try {
+      await client.requestEmailVerification(email.trim());
+      setNotice(t('Si la cuenta existe y no está verificada, recibirás un correo.'));
+    } catch {
+      setError(t('No se pudo solicitar la verificación.'));
     } finally {
       setPending(false);
     }
@@ -221,7 +243,47 @@ export function LoginScreen({
         <Button variant="tertiary" onClick={() => setMode(mode === 'login' ? 'reset' : 'login')}>
           {mode === 'login' ? t('He olvidado mi contraseña') : t('Volver al inicio de sesión')}
         </Button>
+        {mode === 'login' ? (
+          <Button variant="tertiary" onClick={resendVerification}>
+            {t('Reenviar verificación de correo')}
+          </Button>
+        ) : null}
       </Stack>
+    </main>
+  );
+}
+
+function VerificationScreen({
+  status,
+  branding,
+  onContinue,
+}: {
+  status: 'pending' | 'done' | 'error';
+  branding: Branding;
+  onContinue: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <main id="neo-main" className="neo-auth">
+      <Brand
+        markSrc={branding.logoUrl ?? undefined}
+        productName={branding.productName}
+      />
+      <h1>{t('Verificar correo')}</h1>
+      {status === 'pending' ? <LoadingState label={t('Verificando correo')} /> : null}
+      {status === 'done' ? (
+        <Alert tone="success" title={t('Hecho')}>
+          {t('Correo verificado. Ya puedes iniciar sesión.')}
+        </Alert>
+      ) : null}
+      {status === 'error' ? (
+        <Alert tone="error" title={t('Error')}>
+          {t('El enlace no es válido o ha caducado.')}
+        </Alert>
+      ) : null}
+      {status === 'pending' ? null : (
+        <Button onClick={onContinue}>{t('Continuar')}</Button>
+      )}
     </main>
   );
 }
@@ -232,8 +294,7 @@ function InvitationAccept({
 }: {
   client: ApiClient;
   token: string;
-}) {
-  const { t } = useI18n();
+}) {  const { t } = useI18n();
   const { notify } = useToast();
   const [info, setInfo] = useState<{ organizationName: string; email: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -307,6 +368,20 @@ function Gate({
       ? null
       : new URLSearchParams(window.location.search).get('invite'),
   );
+  const [verifyToken, setVerifyToken] = useState(() =>
+    typeof window === 'undefined'
+      ? null
+      : new URLSearchParams(window.location.search).get('verify'),
+  );
+  const [resetToken, setResetToken] = useState(() =>
+    typeof window === 'undefined'
+      ? null
+      : new URLSearchParams(window.location.search).get('reset'),
+  );
+  const [verification, setVerification] = useState<'pending' | 'done' | 'error'>(
+    'pending',
+  );
+  const verificationStarted = useRef(false);
 
   useEffect(() => {
     if (!inviteToken || typeof window === 'undefined') return;
@@ -314,6 +389,26 @@ function Gate({
     url.searchParams.delete('invite');
     window.history.replaceState({}, '', url);
   }, [inviteToken]);
+
+  useEffect(() => {
+    if (!verifyToken || typeof window === 'undefined') return;
+    if (verificationStarted.current) return;
+    verificationStarted.current = true;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('verify');
+    window.history.replaceState({}, '', url);
+    client
+      .verifyEmail(verifyToken)
+      .then(() => setVerification('done'))
+      .catch(() => setVerification('error'));
+  }, [client, verifyToken]);
+
+  useEffect(() => {
+    if (!resetToken || typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('reset');
+    window.history.replaceState({}, '', url);
+  }, [resetToken]);
 
   useEffect(() => {
     let active = true;
@@ -332,6 +427,31 @@ function Gate({
       active = false;
     };
   }, [client]);
+
+  if (verifyToken) {
+    return (
+      <VerificationScreen
+        status={verification}
+        branding={branding}
+        onContinue={() => setVerifyToken(null)}
+      />
+    );
+  }
+
+  if (resetToken) {
+    return (
+      <LoginScreen
+        client={client}
+        branding={branding}
+        initialResetToken={resetToken}
+        onTheme={onTheme}
+        onAuthenticated={() => {
+          setResetToken(null);
+          client.currentSession().then(setSession).catch(() => setSession(null));
+        }}
+      />
+    );
+  }
 
   if (session === undefined) return <LoadingState label="Comprobando sesión" />;
 
