@@ -14,11 +14,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - ADR-0009: permisos por aplicación con scopes 1:1 y claim `permissions`.
 - Diseño de integración de NeoDNS con permisos de zonas, registros y administración.
 
+### Changed
+
+- El build de la imagen reutiliza el registro y `target/` de Cargo con cache mounts de BuildKit, así que un cambio de código ya no recompila todas las dependencias.
+
 ### Fixed
 
 - SMTP usa STARTTLS en cualquier puerto distinto de 465; antes `lettre` intentaba TLS implícito y el envío por 587 fallaba con `InvalidContentType`.
 - La verificación de correo usaba un mailer de descarte en el estado, así que nunca se enviaba; ahora comparte el mailer configurado.
-
 - Los controles de formulario ya no desbordan su contenedor ni generan scroll horizontal.
 
 ## [0.2.2] - 2026-11-26
