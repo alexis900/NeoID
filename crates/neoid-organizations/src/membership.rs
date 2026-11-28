@@ -11,6 +11,8 @@ use uuid::Uuid;
 
 /// Invitation lifetime.
 const INVITATION_TTL_DAYS: i32 = 7;
+/// Maximum invitations one actor can create per organization in an hour.
+const INVITATION_LIMIT_PER_HOUR: i64 = 10;
 
 /// Proof that an identity is an active member of an organization.
 ///
@@ -103,6 +105,15 @@ pub struct PendingInvitation {
     pub email: String,
 }
 
+/// Result of accepting an invitation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AcceptedInvitation {
+    /// Membership created or reactivated.
+    pub membership_id: Uuid,
+    /// Organization the membership belongs to.
+    pub organization_id: Uuid,
+}
+
 /// Membership failures.
 #[derive(Debug, thiserror::Error)]
 pub enum MembershipError {
@@ -128,6 +139,9 @@ pub enum MembershipError {
     /// from a missing organization.
     #[error("organization not found")]
     NotAMember,
+    /// The actor exceeded the invitation rate limit.
+    #[error("too many invitations")]
+    RateLimited,
     /// Secure randomness failed.
     #[error(transparent)]
     Token(#[from] token::TokenError),
@@ -175,6 +189,22 @@ impl MembershipService {
         let Some(organization) = organization else {
             return Err(MembershipError::OrganizationNotFound);
         };
+
+        if let Some(actor) = invited_by {
+            let recent: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM organization_invitations
+                  WHERE organization_id = $1
+                    AND invited_by = $2
+                    AND created_at > now() - interval '1 hour'",
+            )
+            .bind(organization_id)
+            .bind(actor)
+            .fetch_one(&self.pool)
+            .await?;
+            if recent >= INVITATION_LIMIT_PER_HOUR {
+                return Err(MembershipError::RateLimited);
+            }
+        }
 
         let invitation_id = Uuid::now_v7();
         let plaintext = PlainToken::generate()?;
@@ -253,7 +283,11 @@ impl MembershipService {
     }
 
     /// Accepts an invitation for an identity whose verified email matches.
-    pub async fn accept(&self, token: &str, identity_id: Uuid) -> Result<Uuid, MembershipError> {
+    pub async fn accept(
+        &self,
+        token: &str,
+        identity_id: Uuid,
+    ) -> Result<AcceptedInvitation, MembershipError> {
         let token_hash = token::hash(token);
         let mut transaction = self.pool.begin().await?;
 
@@ -338,7 +372,10 @@ impl MembershipService {
             .await?;
 
         transaction.commit().await?;
-        Ok(membership_id)
+        Ok(AcceptedInvitation {
+            membership_id,
+            organization_id,
+        })
     }
 
     /// Revokes a live invitation.

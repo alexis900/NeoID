@@ -2,13 +2,14 @@
 
 use axum::Json;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use neoid_identity::EmailAddress;
 use neoid_organizations::{MembershipError, TenantScope};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
+use crate::request_id::REQUEST_ID_HEADER;
 use crate::state::AppState;
 use crate::tenant::CurrentIdentity;
 
@@ -99,6 +100,7 @@ pub async fn invite_member(
     scope: TenantScope,
     identity: CurrentIdentity,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(request): Json<InviteRequest>,
 ) -> ApiResult<StatusCode> {
     let email = EmailAddress::parse(&request.email)
@@ -108,6 +110,14 @@ pub async fn invite_member(
         .invite(scope.organization_id(), &email, Some(identity.0))
         .await
         .map_err(membership_error)?;
+    record(
+        &state,
+        identity.0,
+        scope.organization_id(),
+        "org.member.invited",
+        &headers,
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -116,7 +126,9 @@ pub async fn invite_member(
     responses((status = 204), (status = 401), (status = 404)))]
 pub async fn revoke_invitation(
     scope: TenantScope,
+    identity: CurrentIdentity,
     State(state): State<AppState>,
+    headers: HeaderMap,
     axum::extract::Path(parameters): axum::extract::Path<
         std::collections::BTreeMap<String, String>,
     >,
@@ -130,7 +142,40 @@ pub async fn revoke_invitation(
         .revoke(scope.organization_id(), invitation_id)
         .await
         .map_err(membership_error)?;
+    record(
+        &state,
+        identity.0,
+        scope.organization_id(),
+        "org.invitation.revoked",
+        &headers,
+    )
+    .await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn record(
+    state: &AppState,
+    actor: Uuid,
+    organization_id: Uuid,
+    action: &str,
+    headers: &HeaderMap,
+) {
+    let audit = neoid_audit::AuditService::new(state.pool().clone());
+    let request_id = headers
+        .get(REQUEST_ID_HEADER)
+        .and_then(|value| value.to_str().ok());
+    if let Err(error) = audit
+        .record_allowed(
+            Some(actor),
+            Some(organization_id),
+            action,
+            Some("invitation"),
+            request_id,
+        )
+        .await
+    {
+        tracing::error!(%error, action, "cannot record invitation event");
+    }
 }
 
 fn membership_error(error: MembershipError) -> ApiError {
@@ -144,6 +189,7 @@ fn membership_error(error: MembershipError) -> ApiError {
         MembershipError::InvalidInvitation | MembershipError::EmailMismatch => {
             ApiError::Validation("invalid invitation".to_owned())
         }
+        MembershipError::RateLimited => ApiError::TooMany(3600),
         other => ApiError::Internal(anyhow::Error::new(other)),
     }
 }

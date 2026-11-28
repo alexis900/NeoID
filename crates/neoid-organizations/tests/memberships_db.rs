@@ -359,3 +359,31 @@ async fn scoped_queries_do_not_cross_tenants() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].email, other_invitation.original());
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn invitation_creation_is_rate_limited_per_actor() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let mailer = Arc::new(CapturingMailer::default());
+    let memberships = MembershipService::new(pool.clone(), mailer);
+    let (identity_id, _) = verified_identity(&pool).await;
+    let organization_id = organization(&organizations).await;
+
+    for index in 0..10 {
+        let email = EmailAddress::parse(&format!("limit-{index}-{}@example.com", Uuid::now_v7()))
+            .expect("email");
+        memberships
+            .invite(organization_id, &email, Some(identity_id))
+            .await
+            .expect("invite");
+    }
+
+    let email =
+        EmailAddress::parse(&format!("limit-{}@example.com", Uuid::now_v7())).expect("email");
+    let error = memberships
+        .invite(organization_id, &email, Some(identity_id))
+        .await
+        .expect_err("rate limited");
+    assert!(matches!(error, MembershipError::RateLimited), "{error}");
+}
