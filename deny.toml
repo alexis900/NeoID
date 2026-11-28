@@ -7,6 +7,9 @@ targets = [
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2023-0071", reason = "Marvin affects RSA decryption; the OIDC PoC only signs and verifies tokens and neoid-oidc is not part of the server binary. Revisit before M6 ships an OP endpoint." },
+]
 
 [licenses]
 version = 2
