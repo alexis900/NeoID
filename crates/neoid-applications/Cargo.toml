@@ -7,5 +7,14 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[dependencies]
+neoid-audit.workspace = true
+neoid-identity.workspace = true
+sqlx.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+url.workspace = true
+uuid.workspace = true
+
 [lints]
 workspace = true

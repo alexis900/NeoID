@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "xtask"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.90"
 license = "Apache-2.0"
@@ -26,12 +26,14 @@ rsa = "0.9"
 sha1 = "0.10"
 neoid-admin = { path = "crates/neoid-admin" }
 neoid-api = { path = "crates/neoid-api" }
+neoid-applications = { path = "crates/neoid-applications" }
 neoid-audit = { path = "crates/neoid-audit" }
 neoid-authn = { path = "crates/neoid-authn" }
 neoid-authz = { path = "crates/neoid-authz" }
 neoid-core = { path = "crates/neoid-core" }
 neoid-email = { path = "crates/neoid-email" }
 neoid-identity = { path = "crates/neoid-identity" }
+neoid-oidc = { path = "crates/neoid-oidc" }
 neoid-organizations = { path = "crates/neoid-organizations" }
 neoid-settings = { path = "crates/neoid-settings" }
 serde = { version = "1", features = ["derive"] }
@@ -46,6 +48,7 @@ sqlx = { version = "0.8", default-features = false, features = [
     "migrate",
     "macros",
     "uuid",
+    "json",
 ] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "net"] }

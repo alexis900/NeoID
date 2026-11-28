@@ -12,7 +12,7 @@ use utoipa::OpenApi;
         title = "NeoID API",
         description = "Identity and access for the Neo ecosystem. Every error is RFC 9457 application/problem+json.",
         version = env!("CARGO_PKG_VERSION"),
-        license(name = "Proprietary")
+        license(name = "Apache-2.0", url = "https://www.apache.org/licenses/LICENSE-2.0")
     ),
     paths(
         crate::routes::health,
@@ -79,7 +79,22 @@ use utoipa::OpenApi;
         crate::admin::set_status,
         crate::admin::update_profile,
         crate::admin::remove_user,
-        crate::admin::move_user
+        crate::admin::move_user,
+        crate::applications::list,
+        crate::applications::create,
+        crate::applications::get,
+        crate::applications::update,
+        crate::applications::list_clients,
+        crate::applications::create_client,
+        crate::oidc::discovery,
+        crate::oidc::jwks,
+        crate::oidc::authorize,
+        crate::oidc::consent_info,
+        crate::oidc::consent_decision,
+        crate::oidc::token,
+        crate::oidc::userinfo,
+        crate::oidc::revoke,
+        crate::oidc::logout
     ),
     components(schemas(
         crate::problem::ProblemDetails,
@@ -125,7 +140,14 @@ use utoipa::OpenApi;
         crate::admin::StatusRequest,
         crate::admin::ProfileRequest,
         crate::admin::MoveRequest,
-        crate::admin::OrganizationOption
+        crate::admin::OrganizationOption,
+        crate::applications::ApplicationResponse,
+        crate::applications::NewApplicationRequest,
+        crate::applications::UpdateApplicationRequest,
+        crate::applications::ClientResponse,
+        crate::applications::NewClientRequest,
+        crate::oidc::ConsentDecision,
+        crate::oidc::ConsentResponse
     )),
     tags(
         (name = "operations", description = "Liveness, readiness and metrics")

@@ -86,14 +86,14 @@ A escala multi-instancia, los contadores viven en PostgreSQL (`throttle_entries`
 | Refresh | Opaco 256 bits | 30 días | Familia completa |
 | Code | Opaco 256 bits | 60 s | Un solo uso |
 
-- `aud` obligatorio y validado por el recurso.
+- `aud` obligatorio y validado por el recurso; en este perfil coincide con el `client_id` de la aplicación.
 - `jti` único en access tokens.
-- Rotación de refresh en cada uso; reutilización revoca la familia.
+- Rotación de refresh en cada uso; reutilización revoca la familia, la sesión y el acceso derivado.
 - Tokens nunca en URLs, logs ni referrer.
 
 ## Clientes OAuth
 
-- Secretos de 256 bits, mostrados una vez, hash SHA-256 con pepper y comparación constante.
+- Secretos de 256 bits, mostrados una vez, hash SHA-256 y comparación constante.
 - Clientes públicos sin secreto y PKCE obligatorio.
 - PKCE S256 obligatorio para todos los clientes.
 - Redirect URIs exactas, HTTPS salvo loopback, sin fragmentos ni comodines.

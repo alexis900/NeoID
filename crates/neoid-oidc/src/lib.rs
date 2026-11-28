@@ -1,9 +1,11 @@
-//! Minimal OIDC/OAuth proof of concept for M5.
-//!
-//! It validates the protocol invariants that D2/D3 depend on: authorization
-//! code single use, PKCE S256, nonce binding, RS256 `at+jwt` access tokens and
-//! discovery/JWKS metadata. The HTTP authorization server and conformance
-//! harness belong to M6.
+//! OIDC and OAuth 2.0 provider endpoints, tokens and protocol state.
+
+pub mod server;
+
+pub use server::{
+    AuthorizeInput, AuthorizeOutcome, ConsentInfo, OidcService, OrganizationChoice, ServerError,
+    TokenRequest, TokenResponse, UserInfo,
+};
 
 use std::collections::HashMap;
 use std::sync::Mutex;

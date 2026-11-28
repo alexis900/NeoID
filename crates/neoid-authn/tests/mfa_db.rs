@@ -304,7 +304,7 @@ async fn disabling_requires_password_and_step_up() {
     let challenge = challenge_of(login);
     let token = fixture
         .auth
-        .verify_mfa(&challenge, &code_for(&secret, 1), None)
+        .verify_mfa(&challenge, &code_for(&secret, 0), None)
         .await
         .expect("second factor");
     let session = fixture.auth.session(token.expose()).await.expect("session");

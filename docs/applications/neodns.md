@@ -1,6 +1,6 @@
 # NeoDNS
 
-- **Estado:** Diseño — implementación pendiente de M5/M6
+- **Estado:** Diseño — NeoID ofrece el flujo OIDC desde M6; el registro concreto de NeoDNS queda pendiente
 - **Aplicación:** `neodns`
 - **Organización:** `homelab`
 - **Issue:** [#72](https://github.com/alexis900/NeoID/issues/72)
@@ -96,6 +96,7 @@ El claim `permissions` solo contiene claves de NeoDNS. No incluye permisos de or
 - [ ] Migración con `application_permissions`, scopes y seed de NeoDNS.
 - [ ] Roles `neodns-viewer`, `neodns-editor` y `neodns-admin` con sus permisos.
 - [ ] Cliente OAuth con redirect URIs exactas y scopes permitidos.
-- [ ] Endpoint o flujo que emite `permissions` cuando se solicita `neoid.permissions`.
-- [ ] Tests cross-tenant: un miembro de otra organización no obtiene permisos de NeoDNS.
+- [x] Endpoint o flujo que emite `permissions` cuando se solicita `neoid.permissions` (M6).
+- [x] Tests cross-tenant: una identidad de otra organización no puede autorizar la aplicación (M6).
+- [ ] Registro concreto de NeoDNS con sus URIs y cliente.
 - [ ] Auditoría de creación de aplicación, concesión de roles y denegaciones.

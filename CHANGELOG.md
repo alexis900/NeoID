@@ -6,12 +6,27 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-28
+
+### Added
+
+- Aplicaciones por organización, permisos con namespace propio, políticas de acceso por membresía, grupos o roles, y clientes OAuth públicos o confidenciales con redirect URIs exactas.
+- Migración `0020_applications_oidc.sql` con aplicaciones, scopes, clientes, consentimientos, códigos, familias de refresh, denylist de acceso y claves de firma.
+- Proveedor OpenID Connect/OAuth 2.0 en `/oauth2/*` con Authorization Code + PKCE S256, `state` y `nonce` obligatorios, consentimiento, selección de organización, discovery, JWKS y claves RS256 persistidas cifradas con la master key.
+- ID token y access token RS256, refresh rotation con detección de reutilización, UserInfo, revocación ligada al cliente y logout con revocación de familia y sesión.
+- Scopes `openid`, `profile`, `email`, `offline_access`, `neoid.roles` y `neoid.permissions`; cada permiso de aplicación se expone como scope 1:1 y viaja en el claim `permissions`.
+- Endpoints de administración de aplicaciones y clientes en `/v1/organizations/{id}/applications`, con contrato OpenAPI.
+- Consola de consentimiento, selección de organización y administración de aplicaciones y clientes.
+- Arnés de conformidad en `crates/neoid-api/tests/oidc_api.rs`, con validación del ID token mediante `openidconnect` 4.1, dos aplicaciones, casos negativos y cross-tenant.
+
 ### Changed
 
 - Licencia del repositorio fijada como Apache-2.0 (D13, [ADR-0012](docs/adr/0012-apache-2.0-license.md)).
 - ADR-0014 documenta la excepción de CSP para estilos inline; ADR-0015 aplaza la cadena de hashes de auditoría a M7.
 - ADR-0016 sustituye ADR-0013: el throttle pasa a PostgreSQL y deja de ser una limitación de 0.x.
 - `NEOID_ADMIN_IDENTITIES` se documenta como bootstrap; la revocación se hace por la API de administración.
+- La consola de login retoma la petición OIDC mediante `continue` y las pantallas de consentimiento y organización.
+- Versión 0.5.0 (M6 — Aplicaciones y OIDC/OAuth).
 
 ### Security
 
@@ -20,8 +35,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Las organizaciones suspendidas o archivadas no se resuelven, no aparecen en el listado y no aceptan invitaciones.
 - El throttle persiste en PostgreSQL (`throttle_entries`, claves SHA-256 de cuenta e IP); dos instancias comparten el estado y los bloqueos sobreviven a reinicios (ADR-0016).
 - TLS obligatorio para SMTP en producción.
-- `cleanup` purga sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días) y entradas de throttle (1 día), además de los tokens de email.
+- `cleanup` purga sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días), entradas de throttle (1 día) y estado OIDC caducado (authorization requests, familias de refresh y revocaciones de acceso), además de los tokens de email.
 - La consola pide step-up antes de las mutaciones de administración y reintenta la acción.
+- La reutilización de refresh revoca familia, sesión y aceptación posterior del access token; UserInfo exige sesión viva.
+- La revocación de tokens exige autenticación del cliente propietario; redirects no registradas nunca reciben errores redirigidos.
 
 ## [0.4.0] - 2026-11-28
 

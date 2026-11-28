@@ -96,7 +96,7 @@ export function AdminSettings({
       } catch (cause) {
         notify({
           title: t('No se pudo guardar'),
-          description: cause instanceof Error ? cause.message : t('Revisa los valores'),
+          description: cause instanceof Error ? t(cause.message) : t('Revisa los valores'),
           tone: 'error',
         });
       } finally {

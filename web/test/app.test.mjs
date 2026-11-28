@@ -16,6 +16,9 @@ let MembersSection;
 let MfaSettings;
 let GroupsSection;
 let RolesSection;
+let ApplicationsSection;
+let ConsentScreen;
+let OrganizationChoiceScreen;
 let ToastProvider;
 let mockClient;
 
@@ -32,6 +35,9 @@ before(async () => {
   ({ MfaSettings } = await server.ssrLoadModule('./src/account/MfaSettings.tsx'));
   ({ GroupsSection } = await server.ssrLoadModule('./src/organizations/Groups.tsx'));
   ({ RolesSection } = await server.ssrLoadModule('./src/organizations/Roles.tsx'));
+  ({ ApplicationsSection } = await server.ssrLoadModule('./src/organizations/Applications.tsx'));
+  ({ ConsentScreen } = await server.ssrLoadModule('./src/auth/ConsentScreen.tsx'));
+  ({ OrganizationChoiceScreen } = await server.ssrLoadModule('./src/auth/OrganizationChoiceScreen.tsx'));
   ({ ToastProvider } = await server.ssrLoadModule('@neoui/react'));
   ({ mockClient } = await server.ssrLoadModule('./src/api/mock.ts'));
 });
@@ -162,6 +168,40 @@ describe('authorization screens', () => {
     );
     assert.match(roles, /Roles/);
     assert.match(roles, /Cargando roles/);
+
+    const applications = renderToStaticMarkup(
+      React.createElement(
+        ToastProvider,
+        { regionLabel: 'Notificaciones', closeLabel: 'Cerrar' },
+        React.createElement(ApplicationsSection, {
+          client: mockClient,
+          organizationId: 'org-acme',
+          permissions: [],
+        }),
+      ),
+    );
+    assert.match(applications, /Aplicaciones/);
+    assert.match(applications, /Cargando aplicaciones/);
+  });
+});
+
+describe('oidc screens', () => {
+  it('renders consent and organization selection', () => {
+    const consent = renderToStaticMarkup(
+      React.createElement(ConsentScreen, {
+        client: mockClient,
+        requestId: 'request-1',
+      }),
+    );
+    assert.match(consent, /Cargando autorización/);
+
+    const organization = renderToStaticMarkup(
+      React.createElement(OrganizationChoiceScreen, {
+        client: mockClient,
+        continueUrl: '/oauth2/authorize?client_id=demo',
+      }),
+    );
+    assert.match(organization, /Cargando organizaciones/);
   });
 });
 

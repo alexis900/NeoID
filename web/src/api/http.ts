@@ -15,6 +15,9 @@ import type {
   Permission,
   Role,
   OrganizationOption,
+  ConsentInfo,
+  Application,
+  OAuthClient,
 } from './types.js';
 
 function readCookie(name: string): string | null {
@@ -553,7 +556,127 @@ export const httpClient: ApiClient = {
     );
     if (!response.ok) throw new Error('No se pudo revocar');
   },
+  async consentInfo(requestId) {
+    const body = await json<{
+      client_name: string;
+      organization_name: string;
+      scopes: string[];
+    }>(`/v1/oauth/consent/${encodeURIComponent(requestId)}`);
+    return {
+      clientName: body.client_name,
+      organizationName: body.organization_name,
+      scopes: body.scopes,
+    } satisfies ConsentInfo;
+  },
+  async consentDecision(requestId, allow) {
+    const body = await json<{ redirect: string }>(
+      `/v1/oauth/consent/${encodeURIComponent(requestId)}`,
+      { method: 'POST', body: JSON.stringify({ allow }) },
+    );
+    return body.redirect;
+  },
+  async listApplications(organizationId) {
+    return mapApplications(
+      await json<Array<Record<string, unknown>>>(
+        `/v1/organizations/${organizationId}/applications`,
+      ),
+    );
+  },
+  async createApplication(organizationId, input) {
+    return mapApplication(
+      await json<Record<string, unknown>>(
+        `/v1/organizations/${organizationId}/applications`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            slug: input.slug,
+            name: input.name,
+            description: input.description,
+            access_policy: input.accessPolicy,
+            permissions: input.permissions,
+            allowed_groups: input.allowedGroups,
+            allowed_roles: input.allowedRoles,
+          }),
+        },
+      ),
+    );
+  },
+  async updateApplication(organizationId, applicationId, input) {
+    return mapApplication(
+      await json<Record<string, unknown>>(
+        `/v1/organizations/${organizationId}/applications/${applicationId}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            name: input.name,
+            description: input.description,
+            access_policy: input.accessPolicy,
+            allowed_groups: input.allowedGroups,
+            allowed_roles: input.allowedRoles,
+          }),
+        },
+      ),
+    );
+  },
+  async listClients(organizationId, applicationId) {
+    return mapClients(
+      await json<Array<Record<string, unknown>>>(
+        `/v1/organizations/${organizationId}/applications/${applicationId}/clients`,
+      ),
+    );
+  },
+  async createClient(organizationId, applicationId, input) {
+    return mapClient(
+      await json<Record<string, unknown>>(
+        `/v1/organizations/${organizationId}/applications/${applicationId}/clients`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            client_id: input.clientId,
+            client_type: input.clientType,
+            redirect_uris: input.redirectUris,
+            post_logout_uris: input.postLogoutUris,
+            allowed_scopes: input.allowedScopes,
+            require_pkce: input.requirePkce,
+          }),
+        },
+      ),
+    );
+  },
 };
+
+function mapApplication(body: Record<string, unknown>): Application {
+  return {
+    id: String(body.id),
+    slug: String(body.slug),
+    name: String(body.name),
+    description: String(body.description),
+    status: String(body.status),
+    accessPolicy: String(body.access_policy),
+    permissions: (body.permissions as string[]) ?? [],
+  };
+}
+
+function mapApplications(body: Array<Record<string, unknown>>): Application[] {
+  return body.map(mapApplication);
+}
+
+function mapClient(body: Record<string, unknown>): OAuthClient {
+  return {
+    id: String(body.id),
+    clientId: String(body.client_id),
+    clientType: body.client_type as OAuthClient['clientType'],
+    redirectUris: (body.redirect_uris as string[]) ?? [],
+    postLogoutUris: (body.post_logout_uris as string[]) ?? [],
+    allowedScopes: (body.allowed_scopes as string[]) ?? [],
+    requirePkce: Boolean(body.require_pkce),
+    secret: body.secret ? String(body.secret) : undefined,
+  };
+}
+
+function mapClients(body: Array<Record<string, unknown>>): OAuthClient[] {
+  return body.map(mapClient);
+}
 
 function mapRole(body: Record<string, unknown>): Role {
   return {

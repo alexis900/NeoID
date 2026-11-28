@@ -262,4 +262,64 @@ export const mockClient: ApiClient = {
       (invitation) => invitation.id !== invitationId,
     );
   },
+  async consentInfo() {
+    return {
+      clientName: 'NeoDNS',
+      organizationName: 'Acme Labs',
+      scopes: ['openid', 'profile', 'email', 'neoid.permissions', 'neodns.zone.read'],
+    };
+  },
+  async consentDecision() {
+    return 'https://neodns.example.test/oauth2/callback?code=demo';
+  },
+  async listApplications() {
+    return [
+      {
+        id: 'app-1',
+        slug: 'neodns',
+        name: 'NeoDNS',
+        description: 'Zonas DNS del homelab',
+        status: 'active',
+        accessPolicy: 'roles',
+        permissions: ['neodns.zone.read', 'neodns.record.read'],
+      },
+    ];
+  },
+  async createApplication(_organizationId, input) {
+    return {
+      id: `app-${Date.now()}`,
+      slug: input.slug,
+      name: input.name,
+      description: input.description,
+      status: 'active',
+      accessPolicy: input.accessPolicy,
+      permissions: input.permissions,
+    };
+  },
+  async updateApplication(_organizationId, applicationId, input) {
+    return {
+      id: applicationId,
+      slug: 'demo',
+      name: input.name,
+      description: input.description,
+      status: 'active',
+      accessPolicy: input.accessPolicy,
+      permissions: [],
+    };
+  },
+  async listClients() {
+    return [];
+  },
+  async createClient(_organizationId, _applicationId, input) {
+    return {
+      id: `client-${Date.now()}`,
+      clientId: input.clientId,
+      clientType: input.clientType,
+      redirectUris: input.redirectUris,
+      postLogoutUris: input.postLogoutUris,
+      allowedScopes: input.allowedScopes,
+      requirePkce: input.requirePkce,
+      secret: input.clientType === 'confidential' ? 'demo-secret' : undefined,
+    };
+  },
 };

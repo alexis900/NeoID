@@ -3,7 +3,10 @@ import { LoadingState } from '@neoui/react';
 import { LoginScreen } from './LoginScreen.js';
 import { VerificationScreen } from './VerificationScreen.js';
 import { InvitationAccept } from './InvitationAccept.js';
+import { ConsentScreen } from './ConsentScreen.js';
+import { OrganizationChoiceScreen } from './OrganizationChoiceScreen.js';
 import { Shell } from '../layout/Shell.js';
+import { useI18n } from '../i18n.js';
 import type { ApiClient, AuthSession, Branding } from '../api/types.js';
 
 function hashParam(name: string): string | null {
@@ -11,6 +14,16 @@ function hashParam(name: string): string | null {
   const hash = window.location.hash.replace(/^#/, '');
   if (!hash) return null;
   return new URLSearchParams(hash).get(name);
+}
+
+function searchParam(name: string): string | null {
+  if (typeof window === 'undefined') return null;
+  return new URLSearchParams(window.location.search).get(name);
+}
+
+function safeContinue(value: string | null): string | null {
+  if (!value || !value.startsWith('/') || value.startsWith('//')) return null;
+  return value;
 }
 
 function clearFragment() {
@@ -35,6 +48,7 @@ export function Gate({
   onLocale: (locale: string) => void;
   theme: 'light' | 'dark' | 'system';
 }) {
+  const { t } = useI18n();
   const [session, setSession] = useState<AuthSession | null | undefined>(undefined);
   const [inviteToken] = useState(() => hashParam('invite'));
   const [verifyToken, setVerifyToken] = useState(() => hashParam('verify'));
@@ -42,7 +56,19 @@ export function Gate({
   const [verification, setVerification] = useState<'pending' | 'done' | 'error'>(
     'pending',
   );
+  const [consentId] = useState(() => searchParam('consent'));
+  const [continueUrl] = useState(() =>
+    safeContinue(searchParam('continue')),
+  );
+  const [organizationRequired] = useState(
+    () => searchParam('organization_required') === '1',
+  );
   const verificationStarted = useRef(false);
+
+  useEffect(() => {
+    if (!session || !continueUrl || consentId || organizationRequired) return;
+    window.location.assign(continueUrl);
+  }, [session, continueUrl, consentId, organizationRequired]);
 
   useEffect(() => {
     if (!inviteToken) return;
@@ -108,7 +134,7 @@ export function Gate({
     );
   }
 
-  if (session === undefined) return <LoadingState label="Comprobando sesión" />;
+  if (session === undefined) return <LoadingState label={t('Comprobando sesión')} />;
 
   if (session === null) {
     return (
@@ -125,6 +151,15 @@ export function Gate({
   if (inviteToken) {
     return <InvitationAccept client={client} token={inviteToken} />;
   }
+  if (organizationRequired && continueUrl) {
+    return (
+      <OrganizationChoiceScreen client={client} continueUrl={continueUrl} />
+    );
+  }
+  if (consentId) {
+    return <ConsentScreen client={client} requestId={consentId} />;
+  }
+  if (continueUrl) return <LoadingState label={t('Continuando')} />;
 
   return (
     <Shell

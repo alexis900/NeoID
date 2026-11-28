@@ -10,13 +10,16 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+base64.workspace = true
 neoid-admin.workspace = true
+neoid-applications.workspace = true
 neoid-audit.workspace = true
 neoid-authn.workspace = true
 neoid-authz.workspace = true
 neoid-core.workspace = true
 neoid-email.workspace = true
 neoid-identity.workspace = true
+neoid-oidc.workspace = true
 neoid-organizations.workspace = true
 neoid-settings.workspace = true
 serde.workspace = true
@@ -28,11 +31,14 @@ tokio.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 utoipa.workspace = true
+url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 data-encoding.workspace = true
 http-body-util = "0.1"
+jsonwebtoken.workspace = true
+openidconnect = { version = "4.1", default-features = false }
 tower.workspace = true
 
 [lints]

@@ -7,8 +7,6 @@ use neoid_organizations::Slug;
 use sqlx::{PgPool, Row as _};
 use uuid::Uuid;
 
-use crate::catalog::is_known;
-
 /// A role of an organization or the platform.
 #[derive(Debug, Clone)]
 pub struct Role {
@@ -134,6 +132,52 @@ impl AuthorizationService {
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().collect())
+    }
+
+    /// Effective role keys and group slugs of an identity inside an organization.
+    ///
+    /// Role keys come from direct assignments and from roles granted to the
+    /// memberships through groups. Both lists are sorted and free of duplicates.
+    pub async fn role_and_group_context(
+        &self,
+        identity_id: Uuid,
+        organization_id: Uuid,
+    ) -> Result<(Vec<String>, Vec<String>), AuthzError> {
+        let roles: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT r.key
+               FROM memberships m
+               JOIN (
+                   SELECT membership_id, role_id FROM membership_roles
+                   UNION
+                   SELECT gm.membership_id, gr.role_id
+                     FROM group_members gm
+                     JOIN group_roles gr ON gr.group_id = gm.group_id
+               ) assigned ON assigned.membership_id = m.id
+               JOIN roles r ON r.id = assigned.role_id
+              WHERE m.identity_id = $1
+                AND m.organization_id = $2
+                AND m.status = 'active'
+              ORDER BY r.key",
+        )
+        .bind(identity_id)
+        .bind(organization_id)
+        .fetch_all(&self.pool)
+        .await?;
+        let groups: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT g.slug
+               FROM memberships m
+               JOIN group_members gm ON gm.membership_id = m.id
+               JOIN groups g ON g.id = gm.group_id
+              WHERE m.identity_id = $1
+                AND m.organization_id = $2
+                AND m.status = 'active'
+              ORDER BY g.slug",
+        )
+        .bind(identity_id)
+        .bind(organization_id)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok((roles, groups))
     }
 
     /// Ensures the identity is an active member and holds the permission.
@@ -561,7 +605,12 @@ impl AuthorizationService {
         permissions: &[String],
     ) -> Result<(), AuthzError> {
         for permission in permissions {
-            if !is_known(permission) {
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM permissions WHERE key = $1)")
+                    .bind(permission)
+                    .fetch_one(&self.pool)
+                    .await?;
+            if !exists {
                 return Err(AuthzError::Validation("unknown permission"));
             }
             if permission.starts_with("platform.") {

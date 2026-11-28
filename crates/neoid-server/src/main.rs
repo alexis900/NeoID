@@ -70,7 +70,10 @@ async fn serve() -> Result<()> {
         .with_trusted_proxies(config.security.trusted_proxies.clone())
         .with_issuer_origin(config.issuer.origin().ascii_serialization())
         .with_master_key(config.security.master_key.expose(), "NeoID")
-        .with_admin_identities(config.admin.identity_ids.clone());
+        .with_admin_identities(config.admin.identity_ids.clone())
+        .with_oidc_configured(config.issuer.as_ref(), config.security.master_key.expose())
+        .await
+        .context("cannot initialize the OIDC signing key")?;
 
     state
         .admin()
@@ -198,12 +201,42 @@ async fn cleanup() -> Result<()> {
         "DELETE FROM throttle_entries WHERE updated_at < now() - interval '1 day'",
     )
     .await?;
+    let authorization_requests = purge(
+        &pool,
+        "old authorization requests",
+        "DELETE FROM authorization_requests
+          WHERE expires_at < now() - interval '1 day'
+             OR (completed_at IS NOT NULL AND completed_at < now() - interval '1 day')",
+    )
+    .await?;
+    let refresh_families = purge(
+        &pool,
+        "old refresh token families",
+        "DELETE FROM refresh_token_families f
+          WHERE (f.revoked_at IS NOT NULL AND f.revoked_at < now() - interval '7 days')
+             OR NOT EXISTS (
+                 SELECT 1 FROM refresh_tokens rt
+                  WHERE rt.family_id = f.id
+                    AND rt.expires_at > now() - interval '7 days'
+             )",
+    )
+    .await?;
+    let access_token_revocations = purge(
+        &pool,
+        "expired access token revocations",
+        "DELETE FROM access_token_revocations
+          WHERE expires_at < now() - interval '7 days'",
+    )
+    .await?;
     tracing::info!(
         email_tokens,
         sessions,
         challenges,
         invitations,
         throttle,
+        authorization_requests,
+        refresh_families,
+        access_token_revocations,
         "cleanup finished"
     );
     Ok(())

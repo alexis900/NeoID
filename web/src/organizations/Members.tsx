@@ -27,9 +27,9 @@ export function InvitationsSection({
   onRevoke: (invitation: Invitation) => void;
 }) {
   const { t } = useI18n();
-  if (invitations === null) return <LoadingState label="Cargando invitaciones" />;
+  if (invitations === null) return <LoadingState label={t('Cargando invitaciones')} />;
   if (invitations.length === 0) {
-    return <p>No hay invitaciones pendientes.</p>;
+    return <p>{t('No hay invitaciones pendientes.')}</p>;
   }
   const columns: TableColumn<Invitation>[] = [
     { key: 'email', header: t('Correo') },
@@ -38,7 +38,7 @@ export function InvitationsSection({
       header: t('Acciones'),
       render: (invitation) => (
         <Button variant="tertiary" size="sm" onClick={() => onRevoke(invitation)}>
-          Revocar
+          {t('Revocar')}
         </Button>
       ),
     },
@@ -70,10 +70,10 @@ export function MembersSection({
         <Badge tone={statusTone[member.status]}>{t(statusLabel[member.status])}</Badge>
       ) },
   ];
-  if (error) return <Alert tone="error" title="No se pudieron cargar los miembros">{error}</Alert>;
-  if (loading || members === null) return <LoadingState label="Cargando miembros" />;
+  if (error) return <Alert tone="error" title={t('No se pudieron cargar los miembros')}>{error}</Alert>;
+  if (loading || members === null) return <LoadingState label={t('Cargando miembros')} />;
   if (members.length === 0) {
-    return <EmptyState title="Sin miembros" description="Invita a la primera persona de esta organización." />;
+    return <EmptyState title={t('Sin miembros')} description={t('Invita a la primera persona de esta organización.')} />;
   }
-  return <Table rows={members} columns={columns} getRowId={(member) => member.membershipId} caption="Miembros" />;
+  return <Table rows={members} columns={columns} getRowId={(member) => member.membershipId} caption={t('Miembros')} />;
 }
