@@ -5,10 +5,9 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::Extension;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt as _;
-use neoid_api::{AppState, CurrentIdentity, router};
+use neoid_api::{AppState, router};
 use neoid_identity::{EmailAddress, IdentityService, Mailer, MailerError, Registration};
 use neoid_organizations::{
     MembershipError, MembershipService, NewOrganization, OrganizationPolicy, OrganizationService,
@@ -50,6 +49,36 @@ async fn organization(service: &OrganizationService) -> Uuid {
         .id
 }
 
+async fn grant(pool: &PgPool, organization_id: Uuid, membership_id: Uuid, key: &str) {
+    sqlx::query(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+         SELECT $1, $2, id FROM roles WHERE organization_id = $1 AND key = $3",
+    )
+    .bind(organization_id)
+    .bind(membership_id)
+    .bind(key)
+    .execute(pool)
+    .await
+    .expect("grant");
+}
+
+async fn session(pool: &PgPool, identity_id: Uuid) -> String {
+    let token = format!("session-{}", Uuid::now_v7());
+    let hash = neoid_identity::token::hash(&token);
+    sqlx::query(
+        "INSERT INTO sessions
+            (id, identity_id, token_hash, idle_expires_at, absolute_expires_at)
+         VALUES ($1, $2, $3, now() + interval '1 hour', now() + interval '2 hours')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(identity_id)
+    .bind(hash.as_slice())
+    .execute(pool)
+    .await
+    .expect("session");
+    format!("neoid_session={token}")
+}
+
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
 #[allow(clippy::too_many_lines)]
@@ -70,27 +99,36 @@ async fn members_and_invitations_are_scoped_to_the_tenant() {
         .execute(&pool)
         .await
         .expect("verify");
+    sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("activate");
 
     let first = organization(&organizations).await;
     let second = organization(&organizations).await;
+    let membership_id = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO memberships (id, organization_id, identity_id, status, joined_at)
          VALUES ($1, $2, $3, 'active', now())",
     )
-    .bind(Uuid::now_v7())
+    .bind(membership_id)
     .bind(first)
     .bind(identity_id)
     .execute(&pool)
     .await
     .expect("membership");
+    grant(&pool, first, membership_id, "owner").await;
+    let cookie = session(&pool, identity_id).await;
 
     let state = AppState::new(pool.clone(), false);
-    let app = router(state).layer(Extension(CurrentIdentity(identity_id)));
+    let app = router(state);
 
     let response = app
         .clone()
         .oneshot(
             Request::get(format!("/v1/organizations/{first}/members"))
+                .header(header::COOKIE, cookie.clone())
                 .body(Body::empty())
                 .expect("request"),
         )
@@ -111,6 +149,7 @@ async fn members_and_invitations_are_scoped_to_the_tenant() {
         .clone()
         .oneshot(
             Request::get(format!("/v1/organizations/{second}/members"))
+                .header(header::COOKIE, cookie.clone())
                 .header("x-request-id", "req-members-denied")
                 .body(Body::empty())
                 .expect("request"),
@@ -135,6 +174,7 @@ async fn members_and_invitations_are_scoped_to_the_tenant() {
         .clone()
         .oneshot(
             Request::post(format!("/v1/organizations/{first}/invitations"))
+                .header(header::COOKIE, cookie.clone())
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
                     serde_json::json!({ "email": invited.original() }).to_string(),
@@ -149,6 +189,7 @@ async fn members_and_invitations_are_scoped_to_the_tenant() {
         .clone()
         .oneshot(
             Request::get(format!("/v1/organizations/{first}/invitations"))
+                .header(header::COOKIE, cookie.clone())
                 .body(Body::empty())
                 .expect("request"),
         )
@@ -170,6 +211,7 @@ async fn members_and_invitations_are_scoped_to_the_tenant() {
             Request::delete(format!(
                 "/v1/organizations/{first}/invitations/{invitation_id}"
             ))
+            .header(header::COOKIE, cookie)
             .body(Body::empty())
             .expect("request"),
         )
@@ -192,6 +234,99 @@ async fn members_and_invitations_are_scoped_to_the_tenant() {
     // The service is not needed directly; keep it alive to prove the mailer
     // boundary compiles against the same pool.
     let _ = membership_service;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn member_cannot_manage_invitations() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let identities = IdentityService::new(pool.clone(), Arc::new(CapturingMailer));
+
+    let email =
+        EmailAddress::parse(&format!("member-{}@example.com", Uuid::now_v7())).expect("email");
+    let identity_id = identities
+        .register(Registration::new(email))
+        .await
+        .expect("identity");
+    sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("verify");
+    sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("activate");
+
+    let organization_id = organization(&organizations).await;
+    let membership_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO memberships (id, organization_id, identity_id, status, joined_at)
+         VALUES ($1, $2, $3, 'active', now())",
+    )
+    .bind(membership_id)
+    .bind(organization_id)
+    .bind(identity_id)
+    .execute(&pool)
+    .await
+    .expect("membership");
+    grant(&pool, organization_id, membership_id, "member").await;
+    let cookie = session(&pool, identity_id).await;
+
+    let app = router(AppState::new(pool.clone(), false));
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/v1/organizations/{organization_id}/members"))
+                .header(header::COOKIE, cookie.clone())
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post(format!("/v1/organizations/{organization_id}/invitations"))
+                .header(header::COOKIE, cookie.clone())
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"email":"nobody@example.com"}"#))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/v1/organizations/{organization_id}/invitations"))
+                .header(header::COOKIE, cookie.clone())
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let response = app
+        .oneshot(
+            Request::delete(format!(
+                "/v1/organizations/{organization_id}/invitations/{}",
+                Uuid::now_v7()
+            ))
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

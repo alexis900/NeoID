@@ -69,19 +69,8 @@ pub fn router(state: AppState) -> Router {
             get(crate::settings::read_settings).put(crate::settings::update_settings),
         )
         .merge(auth_routes())
+        .merge(members_routes(state.clone()))
         .merge(organization_authz_routes(state.clone()))
-        .route(
-            "/v1/organizations/{organization_id}/members",
-            get(crate::members::list_members),
-        )
-        .route(
-            "/v1/organizations/{organization_id}/invitations",
-            get(crate::members::list_invitations).post(crate::members::invite_member),
-        )
-        .route(
-            "/v1/organizations/{organization_id}/invitations/{invitation_id}",
-            delete(crate::members::revoke_invitation),
-        )
         .fallback(not_found)
         .layer(middleware::from_fn_with_state(state.clone(), csrf_guard))
         .layer(PropagateRequestIdLayer::new(REQUEST_ID_HEADER))
@@ -100,6 +89,39 @@ fn guard(router: Router<AppState>, state: AppState, permission: &'static str) ->
         (state, permission),
         crate::authz::authorize,
     ))
+}
+
+fn members_routes(state: AppState) -> Router<AppState> {
+    let read = guard(
+        Router::new().route(
+            "/v1/organizations/{organization_id}/members",
+            get(crate::members::list_members),
+        ),
+        state.clone(),
+        "org.member.read",
+    );
+    let invite = guard(
+        Router::new().route(
+            "/v1/organizations/{organization_id}/invitations",
+            post(crate::members::invite_member),
+        ),
+        state.clone(),
+        "org.member.invite",
+    );
+    let manage = guard(
+        Router::new()
+            .route(
+                "/v1/organizations/{organization_id}/invitations",
+                get(crate::members::list_invitations),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/invitations/{invitation_id}",
+                delete(crate::members::revoke_invitation),
+            ),
+        state,
+        "org.invitation.manage",
+    );
+    read.merge(invite).merge(manage)
 }
 
 fn organization_authz_routes(state: AppState) -> Router<AppState> {
