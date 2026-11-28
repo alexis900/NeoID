@@ -48,13 +48,17 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Desactivación | Requiere contraseña y step-up |
 
 ## Recuperación
-
 - Token de 256 bits, hash en BD, un solo uso, 30 min.
 - Enlaces con el token en el fragmento (`#`), nunca en query string.
 - Respuesta genérica siempre, exista o no la cuenta.
 - Revocación de todas las sesiones al completar.
 - Notificación al email primario y evento de auditoría.
 - Sin preguntas de seguridad.
+
+## Auditoría
+
+- `audit_events` es append-only para `neoid_app`: solo `INSERT` y `SELECT`.
+- La cadena de hashes y su verificación llegan en M7.
 
 ## Fuerza bruta
 
