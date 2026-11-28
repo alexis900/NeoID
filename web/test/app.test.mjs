@@ -14,6 +14,8 @@ let App;
 let LoginScreen;
 let MembersSection;
 let MfaSettings;
+let GroupsSection;
+let RolesSection;
 let ToastProvider;
 let mockClient;
 
@@ -28,6 +30,8 @@ before(async () => {
   ({ LoginScreen } = await server.ssrLoadModule('./src/auth/LoginScreen.tsx'));
   ({ MembersSection } = await server.ssrLoadModule('./src/organizations/Members.tsx'));
   ({ MfaSettings } = await server.ssrLoadModule('./src/account/MfaSettings.tsx'));
+  ({ GroupsSection } = await server.ssrLoadModule('./src/organizations/Groups.tsx'));
+  ({ RolesSection } = await server.ssrLoadModule('./src/organizations/Roles.tsx'));
   ({ ToastProvider } = await server.ssrLoadModule('@neoui/react'));
   ({ mockClient } = await server.ssrLoadModule('./src/api/mock.ts'));
 });
@@ -62,8 +66,8 @@ describe('members states', () => {
     const html = renderToStaticMarkup(
       React.createElement(MembersSection, {
         members: [
-          { id: '1', name: 'Ada', email: 'ada@acme.test', status: 'active' },
-          { id: '2', name: 'Alan', email: 'alan@acme.test', status: 'invited' },
+          { membershipId: '1', identityId: 'i1', displayName: 'Ada', email: 'ada@acme.test', status: 'active' },
+          { membershipId: '2', identityId: 'i2', displayName: 'Alan', email: 'alan@acme.test', status: 'invited' },
         ],
         error: null,
         loading: false,
@@ -124,6 +128,40 @@ describe('mfa settings', () => {
     );
     assert.match(enabled, /Códigos de recuperación disponibles/);
     assert.match(enabled, /Desactivar verificación en dos pasos/);
+  });
+});
+
+describe('authorization screens', () => {
+  it('renders the groups and roles sections', () => {
+    const groups = renderToStaticMarkup(
+      React.createElement(
+        ToastProvider,
+        { regionLabel: 'Notificaciones', closeLabel: 'Cerrar' },
+        React.createElement(GroupsSection, {
+          client: mockClient,
+          organizationId: 'org-acme',
+          permissions: [],
+          members: [],
+        }),
+      ),
+    );
+    assert.match(groups, /Grupos/);
+    assert.match(groups, /Nuevo grupo|Cargando grupos/);
+
+    const roles = renderToStaticMarkup(
+      React.createElement(
+        ToastProvider,
+        { regionLabel: 'Notificaciones', closeLabel: 'Cerrar' },
+        React.createElement(RolesSection, {
+          client: mockClient,
+          organizationId: 'org-acme',
+          permissions: [],
+          members: [],
+        }),
+      ),
+    );
+    assert.match(roles, /Roles/);
+    assert.match(roles, /Cargando roles/);
   });
 });
 

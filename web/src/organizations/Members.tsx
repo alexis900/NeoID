@@ -64,7 +64,7 @@ export function MembersSection({
 }) {
   const { t } = useI18n();
     const columns: TableColumn<Member>[] = [
-    { key: 'name', header: t('Nombre') },
+    { key: 'displayName', header: t('Nombre') },
     { key: 'email', header: t('Correo') },
     { key: 'status', header: t('Estado'), render: (member) => (
         <Badge tone={statusTone[member.status]}>{t(statusLabel[member.status])}</Badge>
@@ -75,5 +75,5 @@ export function MembersSection({
   if (members.length === 0) {
     return <EmptyState title="Sin miembros" description="Invita a la primera persona de esta organización." />;
   }
-  return <Table rows={members} columns={columns} getRowId={(member) => member.id} caption="Miembros" />;
+  return <Table rows={members} columns={columns} getRowId={(member) => member.membershipId} caption="Miembros" />;
 }

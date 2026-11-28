@@ -8,8 +8,12 @@ import type {
   Branding,
   EmailSettings,
   Invitation,
+  Group,
+  GroupMember,
   Member,
   Organization,
+  Permission,
+  Role,
   OrganizationOption,
 } from './types.js';
 
@@ -374,7 +378,146 @@ export const httpClient: ApiClient = {
     if (!response.ok) throw new Error('No se pudo cambiar de organización');
   },
   async listMembers(organizationId) {
-    return json<Member[]>(`/v1/organizations/${organizationId}/members`);
+    const body = await json<Array<Record<string, unknown>>>(
+      `/v1/organizations/${organizationId}/members`,
+    );
+    return body.map((member) => ({
+      membershipId: String(member.membership_id),
+      identityId: String(member.identity_id),
+      displayName: String(member.display_name),
+      email: String(member.email),
+      status: member.status as Member['status'],
+    })) satisfies Member[];
+  },
+  async listRoles(organizationId) {
+    return mapRoles(
+      await json<Array<Record<string, unknown>>>(`/v1/organizations/${organizationId}/roles`),
+    );
+  },
+  async createRole(organizationId, input) {
+    const body = await json<Record<string, unknown>>(
+      `/v1/organizations/${organizationId}/roles`,
+      { method: 'POST', body: JSON.stringify(input) },
+    );
+    return mapRole(body);
+  },
+  async updateRole(organizationId, roleId, input) {
+    const body = await json<Record<string, unknown>>(
+      `/v1/organizations/${organizationId}/roles/${roleId}`,
+      { method: 'PUT', body: JSON.stringify(input) },
+    );
+    return mapRole(body);
+  },
+  async deleteRole(organizationId, roleId) {
+    const response = await request(`/v1/organizations/${organizationId}/roles/${roleId}`, {
+      method: 'DELETE',
+    });
+    if (!response.ok) throw new Error('No se pudo eliminar el rol');
+  },
+  async membershipRoles(organizationId, membershipId) {
+    return mapRoles(
+      await json<Array<Record<string, unknown>>>(
+        `/v1/organizations/${organizationId}/members/${membershipId}/roles`,
+      ),
+    );
+  },
+  async assignRole(organizationId, membershipId, roleId) {
+    const response = await request(
+      `/v1/organizations/${organizationId}/members/${membershipId}/roles/${roleId}`,
+      { method: 'PUT' },
+    );
+    if (!response.ok) throw new Error('No se pudo asignar el rol');
+  },
+  async unassignRole(organizationId, membershipId, roleId) {
+    const response = await request(
+      `/v1/organizations/${organizationId}/members/${membershipId}/roles/${roleId}`,
+      { method: 'DELETE' },
+    );
+    if (!response.ok) throw new Error('No se pudo retirar el rol');
+  },
+  async listGroups(organizationId) {
+    return mapGroups(
+      await json<Array<Record<string, unknown>>>(`/v1/organizations/${organizationId}/groups`),
+    );
+  },
+  async createGroup(organizationId, input) {
+    return mapGroup(
+      await json<Record<string, unknown>>(`/v1/organizations/${organizationId}/groups`, {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    );
+  },
+  async updateGroup(organizationId, groupId, input) {
+    return mapGroup(
+      await json<Record<string, unknown>>(
+        `/v1/organizations/${organizationId}/groups/${groupId}`,
+        { method: 'PUT', body: JSON.stringify(input) },
+      ),
+    );
+  },
+  async deleteGroup(organizationId, groupId) {
+    const response = await request(`/v1/organizations/${organizationId}/groups/${groupId}`, {
+      method: 'DELETE',
+    });
+    if (!response.ok) throw new Error('No se pudo eliminar el grupo');
+  },
+  async groupMembers(organizationId, groupId) {
+    const body = await json<Array<Record<string, unknown>>>(
+      `/v1/organizations/${organizationId}/groups/${groupId}/members`,
+    );
+    return body.map((member) => ({
+      membershipId: String(member.membership_id),
+      identityId: String(member.identity_id),
+      displayName: String(member.display_name),
+      email: String(member.email),
+    })) satisfies GroupMember[];
+  },
+  async addGroupMember(organizationId, groupId, membershipId) {
+    const response = await request(
+      `/v1/organizations/${organizationId}/groups/${groupId}/members/${membershipId}`,
+      { method: 'PUT' },
+    );
+    if (!response.ok) throw new Error('No se pudo añadir el miembro');
+  },
+  async removeGroupMember(organizationId, groupId, membershipId) {
+    const response = await request(
+      `/v1/organizations/${organizationId}/groups/${groupId}/members/${membershipId}`,
+      { method: 'DELETE' },
+    );
+    if (!response.ok) throw new Error('No se pudo quitar el miembro');
+  },
+  async groupRoles(organizationId, groupId) {
+    return mapRoles(
+      await json<Array<Record<string, unknown>>>(
+        `/v1/organizations/${organizationId}/groups/${groupId}/roles`,
+      ),
+    );
+  },
+  async assignGroupRole(organizationId, groupId, roleId) {
+    const response = await request(
+      `/v1/organizations/${organizationId}/groups/${groupId}/roles/${roleId}`,
+      { method: 'PUT' },
+    );
+    if (!response.ok) throw new Error('No se pudo asignar el rol al grupo');
+  },
+  async unassignGroupRole(organizationId, groupId, roleId) {
+    const response = await request(
+      `/v1/organizations/${organizationId}/groups/${groupId}/roles/${roleId}`,
+      { method: 'DELETE' },
+    );
+    if (!response.ok) throw new Error('No se pudo retirar el rol al grupo');
+  },
+  async listPermissions() {
+    const body = await json<Array<Record<string, unknown>>>('/v1/permissions');
+    return body.map((permission) => ({
+      key: String(permission.key),
+      description: String(permission.description),
+      category: String(permission.category),
+    })) satisfies Permission[];
+  },
+  async myPermissions(organizationId) {
+    return json<string[]>(`/v1/organizations/${organizationId}/me/permissions`);
   },
   async listInvitations(organizationId) {
     return json<Invitation[]>(`/v1/organizations/${organizationId}/invitations`);
@@ -394,3 +537,32 @@ export const httpClient: ApiClient = {
     if (!response.ok) throw new Error('No se pudo revocar');
   },
 };
+
+function mapRole(body: Record<string, unknown>): Role {
+  return {
+    id: String(body.id),
+    key: String(body.key),
+    name: String(body.name),
+    description: String(body.description),
+    isSystem: Boolean(body.is_system),
+    permissions: (body.permissions as string[]) ?? [],
+  };
+}
+
+function mapRoles(body: Array<Record<string, unknown>>): Role[] {
+  return body.map(mapRole);
+}
+
+function mapGroup(body: Record<string, unknown>): Group {
+  return {
+    id: String(body.id),
+    slug: String(body.slug),
+    name: String(body.name),
+    description: String(body.description),
+    memberCount: Number(body.member_count),
+  };
+}
+
+function mapGroups(body: Array<Record<string, unknown>>): Group[] {
+  return body.map(mapGroup);
+}

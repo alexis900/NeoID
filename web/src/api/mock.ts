@@ -7,13 +7,13 @@ const organizations: Organization[] = [
 
 const members: Record<string, Member[]> = {
   'org-acme': [
-    { id: 'm-1', name: 'Ada Lovelace', email: 'ada@acme.test', status: 'active' },
-    { id: 'm-2', name: 'Grace Hopper', email: 'grace@acme.test', status: 'active' },
-    { id: 'm-3', name: 'Alan Turing', email: 'alan@acme.test', status: 'invited' },
+    { membershipId: 'm-1', identityId: 'i-1', displayName: 'Ada Lovelace', email: 'ada@acme.test', status: 'active' },
+    { membershipId: 'm-2', identityId: 'i-2', displayName: 'Grace Hopper', email: 'grace@acme.test', status: 'active' },
+    { membershipId: 'm-3', identityId: 'i-3', displayName: 'Alan Turing', email: 'alan@acme.test', status: 'invited' },
   ],
   'org-neo': [
-    { id: 'm-4', name: 'Ada Lovelace', email: 'ada@acme.test', status: 'active' },
-    { id: 'm-5', name: 'Katherine Johnson', email: 'katherine@neo.test', status: 'suspended' },
+    { membershipId: 'm-4', identityId: 'i-1', displayName: 'Ada Lovelace', email: 'ada@acme.test', status: 'active' },
+    { membershipId: 'm-5', identityId: 'i-4', displayName: 'Katherine Johnson', email: 'katherine@neo.test', status: 'suspended' },
   ],
 };
 
@@ -164,6 +164,83 @@ export const mockClient: ApiClient = {
   async listInvitations(organizationId) {
     return invitations[organizationId] ?? [];
   },
+  async listRoles() {
+    return [
+      { id: 'role-owner', key: 'owner', name: 'Owner', description: '', isSystem: true, permissions: ['org.settings.read'] },
+      { id: 'role-member', key: 'member', name: 'Member', description: '', isSystem: true, permissions: ['org.settings.read'] },
+    ];
+  },
+  async createRole(_organizationId, input) {
+    return {
+      id: `role-${Date.now()}`,
+      key: input.key,
+      name: input.name,
+      description: input.description,
+      isSystem: false,
+      permissions: input.permissions,
+    };
+  },
+  async updateRole(_organizationId, roleId, input) {
+    return {
+      id: roleId,
+      key: 'custom',
+      name: input.name,
+      description: input.description,
+      isSystem: false,
+      permissions: input.permissions,
+    };
+  },
+  async deleteRole() {
+    return;
+  },
+  async membershipRoles() {
+    return [];
+  },
+  async assignRole() {
+    return;
+  },
+  async unassignRole() {
+    return;
+  },
+  async listGroups() {
+    return [];
+  },
+  async createGroup(_organizationId, input) {
+    return { id: `group-${Date.now()}`, slug: input.slug, name: input.name, description: input.description, memberCount: 0 };
+  },
+  async updateGroup(_organizationId, groupId, input) {
+    return { id: groupId, slug: 'demo', name: input.name, description: input.description, memberCount: 0 };
+  },
+  async deleteGroup() {
+    return;
+  },
+  async groupMembers() {
+    return [];
+  },
+  async addGroupMember() {
+    return;
+  },
+  async removeGroupMember() {
+    return;
+  },
+  async groupRoles() {
+    return [];
+  },
+  async assignGroupRole() {
+    return;
+  },
+  async unassignGroupRole() {
+    return;
+  },
+  async listPermissions() {
+    return [
+      { key: 'org.group.manage', description: 'Gestionar grupos', category: 'org' },
+      { key: 'org.role.manage', description: 'Gestionar roles', category: 'org' },
+    ];
+  },
+  async myPermissions() {
+    return ['org.settings.read', 'org.member.read', 'org.group.read', 'org.role.read'];
+  },
   async invite(organizationId, email) {
     if (!EMAIL.test(email)) throw new Error('El correo no es válido');
     const list = invitations[organizationId] ?? [];
@@ -171,7 +248,13 @@ export const mockClient: ApiClient = {
     invitations[organizationId] = list;
     members[organizationId] = [
       ...(members[organizationId] ?? []),
-      { id: `m-${Date.now()}`, name: email, email, status: 'invited' },
+      {
+        membershipId: `m-${Date.now()}`,
+        identityId: `i-${Date.now()}`,
+        displayName: email,
+        email,
+        status: 'invited',
+      },
     ];
   },
   async revoke(organizationId, invitationId) {
