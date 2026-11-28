@@ -131,7 +131,11 @@ impl MfaService {
             pool: pool.clone(),
             key,
             issuer: "NeoID".to_owned(),
-            throttle: Arc::new(DbThrottle::new(pool.clone(), ThrottleConfig::default())),
+            throttle: Arc::new(DbThrottle::new(
+                pool.clone(),
+                ThrottleConfig::default(),
+                "mfa-step-up",
+            )),
             // Login MFA failures are tracked across challenges. Exponential
             // backoff is disabled; only the account/IP lock applies.
             mfa_login_throttle: Arc::new(DbThrottle::new(
@@ -141,6 +145,7 @@ impl MfaService {
                     max_backoff: Duration::ZERO,
                     ..ThrottleConfig::default()
                 },
+                "mfa-login",
             )),
         }
     }

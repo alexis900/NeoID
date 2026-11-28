@@ -124,8 +124,8 @@ impl AuthnService {
         Self {
             pool: pool.clone(),
             sessions,
-            throttle: Arc::new(DbThrottle::new(pool.clone(), throttle)),
-            reset_throttle: Arc::new(DbThrottle::new(pool, ThrottleConfig::default())),
+            throttle: Arc::new(DbThrottle::new(pool.clone(), throttle, "login")),
+            reset_throttle: Arc::new(DbThrottle::new(pool, ThrottleConfig::default(), "reset")),
             membership,
             organizations,
             audit,

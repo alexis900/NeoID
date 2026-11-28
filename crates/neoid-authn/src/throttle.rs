@@ -158,13 +158,21 @@ impl Throttle {
 pub struct DbThrottle {
     pool: PgPool,
     config: ThrottleConfig,
+    scope: String,
 }
 
 impl DbThrottle {
     /// Builds a persistent limiter.
+    ///
+    /// `scope` namespaces the counters (`login`, `reset`, `mfa-login`,
+    /// `mfa-step-up`) so one flow does not lock another.
     #[must_use]
-    pub fn new(pool: PgPool, config: ThrottleConfig) -> Self {
-        Self { pool, config }
+    pub fn new(pool: PgPool, config: ThrottleConfig, scope: impl Into<String>) -> Self {
+        Self {
+            pool,
+            config,
+            scope: scope.into(),
+        }
     }
 
     /// Configuration in use.
@@ -173,8 +181,10 @@ impl DbThrottle {
         self.config
     }
 
-    fn key(kind: &str, value: &str) -> String {
+    fn key(&self, kind: &str, value: &str) -> String {
         let mut hasher = Sha256::new();
+        hasher.update(self.scope.as_bytes());
+        hasher.update(b":");
         hasher.update(kind.as_bytes());
         hasher.update(b":");
         hasher.update(value.as_bytes());
@@ -183,7 +193,10 @@ impl DbThrottle {
 
     /// Rejects the attempt while a lock or backoff is active.
     pub async fn check(&self, account: &str, ip: &str) -> sqlx::Result<Option<Duration>> {
-        let keys = vec![Self::key("a", account), Self::key("i", ip)];
+        let mut keys = vec![self.key("a", account)];
+        if ip != "unknown" {
+            keys.push(self.key("i", ip));
+        }
         let remaining: Option<f64> = sqlx::query_scalar(
             "SELECT MAX(EXTRACT(EPOCH FROM (locked_until - now()))::double precision)
                FROM throttle_entries
@@ -201,11 +214,14 @@ impl DbThrottle {
     /// Records a failed attempt and applies backoff or the long lock.
     pub async fn record_failure(&self, account: &str, ip: &str) -> sqlx::Result<()> {
         let mut transaction = self.pool.begin().await?;
-        for (kind, value, threshold) in [
-            ("a", account, self.config.account_threshold),
-            ("i", ip, self.config.ip_threshold),
-        ] {
-            let key = Self::key(kind, value);
+        let mut entries = vec![("a", account, self.config.account_threshold)];
+        // `unknown` is the internal sentinel used when no address is available;
+        // there is no IP counter to update in that case.
+        if ip != "unknown" {
+            entries.push(("i", ip, self.config.ip_threshold));
+        }
+        for (kind, value, threshold) in entries {
+            let key = self.key(kind, value);
             let failures: i32 = sqlx::query_scalar(
                 "INSERT INTO throttle_entries
                     (key, window_start, failures, locked_until, updated_at)
@@ -258,7 +274,7 @@ impl DbThrottle {
     /// Clears account failures after a successful login.
     pub async fn record_success(&self, account: &str) -> sqlx::Result<()> {
         sqlx::query("DELETE FROM throttle_entries WHERE key = $1")
-            .bind(Self::key("a", account))
+            .bind(self.key("a", account))
             .execute(&self.pool)
             .await?;
         Ok(())

@@ -24,7 +24,8 @@ async fn counters_are_shared_and_survive_a_restart() {
     let pool = pool().await;
     let account = format!("account-{}", Uuid::now_v7());
     let ip = format!("ip-{}", Uuid::now_v7());
-    let first = DbThrottle::new(pool.clone(), ThrottleConfig::default());
+    let scope = format!("test-{}", Uuid::now_v7());
+    let first = DbThrottle::new(pool.clone(), ThrottleConfig::default(), scope.clone());
 
     for _ in 0..10 {
         first
@@ -38,7 +39,7 @@ async fn counters_are_shared_and_survive_a_restart() {
     );
 
     // Another process using the same database sees the same counter.
-    let second = DbThrottle::new(pool.clone(), ThrottleConfig::default());
+    let second = DbThrottle::new(pool.clone(), ThrottleConfig::default(), scope.clone());
     assert!(
         second.check(&account, &ip).await.expect("check").is_some(),
         "a second instance must share the lock"
@@ -47,7 +48,7 @@ async fn counters_are_shared_and_survive_a_restart() {
     // A restart creates a fresh in-process object; the database keeps state.
     drop(first);
     drop(second);
-    let restarted = DbThrottle::new(pool, ThrottleConfig::default());
+    let restarted = DbThrottle::new(pool, ThrottleConfig::default(), scope);
     assert!(
         restarted
             .check(&account, &ip)

@@ -12,7 +12,7 @@ ADR-0013 aceptó un throttle en memoria porque el despliegue de 0.x era un únic
 
 Persistir los contadores en PostgreSQL:
 
-- Tabla `throttle_entries` con `key` (SHA-256 de cuenta o IP), `window_start`, `failures` y `locked_until`.
+- Tabla `throttle_entries` con `key` (SHA-256 de ámbito, cuenta o IP), `window_start`, `failures` y `locked_until`.
 - `DbThrottle` hace un upsert atómico con `ON CONFLICT` y un `UPDATE` del plazo dentro de la misma transacción, por cuenta e IP.
 - `AuthnService` y `MfaService` usan `DbThrottle`; el `Throttle` en memoria queda solo para pruebas unitarias.
 - `cleanup` elimina entradas con más de un día sin actividad.
