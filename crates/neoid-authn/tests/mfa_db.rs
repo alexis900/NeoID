@@ -116,6 +116,13 @@ async fn enroll(fixture: &Fixture) -> (Uuid, String, Vec<String>) {
         )
         .await
         .expect("confirm");
+    // Start every scenario from a factor that has not consumed a step, so a
+    // code generated near a 30-second boundary is not mistaken for a replay.
+    sqlx::query("UPDATE totp_factors SET last_used_step = 0 WHERE id = $1")
+        .bind(enrollment.factor_id)
+        .execute(&fixture.pool)
+        .await
+        .expect("reset replay state");
     (enrollment.factor_id, enrollment.secret, codes)
 }
 
