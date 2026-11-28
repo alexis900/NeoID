@@ -27,6 +27,7 @@ pub struct AppState {
     auth: AuthnService,
     authz: AuthorizationService,
     cookie_secure: bool,
+    csrf_enabled: bool,
     trusted_proxies: Vec<String>,
     issuer_origin: Option<String>,
     settings: SettingsService,
@@ -68,6 +69,7 @@ impl AppState {
             auth,
             authz,
             cookie_secure: false,
+            csrf_enabled: true,
             trusted_proxies: Vec::new(),
             issuer_origin: None,
             settings,
@@ -101,6 +103,13 @@ impl AppState {
     #[must_use]
     pub fn with_cookie_secure(mut self, secure: bool) -> Self {
         self.cookie_secure = secure;
+        self
+    }
+
+    /// Enables or disables CSRF token validation. Tests may disable it.
+    #[must_use]
+    pub fn with_csrf(mut self, enabled: bool) -> Self {
+        self.csrf_enabled = enabled;
         self
     }
 
@@ -220,6 +229,12 @@ impl AppState {
     #[must_use]
     pub fn cookie_secure(&self) -> bool {
         self.cookie_secure
+    }
+
+    /// Whether CSRF tokens are enforced.
+    #[must_use]
+    pub fn csrf_enabled(&self) -> bool {
+        self.csrf_enabled
     }
 
     /// Whether `/metrics` is exposed.

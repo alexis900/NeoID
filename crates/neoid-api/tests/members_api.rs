@@ -121,7 +121,7 @@ async fn members_and_invitations_are_scoped_to_the_tenant() {
     grant(&pool, first, membership_id, "owner").await;
     let cookie = session(&pool, identity_id).await;
 
-    let state = AppState::new(pool.clone(), false);
+    let state = AppState::new(pool.clone(), false).with_csrf(false);
     let app = router(state);
 
     let response = app
@@ -275,7 +275,7 @@ async fn member_cannot_manage_invitations() {
     grant(&pool, organization_id, membership_id, "member").await;
     let cookie = session(&pool, identity_id).await;
 
-    let app = router(AppState::new(pool.clone(), false));
+    let app = router(AppState::new(pool.clone(), false).with_csrf(false));
 
     let response = app
         .clone()
