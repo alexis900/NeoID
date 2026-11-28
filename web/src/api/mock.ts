@@ -100,9 +100,41 @@ export const mockClient: ApiClient = {
       locale: 'es',
       timezone: 'Europe/Madrid',
       notifySecurityEmail: true,
+      mfaEnabled: false,
+      amr: ['pwd'],
+      aal: 1,
+      stepUpFresh: false,
     };
   },
   async login() {
+    return { mfaRequired: false };
+  },
+  async verifyMfa() {
+    return;
+  },
+  async mfaStatus() {
+    return {
+      enabled: false,
+      factorId: null,
+      confirmedAt: null,
+      recoveryRemaining: 0,
+    };
+  },
+  async enrollMfa() {
+    return {
+      factorId: 'factor-demo',
+      secret: 'JBSWY3DPEHPK3PXP',
+      otpauthUri: 'otpauth://totp/NeoID:demo?secret=JBSWY3DPEHPK3PXP',
+      qrDataUri: '',
+    };
+  },
+  async confirmMfaEnrollment() {
+    return Array.from({ length: 10 }, (_, index) => `DEMOCODE-${index}`);
+  },
+  async disableMfa() {
+    return;
+  },
+  async stepUp() {
     return;
   },
   async logout() {

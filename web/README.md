@@ -4,8 +4,23 @@ Consola de NeoID sobre NeoUI 0.1.
 
 - React 19 + TypeScript + Vite.
 - NeoUI se consume como submódulo en `vendor/neoui`, fijado al tag `0.1.0`; no se copian componentes.
-- El adaptador `src/api/mock.ts` imita la API hasta que M3 aporte sesión. La autorización real vive en el backend.
+- El cliente HTTP real vive en `src/api/http.ts`; `src/api/mock.ts` solo se usa en pruebas visuales cuando `VITE_API_MODE` no es `http`. La autorización real vive en el backend.
 - Sin router: la organización activa es estado de la aplicación.
+
+## Estructura
+
+```text
+src/
+├── App.tsx                 # Providers globales y arranque
+├── auth/                   # Login en dos pasos, verificación, invitaciones y Gate
+├── layout/Shell.tsx        # Navegación, organizaciones y cabecera
+├── organizations/Members.tsx
+├── account/                # Preferencias, contraseña y MFA
+├── admin/                  # Usuarios y configuración de plataforma
+└── api/                    # Contrato TypeScript, cliente HTTP y mock
+```
+
+Cada dominio compone `@neoui/react`; no se duplican primitivas de interfaz.
 
 ```bash
 git submodule update --init --recursive

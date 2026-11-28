@@ -171,6 +171,52 @@ const en: Record<string, string> = {
   'Invitación revocada': 'Invitation revoked',
   'No se pudo revocar': 'Could not revoke',
   '(tú)': '(you)',
+  'Código de verificación': 'Verification code',
+  'Código de 6 dígitos o uno de tus códigos de recuperación.':
+    '6-digit code or one of your recovery codes.',
+  'Verificar': 'Verify',
+  'Introduce el código de tu aplicación autenticadora.':
+    'Enter the code from your authenticator app.',
+  'El código no es válido o ha caducado.': 'The code is invalid or has expired.',
+  'Verificación en dos pasos': 'Two-step verification',
+  'Cargando verificación': 'Loading two-step verification',
+  'No se pudo cargar la verificación en dos pasos.':
+    'Could not load two-step verification.',
+  'No se pudo iniciar la activación. Inténtalo de nuevo.':
+    'Could not start enrollment. Try again.',
+  'Verificación en dos pasos activada': 'Two-step verification enabled',
+  'Verificación en dos pasos desactivada': 'Two-step verification disabled',
+  'El código no es válido. Inténtalo de nuevo.': 'The code is invalid. Try again.',
+  'No se pudo desactivar. Revisa la contraseña y el código.':
+    'Could not disable it. Check the password and the code.',
+  'Códigos copiados': 'Codes copied',
+  'No se pudieron copiar los códigos': 'Could not copy the codes',
+  'Necesario para elevar la sesión antes de cambiar la contraseña.':
+    'Required to elevate the session before changing the password.',
+  'Activa': 'Enabled',
+  'Se pedirá un código al iniciar sesión y antes de operaciones sensibles.':
+    'A code will be requested at sign-in and before sensitive operations.',
+  'Códigos de recuperación disponibles:': 'Available recovery codes:',
+  'Código actual o uno de tus códigos de recuperación.':
+    'Current code or one of your recovery codes.',
+  'Desactivando': 'Disabling',
+  'Desactivar verificación en dos pasos': 'Disable two-step verification',
+  'Añade un segundo factor con una aplicación autenticadora compatible con TOTP.':
+    'Add a second factor with a TOTP-compatible authenticator app.',
+  'Preparando': 'Preparing',
+  'Activar verificación en dos pasos': 'Enable two-step verification',
+  'Comprobando': 'Checking',
+  'Confirmar código': 'Confirm code',
+  'Escanea el código QR con tu aplicación autenticadora.':
+    'Scan the QR code with your authenticator app.',
+  'Código QR de activación': 'Enrollment QR code',
+  'O introduce este secreto:': 'Or enter this secret:',
+  'Códigos de recuperación': 'Recovery codes',
+  'Copiar': 'Copy',
+  'He guardado los códigos': 'I have saved the codes',
+  'Guárdalos ahora': 'Save them now',
+  'No se volverán a mostrar. Cada código sirve una sola vez.':
+    'They will not be shown again. Each code works once.',
 };
 
 type Context = { locale: string; t: (source: string) => string };

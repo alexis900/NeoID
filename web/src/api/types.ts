@@ -31,6 +31,29 @@ export type AuthSession = {
   locale: string;
   timezone: string;
   notifySecurityEmail: boolean;
+  mfaEnabled: boolean;
+  amr: string[];
+  aal: number;
+  stepUpFresh: boolean;
+};
+
+export type LoginResult = {
+  mfaRequired: boolean;
+  challenge?: string;
+};
+
+export type MfaStatus = {
+  enabled: boolean;
+  factorId: string | null;
+  confirmedAt: string | null;
+  recoveryRemaining: number;
+};
+
+export type MfaEnrollment = {
+  factorId: string;
+  secret: string;
+  otpauthUri: string;
+  qrDataUri: string;
 };
 
 export type Branding = {
@@ -104,7 +127,13 @@ export interface ApiClient {
   invitationInfo(token: string): Promise<InvitationInfo>;
   acceptInvitation(token: string): Promise<void>;
   currentSession(): Promise<AuthSession | null>;
-  login(email: string, password: string): Promise<void>;
+  login(email: string, password: string): Promise<LoginResult>;
+  verifyMfa(challenge: string, code: string): Promise<void>;
+  mfaStatus(): Promise<MfaStatus>;
+  enrollMfa(): Promise<MfaEnrollment>;
+  confirmMfaEnrollment(factorId: string, code: string): Promise<string[]>;
+  disableMfa(password: string): Promise<void>;
+  stepUp(code: string): Promise<void>;
   logout(): Promise<void>;
   verifyEmail(token: string): Promise<void>;
   requestEmailVerification(email: string): Promise<void>;
