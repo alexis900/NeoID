@@ -136,7 +136,7 @@ docker compose ps
 
 ## Seguridad
 
-- Contrato: `docs/security/controls.md`; perfil OIDC: `docs/security/oidc-profile.md`; modelo de amenazas: `docs/security/threat-model.md`.
+- Contrato: `docs/security/controls.md`; eventos: `docs/security/audit-events.md`; perfil OIDC: `docs/security/oidc-profile.md`; modelo de amenazas: `docs/security/threat-model.md`.
 - `TenantScope` se deriva de la sesión y del path; el `organization_id` nunca viene del cuerpo. Toda consulta de tenant necesita un test cross-tenant.
 - Las rutas de tenant se cablean en `crates/neoid-api/src/routes.rs` y se protegen con `guard(...)`; una ruta nueva sin guard es un fallo de autorización.
 - Las operaciones sensibles exigen step-up de ≤5 min; no basta con `require_admin`.
