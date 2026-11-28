@@ -224,7 +224,7 @@ impl IdentityService {
         timezone: &str,
     ) -> Result<(), IdentityError> {
         let timezone = timezone.trim();
-        if timezone.parse::<chrono_tz::Tz>().is_err() {
+        if jiff::tz::TimeZone::get(timezone).is_err() {
             return Err(IdentityError::Profile("invalid timezone"));
         }
         let updated =

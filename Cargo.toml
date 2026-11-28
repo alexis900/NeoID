@@ -14,7 +14,7 @@ aes-gcm = "0.10"
 argon2 = { version = "0.5", features = ["std"] }
 axum = "0.8"
 base64 = "0.22"
-chrono-tz = "0.10"
+jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 data-encoding = "2"
 hmac = "0.12"
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "rustls-tls", "hostname"] }
