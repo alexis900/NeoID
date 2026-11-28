@@ -10,6 +10,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - Licencia del repositorio fijada como Apache-2.0 (D13, [ADR-0012](docs/adr/0012-apache-2.0-license.md)).
 - ADR-0014 documenta la excepción de CSP para estilos inline; ADR-0015 aplaza la cadena de hashes de auditoría a M7.
+- ADR-0016 sustituye ADR-0013: el throttle pasa a PostgreSQL y deja de ser una limitación de 0.x.
 - `NEOID_ADMIN_IDENTITIES` se documenta como bootstrap; la revocación se hace por la API de administración.
 
 ### Security
@@ -17,9 +18,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - `audit_events` es append-only para `neoid_app`: la migración `0018` retira `UPDATE` y `DELETE`.
 - Invitaciones y membresías auditadas; máximo de 10 invitaciones por actor y organización en una hora.
 - Las organizaciones suspendidas o archivadas no se resuelven, no aparecen en el listado y no aceptan invitaciones.
-- El throttle en memoria se documenta como limitación de 0.x y el servidor avisa al arrancar; el traslado a PostgreSQL es requisito para escalar (ADR-0013).
+- El throttle persiste en PostgreSQL (`throttle_entries`, claves SHA-256 de cuenta e IP); dos instancias comparten el estado y los bloqueos sobreviven a reinicios (ADR-0016).
 - TLS obligatorio para SMTP en producción.
-- `cleanup` purga sesiones caducadas o revocadas (7 días), challenges MFA (1 día) e invitaciones (30 días), además de los tokens de email.
+- `cleanup` purga sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días) y entradas de throttle (1 día), además de los tokens de email.
 - La consola pide step-up antes de las mutaciones de administración y reintenta la acción.
 
 ## [0.4.0] - 2026-11-28

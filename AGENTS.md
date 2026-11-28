@@ -83,7 +83,7 @@ cargo run -p neoid-server -- cleanup
 cargo run -p neoid-server -- serve
 ```
 
-- `cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día) e invitaciones (30 días); no purga auditoría.
+- `cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días) y entradas de throttle (1 día); no purga auditoría.
 - `deploy/db/init/01-roles.sh` solo se ejecuta al inicializar un volumen vacío. Para bases existentes, los cambios de roles o privilegios van en una migración.
 - En producción la configuración falla si el issuer no es HTTPS, `cookie_secure` es false o `master_key` tiene menos de 32 bytes.
 

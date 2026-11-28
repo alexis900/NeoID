@@ -244,11 +244,11 @@ Las etiquetas nunca contienen identificadores de usuario, tenant, cliente ni IP:
 
 ### Límites conocidos
 
-El throttle de login y recuperación vive en memoria del proceso: se reinicia con el servicio y no se comparte entre réplicas. Con una sola instancia es suficiente; antes de escalar horizontalmente debe moverse a PostgreSQL (ADR-0013).
+El throttle de login, MFA y recuperación persiste en PostgreSQL (`throttle_entries`): se comparte entre réplicas y sobrevive a reinicios. No requiere Redis. Si la base no está disponible, la autenticación falla cerrada.
 
 ### Retención
 
-`cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día) e invitaciones (30 días). La auditoría no se purga automáticamente en 0.x; su retención es una decisión del operador.
+`cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días) y entradas de throttle sin actividad (1 día). La auditoría no se purga automáticamente en 0.x; su retención es una decisión del operador.
 
 ## Problemas frecuentes
 

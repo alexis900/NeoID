@@ -5,7 +5,7 @@
 //! time step is persisted and a code can never be accepted twice.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aes_gcm::aead::{Aead as _, Payload};
 use aes_gcm::{Aes256Gcm, KeyInit as _, Nonce};
@@ -20,7 +20,7 @@ use sha2::{Digest as _, Sha256};
 use sqlx::{PgPool, Row as _};
 use uuid::Uuid;
 
-use crate::throttle::{Throttle, ThrottleConfig};
+use crate::throttle::{DbThrottle, ThrottleConfig};
 
 /// Number of recovery codes issued with a factor.
 pub const RECOVERY_CODE_COUNT: usize = 10;
@@ -114,8 +114,8 @@ pub struct MfaService {
     pool: PgPool,
     key: [u8; 32],
     issuer: String,
-    throttle: Arc<Throttle>,
-    mfa_login_throttle: Arc<Throttle>,
+    throttle: Arc<DbThrottle>,
+    mfa_login_throttle: Arc<DbThrottle>,
 }
 
 impl MfaService {
@@ -128,17 +128,20 @@ impl MfaService {
         let mut key = [0_u8; 32];
         key.copy_from_slice(&hasher.finalize());
         Self {
-            pool,
+            pool: pool.clone(),
             key,
             issuer: "NeoID".to_owned(),
-            throttle: Arc::new(Throttle::new(ThrottleConfig::default())),
+            throttle: Arc::new(DbThrottle::new(pool.clone(), ThrottleConfig::default())),
             // Login MFA failures are tracked across challenges. Exponential
             // backoff is disabled; only the account/IP lock applies.
-            mfa_login_throttle: Arc::new(Throttle::new(ThrottleConfig {
-                base_backoff: Duration::ZERO,
-                max_backoff: Duration::ZERO,
-                ..ThrottleConfig::default()
-            })),
+            mfa_login_throttle: Arc::new(DbThrottle::new(
+                pool,
+                ThrottleConfig {
+                    base_backoff: Duration::ZERO,
+                    max_backoff: Duration::ZERO,
+                    ..ThrottleConfig::default()
+                },
+            )),
         }
     }
 
@@ -364,7 +367,6 @@ impl MfaService {
         now: u64,
         ip: Option<&str>,
     ) -> Result<Verified, MfaError> {
-        let now_instant = Instant::now();
         let ip_key = ip.unwrap_or("unknown");
         let hash = neoid_identity::token::hash(challenge);
         let mut transaction = self.pool.begin().await?;
@@ -384,7 +386,7 @@ impl MfaService {
         let identity_id: Uuid = row.try_get("identity_id")?;
         let account = format!("login-mfa:{identity_id}");
 
-        if let Err(retry_after) = self.mfa_login_throttle.check(&account, ip_key, now_instant) {
+        if let Some(retry_after) = self.mfa_login_throttle.check(&account, ip_key).await? {
             return Err(MfaError::Locked(retry_after));
         }
 
@@ -398,7 +400,7 @@ impl MfaService {
                     .execute(&mut *transaction)
                     .await?;
                 transaction.commit().await?;
-                self.mfa_login_throttle.record_success(&account);
+                self.mfa_login_throttle.record_success(&account).await?;
                 Ok(Verified {
                     identity_id,
                     method,
@@ -418,7 +420,8 @@ impl MfaService {
                 .await?;
                 transaction.commit().await?;
                 self.mfa_login_throttle
-                    .record_failure(&account, ip_key, Instant::now());
+                    .record_failure(&account, ip_key)
+                    .await?;
                 Err(error)
             }
         }
@@ -431,10 +434,9 @@ impl MfaService {
         code: &str,
         ip: Option<&str>,
     ) -> Result<&'static str, MfaError> {
-        let now_instant = Instant::now();
         let account = identity_id.to_string();
         let ip_key = ip.unwrap_or("unknown");
-        if let Err(retry_after) = self.throttle.check(&account, ip_key, now_instant) {
+        if let Some(retry_after) = self.throttle.check(&account, ip_key).await? {
             return Err(MfaError::Locked(retry_after));
         }
         let now = unix_now();
@@ -445,12 +447,12 @@ impl MfaService {
         match result {
             Ok(method) => {
                 transaction.commit().await?;
-                self.throttle.record_success(&account);
+                self.throttle.record_success(&account).await?;
                 Ok(method)
             }
             Err(error) => {
                 transaction.rollback().await?;
-                self.throttle.record_failure(&account, ip_key, now_instant);
+                self.throttle.record_failure(&account, ip_key).await?;
                 Err(error)
             }
         }

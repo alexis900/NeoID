@@ -1,7 +1,7 @@
 //! Login, password reset and organization switching.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use neoid_audit::AuditService;
 use neoid_identity::email::EmailAddress;
@@ -18,7 +18,7 @@ use crate::password::{self, PasswordPolicy};
 use crate::session::{
     SessionConfig, SessionContext, SessionError, SessionLimits, SessionService, SessionToken,
 };
-use crate::throttle::{Throttle, ThrottleConfig};
+use crate::throttle::{DbThrottle, ThrottleConfig};
 
 const RESET_TTL_SECONDS: f64 = 30.0 * 60.0;
 
@@ -97,8 +97,8 @@ impl From<SessionError> for AuthnError {
 pub struct AuthnService {
     pool: PgPool,
     sessions: SessionService,
-    throttle: Arc<Throttle>,
-    reset_throttle: Arc<Throttle>,
+    throttle: Arc<DbThrottle>,
+    reset_throttle: Arc<DbThrottle>,
     membership: MembershipService,
     organizations: OrganizationService,
     audit: AuditService,
@@ -120,11 +120,12 @@ impl AuthnService {
         let membership = MembershipService::new(pool.clone(), Arc::new(DiscardingMailer));
         let organizations = OrganizationService::new(pool.clone());
         let audit = AuditService::new(pool.clone());
+        let sessions = SessionService::new(pool.clone(), sessions);
         Self {
             pool: pool.clone(),
-            sessions: SessionService::new(pool, sessions),
-            throttle: Arc::new(Throttle::new(throttle)),
-            reset_throttle: Arc::new(Throttle::new(ThrottleConfig::default())),
+            sessions,
+            throttle: Arc::new(DbThrottle::new(pool.clone(), throttle)),
+            reset_throttle: Arc::new(DbThrottle::new(pool, ThrottleConfig::default())),
             membership,
             organizations,
             audit,
@@ -211,10 +212,9 @@ impl AuthnService {
         ip: Option<&str>,
         request_id: Option<&str>,
     ) -> Result<Login, AuthnError> {
-        let now = Instant::now();
         let account = email.normalized();
         let ip_key = ip.unwrap_or("unknown");
-        if let Err(retry_after) = self.throttle.check(account, ip_key, now) {
+        if let Some(retry_after) = self.throttle.check(account, ip_key).await? {
             return Err(AuthnError::Locked(retry_after));
         }
 
@@ -233,8 +233,7 @@ impl AuthnService {
 
         let Some(row) = row else {
             let _ = password::verify(&self.dummy_hash, password);
-            self.throttle
-                .record_failure(account, ip_key, Instant::now());
+            self.throttle.record_failure(account, ip_key).await?;
             self.audit_denied(None, "auth.login.failed", None, request_id)
                 .await;
             return Err(AuthnError::InvalidCredentials);
@@ -245,16 +244,14 @@ impl AuthnService {
         let stored: Option<String> = row.try_get("password_hash")?;
         let Some(stored) = stored else {
             let _ = password::verify(&self.dummy_hash, password);
-            self.throttle
-                .record_failure(account, ip_key, Instant::now());
+            self.throttle.record_failure(account, ip_key).await?;
             self.audit_denied(Some(identity_id), "auth.login.failed", None, request_id)
                 .await;
             return Err(AuthnError::InvalidCredentials);
         };
 
         if !password::verify(&stored, password) {
-            self.throttle
-                .record_failure(account, ip_key, Instant::now());
+            self.throttle.record_failure(account, ip_key).await?;
             self.audit_denied(Some(identity_id), "auth.login.failed", None, request_id)
                 .await;
             return Err(AuthnError::InvalidCredentials);
@@ -282,7 +279,7 @@ impl AuthnService {
             .await?;
         }
 
-        self.throttle.record_success(account);
+        self.throttle.record_success(account).await?;
         if let Some(mfa) = &self.mfa
             && mfa.has_active_factor(identity_id).await?
         {
@@ -683,18 +680,19 @@ impl AuthnService {
         email: &EmailAddress,
         ip: Option<&str>,
     ) -> Result<(), AuthnError> {
-        let now = Instant::now();
         let ip_key = ip.unwrap_or("unknown");
         if self
             .reset_throttle
-            .check(email.normalized(), ip_key, now)
-            .is_err()
+            .check(email.normalized(), ip_key)
+            .await?
+            .is_some()
         {
             // Same response as a real request: never reveal throttling.
             return Ok(());
         }
         self.reset_throttle
-            .record_failure(email.normalized(), ip_key, Instant::now());
+            .record_failure(email.normalized(), ip_key)
+            .await?;
 
         let identity: Option<Uuid> = sqlx::query_scalar(
             "SELECT identity_id FROM identity_emails

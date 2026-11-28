@@ -13,4 +13,4 @@ pub use session::{
     SessionConfig, SessionContext, SessionError, SessionInfo, SessionLimits, SessionService,
     SessionToken,
 };
-pub use throttle::{Throttle, ThrottleConfig};
+pub use throttle::{DbThrottle, Throttle, ThrottleConfig};
