@@ -126,12 +126,14 @@ impl OidcService {
         id_token_hint: &str,
         post_logout_redirect_uri: Option<&str>,
     ) -> Result<Option<String>, ServerError> {
+        let _ = self.refresh_keys(false).await;
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_issuer(&[self.issuer.as_str()]);
         validation.validate_aud = false;
         validation.validate_exp = false;
+        let key = self.verification_key(id_token_hint)?;
         let claims =
-            jsonwebtoken::decode::<IdTokenClaims>(id_token_hint, &self.key.decoding, &validation)
+            jsonwebtoken::decode::<IdTokenClaims>(id_token_hint, &key.decoding, &validation)
                 .map_err(|_| ServerError::InvalidGrant)?
                 .claims;
         let client = self

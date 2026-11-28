@@ -4,7 +4,7 @@ pub mod server;
 
 pub use server::{
     AuthorizeInput, AuthorizeOutcome, ConsentInfo, OidcService, OrganizationChoice, ServerError,
-    TokenRequest, TokenResponse, UserInfo,
+    TokenRequest, TokenResponse, UserInfo, reencrypt_signing_keys, rotate_signing_keys,
 };
 
 use std::collections::HashMap;

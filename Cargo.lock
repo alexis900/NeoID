@@ -1725,6 +1725,7 @@ dependencies = [
  "neoid-core",
  "neoid-email",
  "neoid-identity",
+ "neoid-oidc",
  "sqlx",
  "tokio",
  "tracing",

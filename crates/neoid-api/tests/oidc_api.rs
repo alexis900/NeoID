@@ -14,6 +14,7 @@ use neoid_api::{AppState, router};
 use neoid_applications::{AccessPolicy, ApplicationService, ClientType, NewApplication, NewClient};
 use neoid_authz::AuthorizationService;
 use neoid_identity::{DiscardingMailer, EmailAddress, IdentityService, Registration};
+use neoid_oidc::OidcService;
 use neoid_oidc::server::AccessTokenClaims;
 use neoid_organizations::{NewOrganization, OrganizationPolicy, OrganizationService, Slug};
 use serde_json::Value;
@@ -22,6 +23,9 @@ use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt as _;
 use url::form_urlencoded::Serializer;
 use uuid::Uuid;
+
+const MASTER_KEY: &str = "test-master-key-for-oidc";
+const NEW_MASTER_KEY: &str = "test-master-key-for-oidc-rotated";
 
 async fn pool() -> PgPool {
     let url = std::env::var("TEST_DATABASE_URL")
@@ -408,9 +412,10 @@ async fn oidc_flow_supports_multiple_applications() {
 
     let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
         .with_csrf(false)
-        .with_oidc_configured("https://id.example.test", "test-master-key-for-oidc")
+        .with_oidc_configured("https://id.example.test", MASTER_KEY)
         .await
         .expect("oidc");
+    let oidc = state.oidc().expect("oidc").clone();
     let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
         [127, 0, 0, 1],
         4000,
@@ -566,6 +571,37 @@ async fn oidc_flow_supports_multiple_applications() {
     assert_eq!(userinfo["org"], organization.slug.as_str());
     assert_eq!(userinfo["roles"][0], "owner");
 
+    // Rotating the signing keys keeps old tokens verifiable and publishes the
+    // new keys; subsequent tokens use the new current key.
+    let old_kid = jsonwebtoken::decode_header(access)
+        .expect("header")
+        .kid
+        .expect("kid");
+    oidc.rotate_keys().await.expect("rotate keys");
+    let jwks_response = app
+        .clone()
+        .oneshot(
+            Request::get("/.well-known/jwks.json")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    let jwks_json: Value = serde_json::from_str(&body_of(jwks_response).await).expect("jwks");
+    assert!(jwks_json["keys"].as_array().expect("keys").len() >= 3);
+    let (jwks, _) = jwks_key(&app).await;
+    let userinfo = app
+        .clone()
+        .oneshot(
+            Request::get("/oauth2/userinfo")
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(userinfo.status(), StatusCode::OK);
+
     // Reusing a code fails.
     let replay = exchange(
         &app,
@@ -640,6 +676,14 @@ async fn oidc_flow_supports_multiple_applications() {
     .await;
     assert_eq!(rotated.status(), StatusCode::OK);
     let rotated: Value = serde_json::from_str(&body_of(rotated).await).expect("rotated");
+    let rotated_access = rotated["access_token"].as_str().expect("rotated access");
+    assert_ne!(
+        jsonwebtoken::decode_header(rotated_access)
+            .expect("header")
+            .kid
+            .expect("kid"),
+        old_kid
+    );
     let new_refresh = rotated["refresh_token"].as_str().expect("new refresh");
     let rewarded = post_form(
         &app,
@@ -860,6 +904,29 @@ async fn oidc_flow_supports_multiple_applications() {
         .and_then(|value| value.to_str().ok())
         .expect("location");
     assert!(location.contains("error=access_denied"), "{location}");
+
+    // The master key can be rotated without losing the stored keys.
+    neoid_oidc::reencrypt_signing_keys(pool.clone(), MASTER_KEY, NEW_MASTER_KEY)
+        .await
+        .expect("reencrypt");
+    let reloaded = OidcService::new(
+        pool.clone(),
+        "https://id.example.test",
+        NEW_MASTER_KEY,
+        ApplicationService::new(pool.clone()),
+        AuthorizationService::new(pool.clone()),
+    )
+    .await
+    .expect("load with the new master key");
+    assert!(
+        !reloaded.jwks().await["keys"]
+            .as_array()
+            .expect("keys")
+            .is_empty()
+    );
+    neoid_oidc::reencrypt_signing_keys(pool.clone(), NEW_MASTER_KEY, MASTER_KEY)
+        .await
+        .expect("restore master key");
 
     let audit_actions: Vec<String> =
         sqlx::query_scalar("SELECT DISTINCT action FROM audit_events WHERE organization_id = $1")

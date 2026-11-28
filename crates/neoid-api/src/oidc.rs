@@ -156,7 +156,7 @@ pub async fn jwks(State(state): State<AppState>) -> Response {
     (
         StatusCode::OK,
         [(header::CACHE_CONTROL, "no-store")],
-        Json(oidc.jwks()),
+        Json(oidc.jwks().await),
     )
         .into_response()
 }

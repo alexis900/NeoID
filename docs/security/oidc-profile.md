@@ -40,7 +40,7 @@ No se implementan implicit, hybrid, client credentials ni device code en 0.x.
 }
 ```
 
-`issuer` debe ser una URL absoluta HTTPS sin barra final, configurada de forma explícita. Las claves de firma se persisten cifradas con la master key y sobreviven a reinicios y a varias instancias.
+`issuer` debe ser una URL absoluta HTTPS sin barra final, configurada de forma explícita. Las claves de firma se persisten cifradas con la master key y sobreviven a reinicios y a varias instancias. `neoid-server keys rotate` rota la clave actual, publica el solapamiento en JWKS durante un día y permite verificar tokens anteriores; `neoid-server keys reencrypt` rota la master key de forma transaccional. Ver [ADR-0017](../adr/0017-key-rotation.md).
 
 Los scopes de aplicación (`<app>.*`) se registran por aplicación y cliente; no se enumeran en discovery. Un cliente solo puede solicitar los que tenga en `client_allowed_scopes`.
 

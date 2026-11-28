@@ -31,6 +31,7 @@ async fn run() -> Result<()> {
         "migrate" => migrate().await,
         "cleanup" => cleanup().await,
         "audit" => audit_command().await,
+        "keys" => keys_command().await,
         "healthcheck" => healthcheck::run(),
         "email-oauth2" => email_oauth2().await,
         "openapi" => {
@@ -42,7 +43,7 @@ async fn run() -> Result<()> {
         }
         other => anyhow::bail!(
             "unknown command {other:?}; expected serve, migrate, cleanup, audit, \
-             healthcheck, email-oauth2 or openapi"
+             healthcheck, email-oauth2, keys or openapi"
         ),
     }
 }
@@ -123,6 +124,56 @@ async fn migrate() -> Result<()> {
         .context("cannot backfill the audit chain")?;
     tracing::info!(backfilled, "migrations applied");
     Ok(())
+}
+
+async fn keys_command() -> Result<()> {
+    telemetry::init();
+    let action = std::env::args().nth(2).unwrap_or_default();
+    let config = load_config()?;
+    let pool = db::connect(&config).await?;
+    let audit = neoid_audit::AuditService::new(pool.clone());
+    match action.as_str() {
+        "rotate" => {
+            neoid_oidc::rotate_signing_keys(pool, config.security.master_key.expose())
+                .await
+                .context("cannot rotate the signing keys")?;
+            audit
+                .record_allowed(None, None, "oidc.keys.rotated", Some("signing"), None)
+                .await
+                .context("cannot audit the key rotation")?;
+            println!("signing keys rotated");
+            Ok(())
+        }
+        "reencrypt" => {
+            let new_master_key = new_master_key()?;
+            let events = neoid_oidc::reencrypt_signing_keys(
+                pool,
+                config.security.master_key.expose(),
+                &new_master_key,
+            )
+            .await
+            .context("cannot re-encrypt the signing keys")?;
+            audit
+                .record_allowed(None, None, "oidc.master_key.rotated", Some("signing"), None)
+                .await
+                .context("cannot audit the master key rotation")?;
+            println!("master key rotated: {events} keys re-encrypted");
+            Ok(())
+        }
+        other => anyhow::bail!("unknown keys action {other:?}; expected rotate or reencrypt"),
+    }
+}
+
+fn new_master_key() -> Result<String> {
+    if let Ok(path) = std::env::var("NEOID_MASTER_KEY_NEW_FILE") {
+        return std::fs::read_to_string(&path)
+            .map(|value| value.trim_end().to_owned())
+            .with_context(|| format!("cannot read the new master key at {path}"));
+    }
+    if let Ok(value) = std::env::var("NEOID_MASTER_KEY_NEW") {
+        return Ok(value);
+    }
+    anyhow::bail!("set NEOID_MASTER_KEY_NEW_FILE or NEOID_MASTER_KEY_NEW")
 }
 
 async fn audit_command() -> Result<()> {

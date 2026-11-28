@@ -270,6 +270,7 @@ impl OidcService {
         family: Option<(Uuid, Uuid)>,
         refresh: bool,
     ) -> Result<TokenResponse, ServerError> {
+        let _ = self.refresh_keys(false).await;
         let application = self
             .applications
             .application_by_id(client.application_id)
@@ -417,10 +418,10 @@ impl OidcService {
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_issuer(&[self.issuer.as_str()]);
         validation.validate_aud = false;
-        let claims =
-            jsonwebtoken::decode::<AccessTokenClaims>(token, &self.key.decoding, &validation)
-                .map_err(|_| ServerError::Token)?
-                .claims;
+        let key = self.verification_key(token)?;
+        let claims = jsonwebtoken::decode::<AccessTokenClaims>(token, &key.decoding, &validation)
+            .map_err(|_| ServerError::Token)?
+            .claims;
         if check_revocation {
             if let Ok(jti) = Uuid::parse_str(&claims.jti) {
                 let revoked: bool = sqlx::query_scalar(
