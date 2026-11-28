@@ -29,7 +29,7 @@ async fn detects_tampering_and_restores_the_tail() {
         .await
         .expect("append");
     let id: i64 =
-        sqlx::query_scalar("SELECT id FROM audit_events WHERE action = 'test.chain.append'")
+        sqlx::query_scalar("SELECT max(id) FROM audit_events WHERE action = 'test.chain.append'")
             .fetch_one(&pool)
             .await
             .expect("test event");
