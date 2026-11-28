@@ -20,6 +20,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - El throttle en memoria se documenta como limitación de 0.x y el servidor avisa al arrancar; el traslado a PostgreSQL es requisito para escalar (ADR-0013).
 - TLS obligatorio para SMTP en producción.
 - `cleanup` purga sesiones caducadas o revocadas (7 días), challenges MFA (1 día) e invitaciones (30 días), además de los tokens de email.
+- La consola pide step-up antes de las mutaciones de administración y reintenta la acción.
 
 ## [0.4.0] - 2026-11-28
 

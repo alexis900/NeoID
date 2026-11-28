@@ -139,6 +139,8 @@ export function Gate({
       theme={theme}
       timezone={session.timezone}
       notifySecurityEmail={session.notifySecurityEmail}
+      mfaEnabled={session.mfaEnabled}
+      stepUpFresh={session.stepUpFresh}
     />
   );
 }

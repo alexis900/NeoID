@@ -20,10 +20,12 @@ export function AdminSettings({
   client,
   branding,
   onSaved,
+  runStepUp,
 }: {
   client: ApiClient;
   branding: Branding;
   onSaved: (branding: Branding) => void;
+  runStepUp: (action: () => Promise<void>) => void;
 }) {
   const { t } = useI18n();
   const { notify } = useToast();
@@ -48,52 +50,59 @@ export function AdminSettings({
     };
   }, [client]);
 
-  async function saveEmail() {
-    if (!email) return;
-    setEmailPending(true);
-    try {
-      await client.updateEmailSettings(email, emailPassword);
-      setEmailPassword('');
-      const refreshed = await client.getEmailSettings();
-      setEmail(refreshed);
-      notify({ title: t('Configuración de correo guardada'), tone: 'success' });
-    } catch {
-      notify({ title: t('No se pudo guardar el correo'), tone: 'error' });
-    } finally {
-      setEmailPending(false);
-    }
+  function saveEmail() {
+    const current = email;
+    if (!current) return;
+    void runStepUp(async () => {
+      setEmailPending(true);
+      try {
+        await client.updateEmailSettings(current, emailPassword);
+        setEmailPassword('');
+        const refreshed = await client.getEmailSettings();
+        setEmail(refreshed);
+        notify({ title: t('Configuración de correo guardada'), tone: 'success' });
+      } catch {
+        notify({ title: t('No se pudo guardar el correo'), tone: 'error' });
+      } finally {
+        setEmailPending(false);
+      }
+    });
   }
 
-  async function testEmail() {
-    setTesting(true);
-    try {
-      await client.testEmail();
-      notify({ title: t('Correo de prueba enviado'), tone: 'success' });
-    } catch {
-      notify({ title: t('No se pudo enviar la prueba'), tone: 'error' });
-    } finally {
-      setTesting(false);
-    }
+  function testEmail() {
+    void runStepUp(async () => {
+      setTesting(true);
+      try {
+        await client.testEmail();
+        notify({ title: t('Correo de prueba enviado'), tone: 'success' });
+      } catch {
+        notify({ title: t('No se pudo enviar la prueba'), tone: 'error' });
+      } finally {
+        setTesting(false);
+      }
+    });
   }
 
-  async function save() {
-    setPending(true);
-    try {
-      const saved = await client.updateBranding({
-        productName: productName.trim(),
-        logoUrl: logoUrl.trim() === '' ? null : logoUrl.trim(),
-      });
-      onSaved(saved);
-      notify({ title: t('Configuración guardada'), tone: 'success' });
-    } catch (cause) {
-      notify({
-        title: t('No se pudo guardar'),
-        description: cause instanceof Error ? cause.message : t('Revisa los valores'),
-        tone: 'error',
-      });
-    } finally {
-      setPending(false);
-    }
+  function save() {
+    void runStepUp(async () => {
+      setPending(true);
+      try {
+        const saved = await client.updateBranding({
+          productName: productName.trim(),
+          logoUrl: logoUrl.trim() === '' ? null : logoUrl.trim(),
+        });
+        onSaved(saved);
+        notify({ title: t('Configuración guardada'), tone: 'success' });
+      } catch (cause) {
+        notify({
+          title: t('No se pudo guardar'),
+          description: cause instanceof Error ? cause.message : t('Revisa los valores'),
+          tone: 'error',
+        });
+      } finally {
+        setPending(false);
+      }
+    });
   }
 
   return (
