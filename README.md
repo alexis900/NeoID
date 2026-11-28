@@ -35,6 +35,7 @@ NeoID es el sistema de identidad y acceso del ecosistema Neo. Proporciona identi
 | [NeoUI](docs/architecture/neoui.md) | Arquitectura de la interfaz compartida |
 | [Modelo de amenazas](docs/security/threat-model.md) | Activos, actores y riesgos |
 | [Controles de seguridad](docs/security/controls.md) | Parámetros exigibles en implementación |
+| [Eventos de auditoría](docs/security/audit-events.md) | Taxonomía y reglas de emisión |
 | [Perfil OIDC](docs/security/oidc-profile.md) | Superficie de protocolo implementada |
 | [Roadmap](docs/roadmap.md) | Hitos, entregables y puertas de salida |
 | [Criterios de aceptación](docs/acceptance-criteria.md) | Definition of Done y criterios verificables |

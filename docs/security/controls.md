@@ -78,6 +78,12 @@ A escala multi-instancia, los contadores viven en PostgreSQL (`throttle_entries`
 
 - SMTP exige TLS en producción; `tls=false` se rechaza al guardar la configuración.
 
+## Auditoría
+
+- Taxonomía y reglas de emisión en [audit-events.md](audit-events.md).
+- Toda acción sensible emite un evento con actor, organización, recurso, resultado y `request_id`.
+- `audit_events` es append-only; ni siquiera los administradores pueden modificarlo desde la aplicación.
+
 ## Tokens OAuth
 | Token | Formato | TTL | Revocación |
 |---|---|---|---|

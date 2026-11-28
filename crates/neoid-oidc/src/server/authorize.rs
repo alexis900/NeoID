@@ -136,7 +136,6 @@ impl OidcService {
             &client,
             session,
             organization_id,
-            &organization_slug,
             &scopes,
             &input.nonce,
             &input.redirect_uri,
@@ -230,6 +229,16 @@ impl OidcService {
             .execute(&self.pool)
             .await?;
         if !allow {
+            self.audit
+                .record_denied(
+                    Some(session.identity_id),
+                    Some(organization_id),
+                    "oidc.consent.denied",
+                    Some(&request_id.to_string()),
+                    None,
+                )
+                .await
+                .ok();
             return build_redirect(
                 &redirect_uri,
                 &[("error", "access_denied"), ("state", &state)],
@@ -239,17 +248,21 @@ impl OidcService {
             .grant_consent(session.identity_id, client.id, organization_id, &scopes)
             .await
             .map_err(|_| ServerError::InvalidGrant)?;
-        let organization_slug: String =
-            sqlx::query_scalar("SELECT slug FROM organizations WHERE id = $1")
-                .bind(organization_id)
-                .fetch_one(&self.pool)
-                .await?;
+        self.audit
+            .record_allowed(
+                Some(session.identity_id),
+                Some(organization_id),
+                "oidc.consent.granted",
+                Some(&request_id.to_string()),
+                None,
+            )
+            .await
+            .ok();
         self.issue_code(
             request_id,
             &client,
             session,
             organization_id,
-            &organization_slug,
             &scopes,
             &row.try_get::<String, _>("nonce")?,
             &redirect_uri,
@@ -265,7 +278,6 @@ impl OidcService {
         client: &neoid_applications::OAuthClient,
         session: &SessionContext,
         organization_id: Uuid,
-        organization_slug: &str,
         scopes: &[String],
         nonce: &str,
         redirect_uri: &str,
@@ -296,7 +308,16 @@ impl OidcService {
         .bind(CODE_TTL_MINUTES)
         .execute(&self.pool)
         .await?;
-        let _ = organization_slug;
+        self.audit
+            .record_allowed(
+                Some(session.identity_id),
+                Some(organization_id),
+                "oidc.code.issued",
+                Some(&request_id.to_string()),
+                None,
+            )
+            .await
+            .ok();
         build_redirect(redirect_uri, &[("code", code.expose()), ("state", state)])
     }
 }

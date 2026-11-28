@@ -389,6 +389,16 @@ impl OidcService {
         } else {
             None
         };
+        self.audit
+            .record_allowed(
+                Some(identity_id),
+                Some(organization_id),
+                "oidc.tokens.issued",
+                Some(&client.client_id),
+                None,
+            )
+            .await
+            .ok();
         Ok(TokenResponse {
             access_token: self.sign(&access, "at+jwt")?,
             token_type: "Bearer".to_owned(),

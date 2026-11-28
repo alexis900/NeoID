@@ -861,6 +861,31 @@ async fn oidc_flow_supports_multiple_applications() {
         .expect("location");
     assert!(location.contains("error=access_denied"), "{location}");
 
+    let audit_actions: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT action FROM audit_events WHERE organization_id = $1")
+            .bind(organization.id)
+            .fetch_all(&pool)
+            .await
+            .expect("audit events");
+    for expected in [
+        "application.created",
+        "application.updated",
+        "oauth.client.created",
+        "role.created",
+        "role.assigned",
+        "oidc.consent.granted",
+        "oidc.code.issued",
+        "oidc.tokens.issued",
+        "oidc.refresh.reused",
+        "oidc.access_token.revoked",
+        "oidc.logout",
+    ] {
+        assert!(
+            audit_actions.iter().any(|action| action == expected),
+            "missing audit event {expected}: {audit_actions:?}"
+        );
+    }
+
     sqlx::query("DELETE FROM signing_keys")
         .execute(&pool)
         .await

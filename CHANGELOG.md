@@ -6,6 +6,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Added
+
+- Taxonomía de eventos de auditoría en `docs/security/audit-events.md` y emisión de consentimiento, código y tokens OIDC.
+
 ## [0.5.0] - 2026-11-28
 
 ### Added
@@ -105,6 +109,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Versión 0.3.0 (M4 — MFA y step-up y deuda de M3).
 
 ## [Unreleased]
+
+### Added
+
+- Taxonomía de eventos de auditoría en `docs/security/audit-events.md` y emisión de consentimiento, código y tokens OIDC.
 
 ### Added
 
