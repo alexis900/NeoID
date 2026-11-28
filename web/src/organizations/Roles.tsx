@@ -273,13 +273,14 @@ export function RolesSection({
                     key={permission.key}
                     label={`${permission.key} · ${permission.description}`}
                     checked={selected.includes(permission.key)}
-                    onChange={(event) =>
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
                       setSelected((current) =>
-                        event.currentTarget.checked
+                        checked
                           ? [...current, permission.key]
                           : current.filter((item) => item !== permission.key),
-                      )
-                    }
+                      );
+                    }}
                   />
                 ))}
             </Stack>
@@ -309,13 +310,14 @@ export function RolesSection({
               key={role.id}
               label={`${role.name} (${role.key})`}
               checked={assigned.some((item) => item.id === role.id)}
-              onChange={(event) =>
+              onChange={(event) => {
+                const checked = event.currentTarget.checked;
                 setAssigned((current) =>
-                  event.currentTarget.checked
+                  checked
                     ? [...current, role]
                     : current.filter((item) => item.id !== role.id),
-                )
-              }
+                );
+              }}
             />
           ))}
         </Stack>
