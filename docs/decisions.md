@@ -7,8 +7,8 @@ Registro de decisiones abiertas y cerradas. Las decisiones de arquitectura con c
 | ID | Decisión | Estado | Recomendación | Punto de cierre |
 |---|---|---|---|---|
 | D1 | Reescritura de NeoUI en el repositorio actual | **Aceptada** | Tag `archive/0.1.0` + rama `rewrite/0.1.0` | M0 |
-| D2 | Implementación del OP OIDC sin librería madura | Abierta | JOSE + tipos propios + arnés de conformidad | M5 |
-| D3 | Formato del access token | Abierta | JWT RS256 `at+jwt` + denylist `jti` | M5 |
+| D2 | Implementación del OP OIDC sin librería madura | **Aceptada** (condicionada) | JOSE + tipos propios + arnés de conformidad; PoC en ADR-0011 | M6 |
+| D3 | Formato del access token | **Aceptada** | JWT RS256 `at+jwt` + denylist `jti`; PoC en ADR-0011 | M6 |
 | D4 | RLS como endurecimiento | Abierta | App-level en 0.x; RLS como puerta de 1.0 | 1.0 |
 | D5 | `sub` global o pairwise | Abierta | Global estable; revisar antes de 1.0 | 1.0 |
 | D6 | Email saliente | Abierta | SMTP con `lettre` + `askama`; sin SaaS obligatorio | M3 |
@@ -31,13 +31,13 @@ Se reescribe en el repositorio `alexis900/NeoUI`, conservando historial mediante
 
 ## D2 — Proveedor OIDC
 
-No existe una librería Rust madura de OP. Se propone implementar la superficie con JOSE y un arnés de conformidad. La prueba de concepto de M5 debe demostrar el flujo completo antes de ratificar.
+No existe una librería Rust madura de OP. Se implementa la superficie con JOSE y un arnés de conformidad. La PoC de M5 valida código de un solo uso, PKCE S256, nonce, state, JWT RS256 y JWKS; el flujo HTTP completo y la conformidad con `openidconnect` quedan para M6. Ver [ADR-0011](adr/0011-oidc-poc-and-d2-d3.md).
 
-**Si falla:** se abre un ADR nuevo con alternativas y se replantea el alcance de M6.
+**Si el arnés de M6 falla:** se abre un ADR nuevo con alternativas y se replantea el alcance.
 
 ## D3 — Access token
 
-JWT firmado permite validación offline por las aplicaciones, que es el caso de uso principal. La revocación inmediata se cubre con denylist `jti` para los casos explícitos y con TTL corto para el resto.
+JWT firmado permite validación offline por las aplicaciones, que es el caso de uso principal. La revocación inmediata se cubre con denylist `jti` para los casos explícitos y con TTL corto para el resto. Ratificada con la PoC de [ADR-0011](adr/0011-oidc-poc-and-d2-d3.md); `jti` y la validación RS256 están cubiertos.
 
 **Trade-off:** un token opaco permitiría revocación total inmediata a cambio de introspección en cada petición y más carga en NeoID.
 

@@ -6,7 +6,7 @@
     "license": {
       "name": "Proprietary"
     },
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "paths": {
     "/healthz": {
@@ -920,6 +920,240 @@
         }
       }
     },
+    "/v1/organizations/{organization_id}/groups": {
+      "get": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Lists the groups of the organization.",
+        "operationId": "list_groups",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GroupResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Creates a group.",
+        "operationId": "create_group",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "409": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/groups/{group_id}": {
+      "get": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Returns one group.",
+        "operationId": "get_group",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      },
+      "put": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Updates a group.",
+        "operationId": "update_group",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateGroupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "404": {},
+          "422": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Deletes a group.",
+        "operationId": "delete_group",
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/groups/{group_id}/members": {
+      "get": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Lists the members of a group.",
+        "operationId": "group_members",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GroupMemberResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/groups/{group_id}/members/{membership_id}": {
+      "put": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Adds a membership to a group.",
+        "operationId": "add_group_member",
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Removes a membership from a group.",
+        "operationId": "remove_group_member",
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/groups/{group_id}/roles": {
+      "get": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Lists the roles granted through a group.",
+        "operationId": "group_roles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RoleResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/groups/{group_id}/roles/{role_id}": {
+      "put": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Assigns a role to a group.",
+        "operationId": "assign_group_role",
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Removes a role from a group.",
+        "operationId": "unassign_group_role",
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      }
+    },
     "/v1/organizations/{organization_id}/invitations": {
       "get": {
         "tags": [
@@ -983,6 +1217,31 @@
         }
       }
     },
+    "/v1/organizations/{organization_id}/me/permissions": {
+      "get": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Returns the caller's effective permissions in the organization.",
+        "operationId": "my_permissions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {}
+        }
+      }
+    },
     "/v1/organizations/{organization_id}/members": {
       "get": {
         "tags": [
@@ -1005,6 +1264,211 @@
           },
           "401": {},
           "404": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/members/{membership_id}/roles": {
+      "get": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Lists the roles directly assigned to a membership.",
+        "operationId": "membership_roles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RoleResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/members/{membership_id}/roles/{role_id}": {
+      "put": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Assigns a role to a membership.",
+        "operationId": "assign_role",
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Removes a role from a membership.",
+        "operationId": "unassign_role",
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/roles": {
+      "get": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Lists the roles of the organization.",
+        "operationId": "list_roles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RoleResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Creates a custom role.",
+        "operationId": "create_role",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "409": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/roles/{role_id}": {
+      "get": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Returns one role.",
+        "operationId": "get_role",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      },
+      "put": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Updates a custom role.",
+        "operationId": "update_role",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateRoleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "404": {},
+          "422": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Deletes a custom role.",
+        "operationId": "delete_role",
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/v1/permissions": {
+      "get": {
+        "tags": [
+          "authorization"
+        ],
+        "summary": "Returns the permission catalog.",
+        "operationId": "permissions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PermissionResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {}
         }
       }
     }
@@ -1187,6 +1651,58 @@
             "type": "string",
             "format": "uuid",
             "description": "Identifier returned by the enrollment endpoint."
+          }
+        }
+      },
+      "CreateGroupRequest": {
+        "type": "object",
+        "description": "Group creation payload.",
+        "required": [
+          "slug",
+          "name"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Description."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Public slug."
+          }
+        }
+      },
+      "CreateRoleRequest": {
+        "type": "object",
+        "description": "Role creation payload.",
+        "required": [
+          "key",
+          "name",
+          "permissions"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Description."
+          },
+          "key": {
+            "type": "string",
+            "description": "Stable key."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Permission keys."
           }
         }
       },
@@ -1380,6 +1896,71 @@
           }
         }
       },
+      "GroupMemberResponse": {
+        "type": "object",
+        "description": "Group member returned by the API.",
+        "required": [
+          "membership_id",
+          "identity_id",
+          "display_name",
+          "email"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "email": {
+            "type": "string",
+            "description": "Primary email."
+          },
+          "identity_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identity identifier."
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Membership identifier."
+          }
+        }
+      },
+      "GroupResponse": {
+        "type": "object",
+        "description": "Group returned by the API.",
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "description",
+          "member_count"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Description."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identifier."
+          },
+          "member_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Number of members."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Public slug."
+          }
+        }
+      },
       "InvitationResponse": {
         "type": "object",
         "description": "Invitation row returned by the API.",
@@ -1472,6 +2053,7 @@
         "type": "object",
         "description": "Member row returned by the API.",
         "required": [
+          "membership_id",
           "identity_id",
           "display_name",
           "email",
@@ -1490,6 +2072,11 @@
             "type": "string",
             "format": "uuid",
             "description": "Identity identifier."
+          },
+          "membership_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Membership identifier."
           },
           "status": {
             "type": "string",
@@ -1591,6 +2178,29 @@
           "slug": {
             "type": "string",
             "description": "Public slug."
+          }
+        }
+      },
+      "PermissionResponse": {
+        "type": "object",
+        "description": "Catalog entry returned by the API.",
+        "required": [
+          "key",
+          "description",
+          "category"
+        ],
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Category."
+          },
+          "description": {
+            "type": "string",
+            "description": "Description."
+          },
+          "key": {
+            "type": "string",
+            "description": "Stable key."
           }
         }
       },
@@ -1745,6 +2355,48 @@
           }
         }
       },
+      "RoleResponse": {
+        "type": "object",
+        "description": "Role returned by the API.",
+        "required": [
+          "id",
+          "key",
+          "name",
+          "description",
+          "is_system",
+          "permissions"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Description."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identifier."
+          },
+          "is_system": {
+            "type": "boolean",
+            "description": "Whether it is a built-in role."
+          },
+          "key": {
+            "type": "string",
+            "description": "Stable key."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Granted permissions."
+          }
+        }
+      },
       "SessionResponse": {
         "type": "object",
         "description": "Session response.",
@@ -1896,6 +2548,48 @@
             "type": "string",
             "format": "uuid",
             "description": "Target organization."
+          }
+        }
+      },
+      "UpdateGroupRequest": {
+        "type": "object",
+        "description": "Group update payload.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Description."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          }
+        }
+      },
+      "UpdateRoleRequest": {
+        "type": "object",
+        "description": "Role update payload.",
+        "required": [
+          "name",
+          "permissions"
+        ],
+        "properties": {
+          "description": {
+            "type": "string",
+            "description": "Description."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Permission keys."
           }
         }
       },
