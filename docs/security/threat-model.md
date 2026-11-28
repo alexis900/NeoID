@@ -81,6 +81,7 @@ PostgreSQL  ── red privada, sin exposición pública
 - TOTP no es resistente a phishing en tiempo real; passkeys queda como evolución posterior a 1.0.
 - El administrador de plataforma puede operar sobre cualquier organización; se compensa con auditoría y step-up.
 - La aplicación es un único proceso en 0.x; la alta disponibilidad no forma parte del alcance.
+- El throttle en memoria no comparte estado entre procesos ni sobrevive a un reinicio; no se escala horizontalmente hasta moverlo a PostgreSQL (ADR-0013).
 - La verificación de email depende del proveedor SMTP configurado.
 - El aislamiento se garantiza en aplicación; RLS se evaluará como endurecimiento antes de 1.0.
 
