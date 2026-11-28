@@ -251,6 +251,20 @@ async fn custom_roles_and_groups_grant_permissions() {
         .await
         .expect("group roles");
     assert_eq!(group_roles.len(), 1);
+
+    let owner_role = role_id(&fixture.pool, fixture.org, "owner").await;
+    let error = fixture
+        .authz
+        .assign_group_role(
+            fixture.org,
+            fixture.owner_identity,
+            group.id,
+            owner_role,
+            None,
+        )
+        .await
+        .expect_err("owner via group");
+    assert!(matches!(error, AuthzError::Validation(_)));
     assert!(
         fixture
             .authz

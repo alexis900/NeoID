@@ -875,6 +875,20 @@ impl AuthorizationService {
         role_id: Uuid,
         request_id: Option<&str>,
     ) -> Result<(), AuthzError> {
+        let key: Option<String> =
+            sqlx::query_scalar("SELECT key FROM roles WHERE id = $1 AND organization_id = $2")
+                .bind(role_id)
+                .bind(organization_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        let Some(key) = key else {
+            return Err(AuthzError::NotFound);
+        };
+        if key == "owner" {
+            return Err(AuthzError::Validation(
+                "the owner role cannot be granted through a group",
+            ));
+        }
         let role_permissions = self.role_permissions(organization_id, role_id).await?;
         let actor_permissions = self.effective_permissions(actor, organization_id).await?;
         if !role_permissions.is_subset(&actor_permissions) {
