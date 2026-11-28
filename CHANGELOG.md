@@ -6,6 +6,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Changed
+
+- Licencia del repositorio fijada como Apache-2.0 (D13, [ADR-0012](docs/adr/0012-apache-2.0-license.md)).
+
 ## [0.4.0] - 2026-11-28
 
 ### Added

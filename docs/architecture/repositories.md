@@ -39,3 +39,7 @@ Si en el futuro se decide consolidar en un monorepo:
 3. El historial de NeoUI se preserva mediante `git subtree` o fusión con historia.
 
 Nada en el diseño actual impide esa consolidación. La decisión de mantener repos separados es de operación, no estructural.
+
+## Licencia
+
+NeoID se distribuye bajo Apache-2.0. NeoUI también se distribuye bajo Apache-2.0 desde la versión 0.1.7; la licencia de NeoID no se extiende al submódulo, pero ambas son compatibles. Ver [ADR-0012](../adr/0012-apache-2.0-license.md).

@@ -18,7 +18,7 @@ Registro de decisiones abiertas y cerradas. Las decisiones de arquitectura con c
 | D10 | Idiomas de la consola | Abierta | Copy externalizada; primer locale `es` | M8 |
 | D11 | Registro de usuarios | Abierta | Solo por invitación en 0.x | M2 |
 | D12 | Passkeys/WebAuthn | Aplazada | Fuera de 0.x; esquema preparado | Post-1.0 |
-| D13 | Licencia | Abierta | Privado por ahora | Release |
+| D13 | Licencia | **Aceptada** | Apache-2.0; NeoUI también Apache-2.0 desde 0.1.7 | Release |
 | D14 | `sqlx` 0.9.1 vs 0.8.x | Abierta | Validar en M1; fijar 0.8.x si hay fricción | M1 |
 | D15 | Integración LDAP | **Aplazada** | Pasarela de solo lectura después de 1.0; nunca servidor LDAP ni unión a dominio | Post-1.0 |
 | D16 | Permisos por aplicación | **Aceptada** | Catálogo global namespaced + `application_permissions`; scopes 1:1 y roles de organización | M6 |
@@ -44,6 +44,14 @@ JWT firmado permite validación offline por las aplicaciones, que es el caso de 
 ## D4 — RLS
 
 El aislamiento se garantiza en aplicación con `TenantScope`, claves compuestas y tests. RLS exige fijar el tenant por transacción y complica el pool. Se evaluará antes de 1.0 con una medición de coste y una prueba de concepto.
+
+## D13 — Licencia
+
+NeoID se distribuye bajo Apache License 2.0. Es una licencia permisiva con concesión explícita de patentes, cláusula de marca y términos de contribución claros; permite uso comercial, despliegue interno y derivados sin copyleft. Es el estándar de facto en proveedores de identidad open source.
+
+El código original de este repositorio queda cubierto; las dependencias conservan sus licencias. NeoUI vive en otro repositorio y también se distribuye bajo Apache-2.0 desde la versión 0.1.7; el submódulo de NeoID apunta a ese tag.
+
+La decisión completa está en [ADR-0012](adr/0012-apache-2.0-license.md). Las distribuciones (imagen y bundle web) deben incluir una copia de `LICENSE`.
 
 ## D16 — Permisos por aplicación
 

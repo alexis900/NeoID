@@ -15,6 +15,7 @@ Cada ADR registra una decisión con su contexto, alternativas y consecuencias. U
 | [0009](0009-application-permissions.md) | Permisos por aplicación | Aceptado |
 | [0010](0010-email-oauth2.md) | OAuth2 para el correo saliente | Aceptado |
 | [0011](0011-oidc-poc-and-d2-d3.md) | PoC OIDC y ratificación D2/D3 | Aceptado |
+| [0012](0012-apache-2.0-license.md) | Licencia Apache-2.0 | Aceptado |
 
 ## Convención
 
