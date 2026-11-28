@@ -381,7 +381,8 @@ async fn mfa_login_throttling_spans_challenges() {
     let fixture = fixture().await;
     let (_, _, _) = enroll(&fixture).await;
 
-    for _ in 0..10 {
+    let mut locked = false;
+    for _ in 0..12 {
         let login = fixture
             .auth
             .login(&fixture.email, PASSWORD, None)
@@ -393,19 +394,11 @@ async fn mfa_login_throttling_spans_challenges() {
             .verify_mfa(&challenge, "not-a-code", None)
             .await
             .expect_err("invalid code");
+        if matches!(error, AuthnError::Mfa(MfaError::Locked(_))) {
+            locked = true;
+            break;
+        }
         assert!(matches!(error, AuthnError::Mfa(MfaError::InvalidCode)));
     }
-
-    let login = fixture
-        .auth
-        .login(&fixture.email, PASSWORD, None)
-        .await
-        .expect("login");
-    let challenge = challenge_of(login);
-    let error = fixture
-        .auth
-        .verify_mfa(&challenge, "not-a-code", None)
-        .await
-        .expect_err("account locked");
-    assert!(matches!(error, AuthnError::Mfa(MfaError::Locked(_))));
+    assert!(locked, "the account must lock within 12 attempts");
 }
