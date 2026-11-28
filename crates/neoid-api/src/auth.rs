@@ -10,6 +10,7 @@ use neoid_authn::{AuthnError, Login, MfaError, SessionContext};
 use neoid_core::is_trusted_proxy;
 use neoid_identity::EmailAddress;
 use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq as _;
 use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
@@ -18,10 +19,34 @@ use crate::tenant::{CurrentIdentity, CurrentSession};
 
 const SECURE_COOKIE: &str = "__Host-neoid_session";
 const DEV_COOKIE: &str = "neoid_session";
+const SECURE_CSRF_COOKIE: &str = "__Host-neoid_csrf";
+const DEV_CSRF_COOKIE: &str = "neoid_csrf";
 const SESSION_MAX_AGE: u64 = 12 * 60 * 60;
+const CSRF_HEADER: &str = "x-csrf-token";
 
 fn cookie_name(secure: bool) -> &'static str {
     if secure { SECURE_COOKIE } else { DEV_COOKIE }
+}
+
+fn csrf_cookie_name(secure: bool) -> &'static str {
+    if secure {
+        SECURE_CSRF_COOKIE
+    } else {
+        DEV_CSRF_COOKIE
+    }
+}
+
+fn cookie_value<'a>(headers: &'a HeaderMap, names: &[&str]) -> Option<&'a str> {
+    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
+    for part in raw.split(';') {
+        let Some((name, value)) = part.trim().split_once('=') else {
+            continue;
+        };
+        if names.contains(&name) {
+            return Some(value);
+        }
+    }
+    None
 }
 
 /// Reads the session token from the cookie header.
@@ -29,16 +54,47 @@ fn cookie_name(secure: bool) -> &'static str {
 /// Production deployments only accept the `__Host-` cookie. The unprefixed
 /// development cookie would let a sibling subdomain set or shadow the session.
 pub fn session_token(headers: &HeaderMap, secure: bool) -> Option<String> {
-    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
-    for part in raw.split(';') {
-        let Some((name, value)) = part.trim().split_once('=') else {
-            continue;
-        };
-        if name == SECURE_COOKIE || (!secure && name == DEV_COOKIE) {
-            return Some(value.to_owned());
-        }
+    let names: &[&str] = if secure {
+        &[SECURE_COOKIE]
+    } else {
+        &[SECURE_COOKIE, DEV_COOKIE]
+    };
+    cookie_value(headers, names).map(str::to_owned)
+}
+
+/// Reads the CSRF cookie.
+pub(crate) fn csrf_token(headers: &HeaderMap, secure: bool) -> Option<String> {
+    let names: &[&str] = if secure {
+        &[SECURE_CSRF_COOKIE]
+    } else {
+        &[SECURE_CSRF_COOKIE, DEV_CSRF_COOKIE]
+    };
+    cookie_value(headers, names).map(str::to_owned)
+}
+
+/// Reads the submitted CSRF header.
+pub(crate) fn csrf_header(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(CSRF_HEADER)
+        .and_then(|value| value.to_str().ok())
+}
+
+/// Compares the cookie and the header in constant time.
+pub(crate) fn csrf_matches(cookie: &str, submitted: &str) -> bool {
+    cookie.as_bytes().ct_eq(submitted.as_bytes()).into()
+}
+
+/// Builds the non-`HttpOnly` CSRF cookie.
+pub(crate) fn csrf_cookie(state: &AppState, token: &str) -> HeaderValue {
+    let secure = state.cookie_secure();
+    let mut cookie = format!(
+        "{}={token}; Path=/; SameSite=Lax; Max-Age={SESSION_MAX_AGE}",
+        csrf_cookie_name(secure)
+    );
+    if secure {
+        cookie.push_str("; Secure");
     }
-    None
+    HeaderValue::from_str(&cookie).expect("valid cookie header")
 }
 
 pub(crate) fn session_cookie(state: &AppState, token: &str) -> HeaderValue {

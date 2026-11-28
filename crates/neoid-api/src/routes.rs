@@ -384,6 +384,18 @@ async fn csrf_guard(State(state): State<AppState>, request: Request, next: Next)
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
     );
     if mutating {
+        if state.csrf_enabled() {
+            let Some(cookie) = crate::auth::csrf_token(request.headers(), state.cookie_secure())
+            else {
+                return ApiError::Forbidden.into_response();
+            };
+            let Some(submitted) = crate::auth::csrf_header(request.headers()) else {
+                return ApiError::Forbidden.into_response();
+            };
+            if !crate::auth::csrf_matches(&cookie, submitted) {
+                return ApiError::Forbidden.into_response();
+            }
+        }
         if let Some(origin) = request.headers().get(header::ORIGIN) {
             let allowed = state
                 .issuer_origin()
@@ -401,7 +413,20 @@ async fn csrf_guard(State(state): State<AppState>, request: Request, next: Next)
             return ApiError::Forbidden.into_response();
         }
     }
-    next.run(request).await
+
+    let set_csrf = !mutating
+        && state.csrf_enabled()
+        && crate::auth::csrf_token(request.headers(), state.cookie_secure()).is_none();
+
+    let mut response = next.run(request).await;
+    if set_csrf {
+        let token = neoid_identity::token::PlainToken::generate().expect("secure randomness");
+        response.headers_mut().append(
+            header::SET_COOKIE,
+            crate::auth::csrf_cookie(&state, token.expose()),
+        );
+    }
+    response
 }
 
 async fn not_found() -> ApiError {

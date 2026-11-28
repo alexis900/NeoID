@@ -92,7 +92,7 @@ async fn extracts_the_scope_and_denies_foreign_tenants() {
     .await
     .expect("membership");
 
-    let state = AppState::new(pool.clone(), false);
+    let state = AppState::new(pool.clone(), false).with_csrf(false);
     let app = Router::new()
         .route("/organizations/{organization_id}/probe", get(probe))
         .layer(Extension(CurrentIdentity(identity_id)))

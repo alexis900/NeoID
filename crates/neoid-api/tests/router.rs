@@ -13,7 +13,7 @@ fn state(metrics_enabled: bool) -> AppState {
     let pool = PgPoolOptions::new()
         .connect_lazy("postgres://neoid:neoid@127.0.0.1:1/neoid")
         .expect("lazy pool");
-    AppState::new(pool, metrics_enabled)
+    AppState::new(pool, metrics_enabled).with_csrf(false)
 }
 
 fn state_without_database() -> AppState {
@@ -21,7 +21,7 @@ fn state_without_database() -> AppState {
         .acquire_timeout(std::time::Duration::from_millis(50))
         .connect_lazy("postgres://neoid:neoid@127.0.0.1:1/neoid")
         .expect("lazy pool");
-    AppState::new(pool, false)
+    AppState::new(pool, false).with_csrf(false)
 }
 
 async fn body_of(response: axum::response::Response) -> String {
