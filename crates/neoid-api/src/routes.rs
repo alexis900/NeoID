@@ -68,37 +68,7 @@ pub fn router(state: AppState) -> Router {
             "/v1/admin/settings",
             get(crate::settings::read_settings).put(crate::settings::update_settings),
         )
-        .route("/v1/auth/login", post(crate::auth::login))
-        .route("/v1/auth/logout", post(crate::auth::logout))
-        .route("/v1/auth/session", get(crate::auth::current))
-        .route(
-            "/v1/auth/password",
-            axum::routing::put(crate::auth::change_password),
-        )
-        .route(
-            "/v1/auth/preferences",
-            axum::routing::put(crate::auth::update_preferences),
-        )
-        .route(
-            "/v1/auth/password-reset/request",
-            post(crate::auth::request_reset),
-        )
-        .route(
-            "/v1/auth/password-reset/confirm",
-            post(crate::auth::confirm_reset),
-        )
-        .route(
-            "/v1/auth/organization",
-            post(crate::auth::switch_organization),
-        )
-        .route(
-            "/v1/auth/sessions/revoke-all",
-            post(crate::auth::revoke_all),
-        )
-        .route(
-            "/v1/auth/organizations",
-            get(crate::auth::list_organizations),
-        )
+        .merge(auth_routes())
         .route(
             "/v1/organizations/{organization_id}/members",
             get(crate::members::list_members),
@@ -122,6 +92,54 @@ pub fn router(state: AppState) -> Router {
         .layer(CatchPanicLayer::new())
         .layer(SetRequestIdLayer::new(REQUEST_ID_HEADER, MakeRequestIdV7))
         .with_state(state)
+}
+
+fn auth_routes() -> Router<AppState> {
+    Router::new()
+        .route("/v1/auth/login", post(crate::auth::login))
+        .route("/v1/auth/logout", post(crate::auth::logout))
+        .route("/v1/auth/session", get(crate::auth::current))
+        .route(
+            "/v1/auth/password",
+            axum::routing::put(crate::auth::change_password),
+        )
+        .route(
+            "/v1/auth/preferences",
+            axum::routing::put(crate::auth::update_preferences),
+        )
+        .route(
+            "/v1/auth/password-reset/request",
+            post(crate::auth::request_reset),
+        )
+        .route(
+            "/v1/auth/password-reset/confirm",
+            post(crate::auth::confirm_reset),
+        )
+        .route(
+            "/v1/auth/organization",
+            post(crate::auth::switch_organization),
+        )
+        .route("/v1/auth/sessions", get(crate::auth::list_sessions))
+        .route(
+            "/v1/auth/sessions/revoke-all",
+            post(crate::auth::revoke_all),
+        )
+        .route(
+            "/v1/auth/sessions/{session_id}",
+            delete(crate::auth::revoke_session),
+        )
+        .route(
+            "/v1/auth/organizations",
+            get(crate::auth::list_organizations),
+        )
+        .route(
+            "/v1/auth/mfa",
+            get(crate::mfa::status).delete(crate::mfa::disable),
+        )
+        .route("/v1/auth/mfa/enroll", post(crate::mfa::enroll))
+        .route("/v1/auth/mfa/enroll/confirm", post(crate::mfa::confirm))
+        .route("/v1/auth/mfa/verify", post(crate::mfa::verify))
+        .route("/v1/auth/step-up", post(crate::mfa::step_up))
 }
 
 fn admin_email_oauth2_routes() -> Router<AppState> {

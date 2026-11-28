@@ -6,7 +6,7 @@
     "license": {
       "name": "Proprietary"
     },
-    "version": "0.2.2"
+    "version": "0.3.0"
   },
   "paths": {
     "/healthz": {
@@ -471,6 +471,16 @@
           "required": true
         },
         "responses": {
+          "200": {
+            "description": "Second factor required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
           "204": {},
           "401": {
             "description": "Invalid credentials"
@@ -490,6 +500,128 @@
         "operationId": "logout",
         "responses": {
           "204": {}
+        }
+      }
+    },
+    "/v1/auth/mfa": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Returns the second-factor state of the current identity.",
+        "operationId": "status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MfaStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Disables MFA after checking the password and a recent step-up.",
+        "operationId": "disable",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisableMfaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/auth/mfa/enroll": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Starts TOTP enrollment and returns the secret, URI and QR.",
+        "operationId": "enroll",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollmentResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "409": {}
+        }
+      }
+    },
+    "/v1/auth/mfa/enroll/confirm": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Confirms enrollment and returns the recovery codes exactly once.",
+        "operationId": "confirm",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmEnrollmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodesResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/auth/mfa/verify": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Completes a login challenge and sets the session cookie.",
+        "operationId": "verify",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyMfaRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "429": {}
         }
       }
     },
@@ -656,6 +788,30 @@
         }
       }
     },
+    "/v1/auth/sessions": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Lists the live sessions of the current identity.",
+        "operationId": "list_sessions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SessionSummary"
+                  }
+                }
+              }
+            }
+          },
+          "401": {}
+        }
+      }
+    },
     "/v1/auth/sessions/revoke-all": {
       "post": {
         "tags": [
@@ -666,6 +822,45 @@
         "responses": {
           "204": {},
           "401": {}
+        }
+      }
+    },
+    "/v1/auth/sessions/{session_id}": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Revokes one session owned by the current identity.",
+        "operationId": "revoke_session",
+        "responses": {
+          "204": {},
+          "401": {},
+          "404": {}
+        }
+      }
+    },
+    "/v1/auth/step-up": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Elevates the current session for sensitive operations.",
+        "operationId": "step_up",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "409": {},
+          "429": {}
         }
       }
     },
@@ -971,6 +1166,25 @@
           }
         }
       },
+      "ConfirmEnrollmentRequest": {
+        "type": "object",
+        "description": "Enrollment confirmation payload.",
+        "required": [
+          "factor_id",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Current TOTP code."
+          },
+          "factor_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identifier returned by the enrollment endpoint."
+          }
+        }
+      },
       "CreateUserRequest": {
         "type": "object",
         "description": "New user payload.",
@@ -1015,6 +1229,19 @@
             "type": "string",
             "format": "uuid",
             "description": "Identity id."
+          }
+        }
+      },
+      "DisableMfaRequest": {
+        "type": "object",
+        "description": "MFA disable payload.",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "Current account password."
           }
         }
       },
@@ -1119,6 +1346,35 @@
           }
         }
       },
+      "EnrollmentResponse": {
+        "type": "object",
+        "description": "Pending enrollment data.",
+        "required": [
+          "factor_id",
+          "secret",
+          "otpauth_uri",
+          "qr_data_uri"
+        ],
+        "properties": {
+          "factor_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Factor identifier required to confirm."
+          },
+          "otpauth_uri": {
+            "type": "string",
+            "description": "`otpauth://` URI."
+          },
+          "qr_data_uri": {
+            "type": "string",
+            "description": "QR as an SVG `data:` URI."
+          },
+          "secret": {
+            "type": "string",
+            "description": "Base32 secret for manual entry."
+          }
+        }
+      },
       "InvitationResponse": {
         "type": "object",
         "description": "Invitation row returned by the API.",
@@ -1187,6 +1443,26 @@
           }
         }
       },
+      "LoginResponse": {
+        "type": "object",
+        "description": "Login response when a second factor is required.",
+        "required": [
+          "mfa_required"
+        ],
+        "properties": {
+          "challenge": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Single-use challenge for `/v1/auth/mfa/verify`."
+          },
+          "mfa_required": {
+            "type": "boolean",
+            "description": "Always true in this response."
+          }
+        }
+      },
       "MemberResponse": {
         "type": "object",
         "description": "Member row returned by the API.",
@@ -1213,6 +1489,40 @@
           "status": {
             "type": "string",
             "description": "Membership status."
+          }
+        }
+      },
+      "MfaStatusResponse": {
+        "type": "object",
+        "description": "Second-factor state.",
+        "required": [
+          "enabled",
+          "recovery_remaining"
+        ],
+        "properties": {
+          "confirmed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Confirmation time formatted for display."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether a confirmed factor exists."
+          },
+          "factor_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Active factor, if any."
+          },
+          "recovery_remaining": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Recovery codes that have not been used."
           }
         }
       },
@@ -1370,6 +1680,22 @@
           }
         }
       },
+      "RecoveryCodesResponse": {
+        "type": "object",
+        "description": "One-time recovery codes.",
+        "required": [
+          "recovery_codes"
+        ],
+        "properties": {
+          "recovery_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Plaintext codes; they are never returned again."
+          }
+        }
+      },
       "ResendVerificationRequest": {
         "type": "object",
         "description": "Request for a new verification message.",
@@ -1423,9 +1749,25 @@
           "theme",
           "locale",
           "timezone",
-          "notify_security_email"
+          "notify_security_email",
+          "mfa_enabled",
+          "amr",
+          "aal",
+          "step_up_fresh"
         ],
         "properties": {
+          "aal": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Authentication assurance level."
+          },
+          "amr": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Authentication methods used by this session."
+          },
           "identity_id": {
             "type": "string",
             "format": "uuid",
@@ -1439,6 +1781,10 @@
             "type": "string",
             "description": "Preferred language tag."
           },
+          "mfa_enabled": {
+            "type": "boolean",
+            "description": "Whether a second factor is active."
+          },
           "notify_security_email": {
             "type": "boolean",
             "description": "Whether security notices are sent by email."
@@ -1451,6 +1797,10 @@
             "format": "uuid",
             "description": "Active organization, if any."
           },
+          "step_up_fresh": {
+            "type": "boolean",
+            "description": "Whether the last step-up is still recent."
+          },
           "theme": {
             "type": "string",
             "description": "Saved theme: light, dark or system."
@@ -1458,6 +1808,49 @@
           "timezone": {
             "type": "string",
             "description": "Preferred IANA time zone."
+          }
+        }
+      },
+      "SessionSummary": {
+        "type": "object",
+        "description": "Live session summary for the owner.",
+        "required": [
+          "id",
+          "created_at",
+          "last_seen_at",
+          "current"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "Creation time."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether this is the session making the request."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Session identifier."
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Source address."
+          },
+          "last_seen_at": {
+            "type": "string",
+            "description": "Last activity."
+          },
+          "user_agent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Client user agent."
           }
         }
       },
@@ -1471,6 +1864,19 @@
           "status": {
             "type": "string",
             "description": "`active`, `suspended` or `deactivated`."
+          }
+        }
+      },
+      "StepUpRequest": {
+        "type": "object",
+        "description": "Step-up payload.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "TOTP code or recovery code."
           }
         }
       },
@@ -1550,6 +1956,24 @@
           "token": {
             "type": "string",
             "description": "Single-use token included in the message."
+          }
+        }
+      },
+      "VerifyMfaRequest": {
+        "type": "object",
+        "description": "Login second-step payload.",
+        "required": [
+          "challenge",
+          "code"
+        ],
+        "properties": {
+          "challenge": {
+            "type": "string",
+            "description": "Challenge returned by `/v1/auth/login`."
+          },
+          "code": {
+            "type": "string",
+            "description": "TOTP code or recovery code."
           }
         }
       }

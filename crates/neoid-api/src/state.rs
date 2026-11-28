@@ -198,6 +198,14 @@ impl AppState {
         &self.auth
     }
 
+    /// Enables TOTP storage and encryption with the instance master key.
+    #[must_use]
+    pub fn with_master_key(mut self, master_key: &str, issuer: impl Into<String>) -> Self {
+        let mfa = neoid_authn::MfaService::new(self.pool.clone(), master_key).with_issuer(issuer);
+        self.auth = self.auth.clone().with_mfa(mfa);
+        self
+    }
+
     /// Whether cookies must be `Secure`.
     #[must_use]
     pub fn cookie_secure(&self) -> bool {

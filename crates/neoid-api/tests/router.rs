@@ -210,3 +210,27 @@ async fn email_admin_endpoints_require_a_platform_admin() {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 }
+
+#[tokio::test]
+async fn session_endpoints_reject_requests_without_a_cookie() {
+    let app = router(state_without_database());
+    let requests = [
+        Request::get("/v1/auth/session")
+            .body(Body::empty())
+            .expect("request"),
+        Request::get("/v1/auth/sessions")
+            .body(Body::empty())
+            .expect("request"),
+        Request::get("/v1/auth/mfa")
+            .body(Body::empty())
+            .expect("request"),
+        Request::put("/v1/auth/password")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(r#"{"current_password":"x","new_password":"y"}"#))
+            .expect("request"),
+    ];
+    for request in requests {
+        let response = app.clone().oneshot(request).await.expect("response");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+}

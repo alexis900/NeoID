@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use axum::extract::{FromRequestParts, Path};
 use axum::http::request::Parts;
+use neoid_authn::SessionContext;
 use uuid::Uuid;
 
 use crate::error::ApiError;
@@ -27,13 +28,37 @@ impl FromRequestParts<AppState> for CurrentIdentity {
         if let Some(identity) = parts.extensions.get::<Self>().copied() {
             return Ok(identity);
         }
+        let session = CurrentSession::from_request_parts(parts, state).await?;
+        Ok(Self(session.identity_id))
+    }
+}
+
+/// Full session context for handlers that need `amr`, `aal` or step-up.
+#[derive(Debug, Clone)]
+pub struct CurrentSession(pub SessionContext);
+
+impl std::ops::Deref for CurrentSession {
+    type Target = SessionContext;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl FromRequestParts<AppState> for CurrentSession {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
         let token = crate::auth::session_token(&parts.headers).ok_or(ApiError::Unauthorized)?;
         let session = state
             .auth()
             .session(&token)
             .await
             .map_err(|_| ApiError::Unauthorized)?;
-        Ok(Self(session.identity_id))
+        Ok(Self(session))
     }
 }
 

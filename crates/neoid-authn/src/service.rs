@@ -3,26 +3,42 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use neoid_audit::AuditService;
 use neoid_identity::email::EmailAddress;
 use neoid_identity::mailer::{DiscardingMailer, Mailer, MailerError};
 use neoid_identity::token::{self, PlainToken};
-use neoid_organizations::{MembershipError, MembershipService};
+use neoid_organizations::{
+    EffectivePolicy, MembershipError, MembershipService, OrganizationError, OrganizationService,
+};
 use sqlx::{PgPool, Row as _};
 use uuid::Uuid;
 
+use crate::mfa::{Enrollment, MfaError, MfaService, MfaStatus};
 use crate::password::{self, PasswordPolicy};
-use crate::session::{SessionConfig, SessionError, SessionService, SessionToken};
+use crate::session::{
+    SessionConfig, SessionContext, SessionError, SessionLimits, SessionService, SessionToken,
+};
 use crate::throttle::{Throttle, ThrottleConfig};
 
 const RESET_TTL_SECONDS: f64 = 30.0 * 60.0;
 
 /// Login result.
 #[derive(Debug)]
-pub struct Login {
-    /// Plaintext session token for the cookie.
-    pub token: SessionToken,
-    /// Authenticated identity.
-    pub identity_id: Uuid,
+pub enum Login {
+    /// A full session was created.
+    Session {
+        /// Plaintext session token for the cookie.
+        token: SessionToken,
+        /// Authenticated identity.
+        identity_id: Uuid,
+    },
+    /// The password was correct but a second factor is required.
+    MfaRequired {
+        /// Single-use challenge for `verify_mfa`.
+        challenge: String,
+        /// Identity waiting for the second factor.
+        identity_id: Uuid,
+    },
 }
 
 /// Authentication failures.
@@ -43,6 +59,18 @@ pub enum AuthnError {
     /// The identity is not an active member of the organization.
     #[error(transparent)]
     Tenant(#[from] MembershipError),
+    /// The organization policy could not be read.
+    #[error(transparent)]
+    Organization(#[from] OrganizationError),
+    /// MFA is required but the instance has no secure storage configured.
+    #[error("second factor is not configured")]
+    MfaNotConfigured,
+    /// Second-factor verification failed.
+    #[error(transparent)]
+    Mfa(#[from] MfaError),
+    /// A recent step-up is required.
+    #[error("step-up required")]
+    StepUpRequired,
     /// Randomness failed.
     #[error(transparent)]
     Token(#[from] token::TokenError),
@@ -72,8 +100,11 @@ pub struct AuthnService {
     throttle: Arc<Throttle>,
     reset_throttle: Arc<Throttle>,
     membership: MembershipService,
+    organizations: OrganizationService,
+    audit: AuditService,
     mailer: Arc<dyn Mailer>,
     dummy_hash: String,
+    mfa: Option<MfaService>,
 }
 
 impl AuthnService {
@@ -87,15 +118,79 @@ impl AuthnService {
     ) -> Self {
         let dummy_hash = password::hash("dummy-password-for-timing").expect("dummy hash");
         let membership = MembershipService::new(pool.clone(), Arc::new(DiscardingMailer));
+        let organizations = OrganizationService::new(pool.clone());
+        let audit = AuditService::new(pool.clone());
         Self {
             pool: pool.clone(),
             sessions: SessionService::new(pool, sessions),
             throttle: Arc::new(Throttle::new(throttle)),
             reset_throttle: Arc::new(Throttle::new(ThrottleConfig::default())),
             membership,
+            organizations,
+            audit,
             mailer,
             dummy_hash,
+            mfa: None,
         }
+    }
+
+    async fn effective_policy(&self, identity_id: Uuid) -> Result<EffectivePolicy, AuthnError> {
+        Ok(self.organizations.effective_policy(identity_id).await?)
+    }
+
+    async fn session_limits(&self, identity_id: Uuid) -> Result<SessionLimits, AuthnError> {
+        let policy = self.effective_policy(identity_id).await?;
+        Ok(SessionLimits {
+            idle_seconds: policy.session_idle_seconds,
+            absolute_seconds: policy.session_absolute_seconds,
+        })
+    }
+
+    async fn password_policy(&self, identity_id: Uuid) -> Result<PasswordPolicy, AuthnError> {
+        Ok(PasswordPolicy::new(
+            self.effective_policy(identity_id)
+                .await?
+                .password_min_length,
+        ))
+    }
+
+    async fn audit_allowed(
+        &self,
+        actor: Uuid,
+        action: &str,
+        resource: Option<&str>,
+        request_id: Option<&str>,
+    ) {
+        if let Err(error) = self
+            .audit
+            .record_allowed(Some(actor), None, action, resource, request_id)
+            .await
+        {
+            tracing::error!(%error, action, "cannot write the audit event");
+        }
+    }
+
+    async fn audit_denied(
+        &self,
+        actor: Option<Uuid>,
+        action: &str,
+        resource: Option<&str>,
+        request_id: Option<&str>,
+    ) {
+        if let Err(error) = self
+            .audit
+            .record_denied(actor, None, action, resource, request_id)
+            .await
+        {
+            tracing::error!(%error, action, "cannot write the audit event");
+        }
+    }
+
+    /// Attaches the second-factor service.
+    #[must_use]
+    pub fn with_mfa(mut self, mfa: MfaService) -> Self {
+        self.mfa = Some(mfa);
+        self
     }
 
     /// Authenticates an email and password.
@@ -104,6 +199,17 @@ impl AuthnService {
         email: &EmailAddress,
         password: &str,
         ip: Option<&str>,
+    ) -> Result<Login, AuthnError> {
+        self.login_with_request(email, password, ip, None).await
+    }
+
+    /// Authenticates an email and password, recording the request id.
+    pub async fn login_with_request(
+        &self,
+        email: &EmailAddress,
+        password: &str,
+        ip: Option<&str>,
+        request_id: Option<&str>,
     ) -> Result<Login, AuthnError> {
         let now = Instant::now();
         let account = email.normalized();
@@ -127,7 +233,10 @@ impl AuthnService {
 
         let Some(row) = row else {
             let _ = password::verify(&self.dummy_hash, password);
-            self.throttle.record_failure(account, ip_key, now);
+            self.throttle
+                .record_failure(account, ip_key, Instant::now());
+            self.audit_denied(None, "auth.login.failed", None, request_id)
+                .await;
             return Err(AuthnError::InvalidCredentials);
         };
 
@@ -136,15 +245,28 @@ impl AuthnService {
         let stored: Option<String> = row.try_get("password_hash")?;
         let Some(stored) = stored else {
             let _ = password::verify(&self.dummy_hash, password);
-            self.throttle.record_failure(account, ip_key, now);
+            self.throttle
+                .record_failure(account, ip_key, Instant::now());
+            self.audit_denied(Some(identity_id), "auth.login.failed", None, request_id)
+                .await;
             return Err(AuthnError::InvalidCredentials);
         };
 
         if !password::verify(&stored, password) {
-            self.throttle.record_failure(account, ip_key, now);
+            self.throttle
+                .record_failure(account, ip_key, Instant::now());
+            self.audit_denied(Some(identity_id), "auth.login.failed", None, request_id)
+                .await;
             return Err(AuthnError::InvalidCredentials);
         }
         if status != "active" {
+            self.audit_denied(
+                Some(identity_id),
+                "auth.login.failed",
+                Some("inactive"),
+                request_id,
+            )
+            .await;
             return Err(AuthnError::Inactive);
         }
 
@@ -161,9 +283,198 @@ impl AuthnService {
         }
 
         self.throttle.record_success(account);
-        let token = self.sessions.create(identity_id, ip, None).await?;
+        if let Some(mfa) = &self.mfa
+            && mfa.has_active_factor(identity_id).await?
+        {
+            let challenge = mfa.create_challenge(identity_id, ip).await?;
+            return Ok(Login::MfaRequired {
+                challenge,
+                identity_id,
+            });
+        }
+        let limits = self.session_limits(identity_id).await?;
+        let token = self
+            .sessions
+            .create_authenticated(identity_id, ip, None, &["pwd"], 1, limits)
+            .await?;
+        self.audit_allowed(identity_id, "auth.login.succeeded", None, request_id)
+            .await;
+        self.audit_allowed(identity_id, "session.created", None, request_id)
+            .await;
         self.notify_new_login(identity_id, ip).await;
-        Ok(Login { token, identity_id })
+        Ok(Login::Session { token, identity_id })
+    }
+
+    /// Completes a login challenge with a TOTP or recovery code.
+    pub async fn verify_mfa(
+        &self,
+        challenge: &str,
+        code: &str,
+        ip: Option<&str>,
+    ) -> Result<SessionToken, AuthnError> {
+        let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
+        let verified = match mfa
+            .consume_challenge(challenge, code, crate::mfa::unix_now(), ip)
+            .await
+        {
+            Ok(verified) => verified,
+            Err(error) => {
+                self.audit_denied(None, "auth.mfa.failed", Some("login"), None)
+                    .await;
+                return Err(error.into());
+            }
+        };
+        let limits = self.session_limits(verified.identity_id).await?;
+        let token = self
+            .sessions
+            .create_authenticated(
+                verified.identity_id,
+                ip,
+                None,
+                &["pwd", verified.method],
+                2,
+                limits,
+            )
+            .await?;
+        self.audit_allowed(
+            verified.identity_id,
+            "auth.mfa.verified",
+            Some(verified.method),
+            None,
+        )
+        .await;
+        self.audit_allowed(verified.identity_id, "auth.login.succeeded", None, None)
+            .await;
+        self.audit_allowed(verified.identity_id, "session.created", None, None)
+            .await;
+        self.notify_new_login(verified.identity_id, ip).await;
+        Ok(token)
+    }
+
+    /// Elevates a session after a fresh TOTP or recovery code.
+    pub async fn step_up(
+        &self,
+        token: &str,
+        code: &str,
+        ip: Option<&str>,
+    ) -> Result<SessionToken, AuthnError> {
+        let session = self.sessions.validate(token).await?;
+        let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
+        let method = match mfa
+            .verify_identity_code(session.identity_id, code, ip)
+            .await
+        {
+            Ok(method) => method,
+            Err(error) => {
+                self.audit_denied(
+                    Some(session.identity_id),
+                    "auth.mfa.failed",
+                    Some("step_up"),
+                    None,
+                )
+                .await;
+                return Err(error.into());
+            }
+        };
+        self.sessions
+            .record_step_up(session.session_id, method)
+            .await?;
+        self.audit_allowed(
+            session.identity_id,
+            "auth.mfa.verified",
+            Some("step_up"),
+            None,
+        )
+        .await;
+        Ok(self.sessions.rotate(token).await?)
+    }
+
+    /// Rejects a sensitive operation without a recent step-up when MFA is on.
+    pub async fn require_step_up(&self, session: &SessionContext) -> Result<(), AuthnError> {
+        let Some(mfa) = &self.mfa else {
+            return Ok(());
+        };
+        if !mfa.has_active_factor(session.identity_id).await? {
+            return Ok(());
+        }
+        if session.step_up_fresh {
+            Ok(())
+        } else {
+            Err(AuthnError::StepUpRequired)
+        }
+    }
+
+    /// Reads the second-factor state.
+    pub async fn mfa_status(&self, identity_id: Uuid) -> Result<MfaStatus, AuthnError> {
+        let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
+        Ok(mfa.status(identity_id).await?)
+    }
+
+    /// Starts TOTP enrollment for an authenticated identity.
+    pub async fn start_mfa_enrollment(
+        &self,
+        identity_id: Uuid,
+        account: &str,
+    ) -> Result<Enrollment, AuthnError> {
+        let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
+        Ok(mfa.start_enrollment(identity_id, account).await?)
+    }
+
+    /// Confirms TOTP enrollment and returns the recovery codes once.
+    pub async fn confirm_mfa_enrollment(
+        &self,
+        identity_id: Uuid,
+        factor_id: Uuid,
+        code: &str,
+    ) -> Result<Vec<String>, AuthnError> {
+        let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
+        let codes = mfa.confirm_enrollment(identity_id, factor_id, code).await?;
+        self.audit_allowed(identity_id, "auth.mfa.enrolled", Some("totp"), None)
+            .await;
+        self.send_security_notice(
+            identity_id,
+            "Segundo factor activado en NeoID",
+            "Se ha activado la verificación en dos pasos. Guarda los códigos de recuperación \
+             en un lugar seguro.\n\nSi no has sido tú, desactívalo y cambia tu contraseña.\n"
+                .to_owned(),
+        )
+        .await;
+        Ok(codes)
+    }
+
+    /// Disables MFA after checking the password and a recent step-up.
+    pub async fn disable_mfa(
+        &self,
+        session: &SessionContext,
+        password: &str,
+    ) -> Result<(), AuthnError> {
+        self.require_step_up(session).await?;
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT password_hash FROM password_credentials WHERE identity_id = $1",
+        )
+        .bind(session.identity_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .flatten();
+        let Some(stored) = stored else {
+            return Err(AuthnError::InvalidCredentials);
+        };
+        if !password::verify(&stored, password) {
+            return Err(AuthnError::InvalidCredentials);
+        }
+        let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
+        mfa.disable(session.identity_id).await?;
+        self.audit_allowed(session.identity_id, "auth.mfa.disabled", Some("totp"), None)
+            .await;
+        self.send_security_notice(
+            session.identity_id,
+            "Segundo factor desactivado en NeoID",
+            "La verificación en dos pasos se ha desactivado y los códigos de recuperación se \
+             han eliminado.\n\nSi no has sido tú, cambia tu contraseña de inmediato.\n"
+                .to_owned(),
+        )
+        .await;
+        Ok(())
     }
 
     /// Sends a notice when the identity signs in from a different address.
@@ -253,7 +564,8 @@ impl AuthnService {
         if !password::verify(&stored, current_password) {
             return Err(AuthnError::InvalidCredentials);
         }
-        PasswordPolicy::default()
+        self.password_policy(identity_id)
+            .await?
             .validate(new_password, &email, &display_name)
             .map_err(AuthnError::WeakPassword)?;
         let phc =
@@ -270,6 +582,10 @@ impl AuthnService {
         self.sessions
             .revoke_all(identity_id, "password changed")
             .await?;
+        self.audit_allowed(identity_id, "auth.password.changed", None, None)
+            .await;
+        self.audit_allowed(identity_id, "session.revoked", Some("all"), None)
+            .await;
         self.send_security_notice(
             identity_id,
             "Contraseña cambiada en NeoID",
@@ -283,16 +599,51 @@ impl AuthnService {
 
     /// Revokes the session behind a token.
     pub async fn logout(&self, token: &str) -> Result<(), AuthnError> {
+        let identity = self
+            .sessions
+            .validate(token)
+            .await
+            .ok()
+            .map(|c| c.identity_id);
         self.sessions.revoke(token, "logout").await?;
+        if let Some(identity_id) = identity {
+            self.audit_allowed(identity_id, "session.revoked", Some("current"), None)
+                .await;
+        }
         Ok(())
+    }
+
+    /// Lists the live sessions of an identity.
+    pub async fn sessions(
+        &self,
+        identity_id: Uuid,
+    ) -> Result<Vec<crate::session::SessionInfo>, AuthnError> {
+        Ok(self.sessions.list(identity_id).await?)
+    }
+
+    /// Revokes one session owned by the identity.
+    pub async fn revoke_session(
+        &self,
+        identity_id: Uuid,
+        session_id: Uuid,
+    ) -> Result<bool, AuthnError> {
+        let revoked = self.sessions.revoke_id(identity_id, session_id).await?;
+        if revoked {
+            self.audit_allowed(identity_id, "session.revoked", Some("individual"), None)
+                .await;
+        }
+        Ok(revoked)
     }
 
     /// Revokes every session of an identity.
     pub async fn revoke_all(&self, identity_id: Uuid) -> Result<u64, AuthnError> {
-        Ok(self
+        let revoked = self
             .sessions
             .revoke_all(identity_id, "user requested")
-            .await?)
+            .await?;
+        self.audit_allowed(identity_id, "session.revoked", Some("all"), None)
+            .await;
+        Ok(revoked)
     }
 
     /// Validates a session token.
@@ -311,9 +662,18 @@ impl AuthnService {
         self.membership
             .resolve_tenant(session.identity_id, organization_id, request_id)
             .await?;
+        let organization = self
+            .organizations
+            .find_by_id(organization_id)
+            .await?
+            .ok_or(AuthnError::InvalidCredentials)?;
+        let limits = SessionLimits {
+            idle_seconds: organization.policy.session_idle_seconds,
+            absolute_seconds: organization.policy.session_absolute_seconds,
+        };
         Ok(self
             .sessions
-            .rotate_with_organization(token, organization_id)
+            .rotate_with_organization(token, organization_id, limits)
             .await?)
     }
 
@@ -334,7 +694,7 @@ impl AuthnService {
             return Ok(());
         }
         self.reset_throttle
-            .record_failure(email.normalized(), ip_key, now);
+            .record_failure(email.normalized(), ip_key, Instant::now());
 
         let identity: Option<Uuid> = sqlx::query_scalar(
             "SELECT identity_id FROM identity_emails
@@ -346,6 +706,8 @@ impl AuthnService {
         let Some(identity_id) = identity else {
             return Ok(());
         };
+        self.audit_allowed(identity_id, "auth.recovery.requested", None, None)
+            .await;
 
         let plaintext = PlainToken::generate()?;
         let hash = token::hash(plaintext.expose());
@@ -403,7 +765,8 @@ impl AuthnService {
         let display_name: String = row.try_get("display_name")?;
         let email: String = row.try_get("email")?;
 
-        PasswordPolicy::default()
+        self.password_policy(identity_id)
+            .await?
             .validate(new_password, &email, &display_name)
             .map_err(AuthnError::WeakPassword)?;
         let phc =
@@ -436,6 +799,10 @@ impl AuthnService {
         .await?;
 
         transaction.commit().await?;
+        self.audit_allowed(identity_id, "auth.recovery.completed", None, None)
+            .await;
+        self.audit_allowed(identity_id, "session.revoked", Some("all"), None)
+            .await;
         self.send_security_notice(
             identity_id,
             "Contraseña restablecida en NeoID",

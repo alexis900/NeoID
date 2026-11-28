@@ -3,10 +3,10 @@
 use std::net::{IpAddr, SocketAddr};
 
 use axum::Json;
-use axum::extract::{ConnectInfo, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use neoid_authn::{AuthnError, SessionContext};
+use neoid_authn::{AuthnError, Login, MfaError, SessionContext};
 use neoid_core::is_trusted_proxy;
 use neoid_identity::EmailAddress;
 use serde::{Deserialize, Serialize};
@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
-use crate::tenant::CurrentIdentity;
+use crate::tenant::{CurrentIdentity, CurrentSession};
 
 const SECURE_COOKIE: &str = "__Host-neoid_session";
 const DEV_COOKIE: &str = "neoid_session";
@@ -36,7 +36,7 @@ pub fn session_token(headers: &HeaderMap) -> Option<String> {
     None
 }
 
-fn session_cookie(state: &AppState, token: &str) -> HeaderValue {
+pub(crate) fn session_cookie(state: &AppState, token: &str) -> HeaderValue {
     let secure = state.cookie_secure();
     let mut cookie = format!(
         "{}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_MAX_AGE}",
@@ -70,6 +70,8 @@ pub struct LoginRequest {
 }
 
 /// Session response.
+// A wire DTO: these flags are independent facts, not states of one machine.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct SessionResponse {
     /// Authenticated identity.
@@ -86,9 +88,43 @@ pub struct SessionResponse {
     pub timezone: String,
     /// Whether security notices are sent by email.
     pub notify_security_email: bool,
+    /// Whether a second factor is active.
+    pub mfa_enabled: bool,
+    /// Authentication methods used by this session.
+    pub amr: Vec<String>,
+    /// Authentication assurance level.
+    pub aal: i16,
+    /// Whether the last step-up is still recent.
+    pub step_up_fresh: bool,
 }
 
-fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[String]) -> String {
+/// Live session summary for the owner.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct SessionSummary {
+    /// Session identifier.
+    pub id: Uuid,
+    /// Source address.
+    pub ip: Option<String>,
+    /// Client user agent.
+    pub user_agent: Option<String>,
+    /// Creation time.
+    pub created_at: String,
+    /// Last activity.
+    pub last_seen_at: String,
+    /// Whether this is the session making the request.
+    pub current: bool,
+}
+
+/// Login response when a second factor is required.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct LoginResponse {
+    /// Always true in this response.
+    pub mfa_required: bool,
+    /// Single-use challenge for `/v1/auth/mfa/verify`.
+    pub challenge: Option<String>,
+}
+
+pub(crate) fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[String]) -> String {
     if !is_trusted_proxy(peer, trusted_proxies) {
         return peer.to_string();
     }
@@ -103,7 +139,7 @@ fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[String]) -> S
 
 /// Authenticates and sets the session cookie.
 #[utoipa::path(post, path = "/v1/auth/login", tag = "auth", request_body = LoginRequest,
-    responses((status = 204), (status = 401, description = "Invalid credentials"), (status = 429, description = "Too many attempts")))]
+    responses((status = 204), (status = 200, body = LoginResponse, description = "Second factor required"), (status = 401, description = "Invalid credentials"), (status = 429, description = "Too many attempts")))]
 pub async fn login(
     State(state): State<AppState>,
     connect: ConnectInfo<SocketAddr>,
@@ -112,17 +148,31 @@ pub async fn login(
 ) -> ApiResult<Response> {
     let email = EmailAddress::parse(&request.email).map_err(|_| ApiError::Unauthorized)?;
     let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
+    let request_id = headers
+        .get(crate::request_id::REQUEST_ID_HEADER)
+        .and_then(|value| value.to_str().ok());
     let login = state
         .auth()
-        .login(&email, &request.password, Some(&ip))
+        .login_with_request(&email, &request.password, Some(&ip), request_id)
         .await
         .map_err(auth_error)?;
-    let mut response = StatusCode::NO_CONTENT.into_response();
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        session_cookie(&state, login.token.expose()),
-    );
-    Ok(response)
+    match login {
+        Login::Session { token, .. } => {
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            response
+                .headers_mut()
+                .insert(header::SET_COOKIE, session_cookie(&state, token.expose()));
+            Ok(response)
+        }
+        Login::MfaRequired { challenge, .. } => Ok((
+            StatusCode::OK,
+            Json(LoginResponse {
+                mfa_required: true,
+                challenge: Some(challenge),
+            }),
+        )
+            .into_response()),
+    }
 }
 
 /// Revokes the current session.
@@ -166,6 +216,11 @@ pub async fn current(
         .security_notifications(session.identity_id)
         .await
         .unwrap_or(true);
+    let mfa_enabled = state
+        .auth()
+        .mfa_status(session.identity_id)
+        .await
+        .is_ok_and(|status| status.enabled);
     Ok(Json(SessionResponse {
         identity_id: session.identity_id,
         organization_id: session.organization_id,
@@ -174,6 +229,10 @@ pub async fn current(
         locale,
         timezone,
         notify_security_email,
+        mfa_enabled,
+        amr: session.amr,
+        aal: session.aal,
+        step_up_fresh: session.step_up_fresh,
     }))
 }
 
@@ -239,13 +298,22 @@ pub struct ChangePasswordRequest {
 #[utoipa::path(put, path = "/v1/auth/password", tag = "auth", request_body = ChangePasswordRequest,
     responses((status = 204), (status = 401), (status = 422)))]
 pub async fn change_password(
-    identity: CurrentIdentity,
+    session: CurrentSession,
     State(state): State<AppState>,
     Json(request): Json<ChangePasswordRequest>,
 ) -> ApiResult<StatusCode> {
     state
         .auth()
-        .change_password(identity.0, &request.current_password, &request.new_password)
+        .require_step_up(&session)
+        .await
+        .map_err(auth_error)?;
+    state
+        .auth()
+        .change_password(
+            session.identity_id,
+            &request.current_password,
+            &request.new_password,
+        )
         .await
         .map_err(auth_error)?;
     Ok(StatusCode::NO_CONTENT)
@@ -381,26 +449,95 @@ pub struct OrganizationResponse {
     pub name: String,
 }
 
+/// Lists the live sessions of the current identity.
+#[utoipa::path(get, path = "/v1/auth/sessions", tag = "auth",
+    responses((status = 200, body = Vec<SessionSummary>), (status = 401)))]
+pub async fn list_sessions(
+    State(state): State<AppState>,
+    session: CurrentSession,
+) -> ApiResult<Json<Vec<SessionSummary>>> {
+    let sessions = state
+        .auth()
+        .sessions(session.identity_id)
+        .await
+        .map_err(auth_error)?;
+    Ok(Json(
+        sessions
+            .into_iter()
+            .map(|item| SessionSummary {
+                id: item.id,
+                ip: item.ip,
+                user_agent: item.user_agent,
+                created_at: item.created_at,
+                last_seen_at: item.last_seen_at,
+                current: item.id == session.session_id,
+            })
+            .collect(),
+    ))
+}
+
+/// Revokes one session owned by the current identity.
+#[utoipa::path(delete, path = "/v1/auth/sessions/{session_id}", tag = "auth",
+    responses((status = 204), (status = 401), (status = 404)))]
+pub async fn revoke_session(
+    State(state): State<AppState>,
+    session: CurrentSession,
+    Path(session_id): Path<Uuid>,
+) -> ApiResult<Response> {
+    let revoked = state
+        .auth()
+        .revoke_session(session.identity_id, session_id)
+        .await
+        .map_err(auth_error)?;
+    if !revoked {
+        return Err(ApiError::NotFound);
+    }
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    if session_id == session.session_id {
+        response
+            .headers_mut()
+            .insert(header::SET_COOKIE, clear_cookie(&state));
+    }
+    Ok(response)
+}
+
 /// Revokes every session of the current identity.
 #[utoipa::path(post, path = "/v1/auth/sessions/revoke-all", tag = "auth", responses((status = 204), (status = 401)))]
 pub async fn revoke_all(
     State(state): State<AppState>,
-    identity: CurrentIdentity,
+    session: CurrentSession,
 ) -> ApiResult<StatusCode> {
     state
         .auth()
-        .revoke_all(identity.0)
+        .require_step_up(&session)
+        .await
+        .map_err(auth_error)?;
+    state
+        .auth()
+        .revoke_all(session.identity_id)
         .await
         .map_err(auth_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn auth_error(error: AuthnError) -> ApiError {
+pub(crate) fn auth_error(error: AuthnError) -> ApiError {
     match error {
         AuthnError::InvalidCredentials | AuthnError::Inactive => ApiError::Unauthorized,
-        AuthnError::Locked(retry_after) => ApiError::TooMany(retry_after.as_secs()),
+        AuthnError::Locked(retry_after) | AuthnError::Mfa(MfaError::Locked(retry_after)) => {
+            ApiError::TooMany(retry_after.as_secs())
+        }
         AuthnError::WeakPassword(reason) => ApiError::Validation(reason.to_owned()),
         AuthnError::Tenant(_) => ApiError::NotFound,
+        AuthnError::StepUpRequired => ApiError::StepUpRequired,
+        AuthnError::Mfa(MfaError::InvalidCode | MfaError::Replayed | MfaError::NotEnabled) => {
+            ApiError::Unauthorized
+        }
+        AuthnError::Mfa(MfaError::AlreadyEnabled) => {
+            ApiError::Conflict("second factor is already enabled".to_owned())
+        }
+        AuthnError::MfaNotConfigured => {
+            ApiError::Internal(anyhow::anyhow!("second factor is not configured"))
+        }
         other => ApiError::Internal(anyhow::Error::new(other)),
     }
 }

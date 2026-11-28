@@ -68,6 +68,7 @@ async fn serve() -> Result<()> {
         .with_cookie_secure(config.security.cookie_secure)
         .with_trusted_proxies(config.security.trusted_proxies.clone())
         .with_issuer_origin(config.issuer.origin().ascii_serialization())
+        .with_master_key(config.security.master_key.expose(), "NeoID")
         .with_admin_identities(config.admin.identity_ids.clone());
 
     state
