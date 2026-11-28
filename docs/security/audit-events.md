@@ -42,8 +42,8 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `session.created` | allowed | identidad | organización | sesión | high |
 | `session.revoked` | allowed | identidad | organización | sesión o `all` | high |
 | `identity.email.verified` | allowed | identidad | — | email | medium |
-| `tenant.resolve` | allowed/denied | identidad | organización | organización | low |
-| `tenant.switch` | allowed | identidad | organización | sesión | medium |
+| `tenant.resolve` | denied | identidad | organización | organización | low |
+| `tenant.switch` | denied | identidad | organización | organización | medium |
 | `access.denied` | denied | identidad | organización | permiso | high |
 
 ### Organizaciones, miembros e invitaciones
