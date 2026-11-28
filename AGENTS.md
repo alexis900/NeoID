@@ -140,4 +140,4 @@ docker compose ps
 - Las rutas de tenant se cablean en `crates/neoid-api/src/routes.rs` y se protegen con `guard(...)`; una ruta nueva sin guard es un fallo de autorización.
 - Las operaciones sensibles exigen step-up de ≤5 min; no basta con `require_admin`.
 - La auditoría es append-only por contrato (`AC-07`); no añadas código que actualice o borre `audit_events`.
-- Ante una duda de seguridad, abre una issue `kind/security` antes de implementar. No documentes comandos que no hayas verificado.
+- Para una vulnerabilidad explotable, usa [SECURITY.md](SECURITY.md); no abras una issue pública. Para dudas de diseño, abre una issue `kind/security`. No documentes comandos que no hayas verificado.
