@@ -119,7 +119,7 @@ async fn fixture(threshold: u32) -> Fixture {
             window: Duration::from_secs(60),
             base_backoff: Duration::from_millis(1),
             max_backoff: Duration::from_millis(2),
-            lock: Duration::from_millis(50),
+            lock: Duration::from_secs(1),
         },
     );
     Fixture {
@@ -184,7 +184,7 @@ async fn locks_after_threshold_and_recovers() {
         .expect_err("locked");
     assert!(matches!(error, AuthnError::Locked(_)));
 
-    tokio::time::sleep(Duration::from_millis(60)).await;
+    tokio::time::sleep(Duration::from_millis(1_100)).await;
     fixture
         .auth
         .login(&fixture.email, "correct horse battery staple", None)
