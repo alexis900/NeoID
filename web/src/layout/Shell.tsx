@@ -22,6 +22,7 @@ import { MembersSection, InvitationsSection } from '../organizations/Members.js'
 import { GroupsSection } from '../organizations/Groups.js';
 import { RolesSection } from '../organizations/Roles.js';
 import { AccountSettings } from '../account/AccountSettings.js';
+import { useStepUp } from '../account/useStepUp.js';
 import { AdminUsers } from '../admin/AdminUsers.js';
 import { AdminSettings } from '../admin/AdminSettings.js';
 import type { ApiClient, Branding, Invitation, Member, Organization } from '../api/types.js';
@@ -38,6 +39,8 @@ export function Shell({
   theme,
   timezone,
   notifySecurityEmail,
+  mfaEnabled,
+  stepUpFresh,
 }: {
   client: ApiClient;
   identityId: string;
@@ -50,6 +53,8 @@ export function Shell({
   theme: 'light' | 'dark' | 'system';
   timezone: string;
   notifySecurityEmail: boolean;
+  mfaEnabled: boolean;
+  stepUpFresh: boolean;
 }) {
   const { t } = useI18n();
   const [groupsOpenByDefault] = useState(() =>
@@ -61,6 +66,11 @@ export function Shell({
     'members' | 'groups' | 'roles' | 'account' | 'users' | 'settings'
   >('members');
   const { notify } = useToast();
+  const { run: runStepUp, dialog: stepUpDialog } = useStepUp(
+    client,
+    mfaEnabled,
+    stepUpFresh,
+  );
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [members, setMembers] = useState<Member[] | null>(null);
@@ -313,9 +323,18 @@ export function Shell({
             members={members ?? []}
           />
         ) : view === 'users' ? (
-          <AdminUsers client={client} currentIdentityId={identityId} />
+          <AdminUsers
+            client={client}
+            currentIdentityId={identityId}
+            runStepUp={runStepUp}
+          />
         ) : view === 'settings' ? (
-          <AdminSettings client={client} branding={branding} onSaved={onBranding} />
+          <AdminSettings
+            client={client}
+            branding={branding}
+            onSaved={onBranding}
+            runStepUp={runStepUp}
+          />
         ) : (
           <Stack gap={6}>
             <PageHeader
@@ -361,6 +380,7 @@ export function Shell({
           hint="Recibirá un enlace para unirse a la organización."
         />
       </Dialog>
+      {stepUpDialog}
     </>
   );
 }

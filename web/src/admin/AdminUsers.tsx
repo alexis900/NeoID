@@ -22,9 +22,11 @@ import type { AdminUser, ApiClient, OrganizationOption } from '../api/types.js';
 export function AdminUsers({
   client,
   currentIdentityId,
+  runStepUp,
 }: {
   client: ApiClient;
   currentIdentityId: string;
+  runStepUp: (action: () => Promise<void>) => void;
 }) {
   const { t } = useI18n();
   const { notify } = useToast();
@@ -68,52 +70,59 @@ export function AdminUsers({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client]);
 
-  async function changeStatus(user: AdminUser, status: AdminUser['status']) {
-    try {
-      await client.setUserStatus(user.id, status);
-      const list = await load();
-      setDetails((current) =>
-        current ? (list.find((item) => item.id === current.id) ?? null) : null,
-      );
-      notify({ title: t('Estado actualizado'), tone: 'success' });
-    } catch {
-      notify({ title: t('No se pudo cambiar el estado'), tone: 'error' });
-    }
-  }
-
-  async function remove(user: AdminUser) {
-    try {
-      await client.removeUser(user.id);
-      setDetails(null);
-      setMoving(null);
-      setEditing(null);
-      await load();
-      notify({ title: t('Usuario eliminado'), tone: 'success' });
-    } catch {
-      notify({ title: t('No se pudo eliminar'), tone: 'error' });
-    }
-  }
-
-  async function saveProfile() {
-    if (!editing) return;
-    try {
-      await client.updateUserProfile(editing.id, editName.trim(), editLocale.trim());
-      if (editIsAdmin !== editing.isAdmin) {
-        await client.setUserAdmin(editing.id, editIsAdmin);
+  function changeStatus(user: AdminUser, status: AdminUser['status']) {
+    void runStepUp(async () => {
+      try {
+        await client.setUserStatus(user.id, status);
+        const list = await load();
+        setDetails((current) =>
+          current ? (list.find((item) => item.id === current.id) ?? null) : null,
+        );
+        notify({ title: t('Estado actualizado'), tone: 'success' });
+      } catch {
+        notify({ title: t('No se pudo cambiar el estado'), tone: 'error' });
       }
-      setEditing(null);
-      const list = await load();
-      setDetails((current) =>
-        current ? (list.find((item) => item.id === current.id) ?? null) : null,
-      );
-      notify({ title: t('Usuario actualizado'), tone: 'success' });
-    } catch (cause) {
-      notify({
-        title: t('No se pudo actualizar'),
-        description: cause instanceof Error ? cause.message : t('Revisa los valores'),
-        tone: 'error',
-      });
-    }
+    });
+  }
+
+  function remove(user: AdminUser) {
+    void runStepUp(async () => {
+      try {
+        await client.removeUser(user.id);
+        setDetails(null);
+        setMoving(null);
+        setEditing(null);
+        await load();
+        notify({ title: t('Usuario eliminado'), tone: 'success' });
+      } catch {
+        notify({ title: t('No se pudo eliminar'), tone: 'error' });
+      }
+    });
+  }
+
+  function saveProfile() {
+    const current = editing;
+    if (!current) return;
+    void runStepUp(async () => {
+      try {
+        await client.updateUserProfile(current.id, editName.trim(), editLocale.trim());
+        if (editIsAdmin !== current.isAdmin) {
+          await client.setUserAdmin(current.id, editIsAdmin);
+        }
+        setEditing(null);
+        const list = await load();
+        setDetails((selected) =>
+          selected ? (list.find((item) => item.id === selected.id) ?? null) : null,
+        );
+        notify({ title: t('Usuario actualizado'), tone: 'success' });
+      } catch (cause) {
+        notify({
+          title: t('No se pudo actualizar'),
+          description: cause instanceof Error ? cause.message : t('Revisa los valores'),
+          tone: 'error',
+        });
+      }
+    });
   }
 
   function startEditing(user: AdminUser) {
@@ -123,50 +132,55 @@ export function AdminUsers({
     setEditing(user);
   }
 
-  async function createUser() {
-    try {
-      await client.createAdminUser({
-        email: newEmail.trim(),
-        displayName: newName.trim(),
-        locale: newLocale.trim(),
-        password: newPassword,
-        isAdmin: newIsAdmin,
-      });
-      setCreating(false);
-      setNewName('');
-      setNewEmail('');
-      setNewPassword('');
-      setNewIsAdmin(false);
-      await load();
-      notify({ title: t('Usuario creado'), tone: 'success' });
-    } catch (cause) {
-      notify({
-        title: t('No se pudo crear'),
-        description: cause instanceof Error ? cause.message : t('Revisa los datos'),
-        tone: 'error',
-      });
-    }
+  function createUser() {
+    void runStepUp(async () => {
+      try {
+        await client.createAdminUser({
+          email: newEmail.trim(),
+          displayName: newName.trim(),
+          locale: newLocale.trim(),
+          password: newPassword,
+          isAdmin: newIsAdmin,
+        });
+        setCreating(false);
+        setNewName('');
+        setNewEmail('');
+        setNewPassword('');
+        setNewIsAdmin(false);
+        await load();
+        notify({ title: t('Usuario creado'), tone: 'success' });
+      } catch (cause) {
+        notify({
+          title: t('No se pudo crear'),
+          description: cause instanceof Error ? cause.message : t('Revisa los datos'),
+          tone: 'error',
+        });
+      }
+    });
   }
 
-  async function move() {
-    if (!moving) return;
-    const from = moving.memberships[0]?.organizationId;
+  function move() {
+    const current = moving;
+    if (!current) return;
+    const from = current.memberships[0]?.organizationId;
     if (!from || !target) return;
-    setPending(true);
-    try {
-      await client.moveUser(moving.id, from, target);
-      setMoving(null);
-      setTarget('');
-      const list = await load();
-      setDetails((current) =>
-        current ? (list.find((item) => item.id === current.id) ?? null) : null,
-      );
-      notify({ title: t('Usuario movido'), tone: 'success' });
-    } catch {
-      notify({ title: t('No se pudo mover'), tone: 'error' });
-    } finally {
-      setPending(false);
-    }
+    void runStepUp(async () => {
+      setPending(true);
+      try {
+        await client.moveUser(current.id, from, target);
+        setMoving(null);
+        setTarget('');
+        const list = await load();
+        setDetails((selected) =>
+          selected ? (list.find((item) => item.id === selected.id) ?? null) : null,
+        );
+        notify({ title: t('Usuario movido'), tone: 'success' });
+      } catch {
+        notify({ title: t('No se pudo mover'), tone: 'error' });
+      } finally {
+        setPending(false);
+      }
+    });
   }
 
   const columns: TableColumn<AdminUser>[] = [
