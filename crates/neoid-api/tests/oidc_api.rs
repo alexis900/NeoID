@@ -331,6 +331,12 @@ async fn exchange(
 #[allow(clippy::too_many_lines)]
 async fn oidc_flow_supports_multiple_applications() {
     let pool = pool().await;
+    // Signing keys are encrypted with a test master key. Remove any key left
+    // by another run so the shared CI database can start the server later.
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
     let organizations = OrganizationService::new(pool.clone());
     let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
     let applications = ApplicationService::new(pool.clone());
@@ -854,6 +860,11 @@ async fn oidc_flow_supports_multiple_applications() {
         .and_then(|value| value.to_str().ok())
         .expect("location");
     assert!(location.contains("error=access_denied"), "{location}");
+
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
 }
 
 fn code_of(redirect: &str) -> String {
