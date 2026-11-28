@@ -6,6 +6,43 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
+### Added
+
+- Segundo factor TOTP (RFC 6238) con secreto de 160 bits cifrado con AES-256-GCM y AAD del factor, ventana ±1 paso y rechazo de replay por `last_used_step`.
+- Enrollment guiado con QR SVG, secreto base32 y confirmación obligatoria; la consola muestra los códigos de recuperación una sola vez.
+- Diez códigos de recuperación de 128 bits con hash SHA-256 y consumo atómico de un solo uso.
+- Login en dos pasos: `POST /v1/auth/login` devuelve un challenge cuando hay MFA y `POST /v1/auth/mfa/verify` crea la sesión con `amr={pwd,totp}` o `{pwd,recovery}` y `aal=2`.
+- Step-up de 5 minutos para operaciones sensibles (`PUT /v1/auth/password`, revocación global y desactivación de MFA) con rotación del token, `POST /v1/auth/step-up` y error `urn:neoid:step-up-required`.
+- Endpoints `GET/POST/DELETE /v1/auth/mfa`, `POST /v1/auth/mfa/enroll` y `POST /v1/auth/mfa/enroll/confirm`, con contrato OpenAPI.
+- Pantallas de la consola para login en dos pasos, activación con QR, recovery codes, desactivación y step-up.
+- Migración `0013_mfa.sql` con `totp_factors`, `recovery_codes`, `mfa_challenges` y `sessions.step_up_at`.
+
+### Security
+
+- El secreto TOTP nunca se devuelve tras el enrollment ni se escribe en logs; solo se guarda cifrado con la master key externa.
+- Un código TOTP o de recuperación aceptado no se puede reutilizar; el consumo es atómico en PostgreSQL.
+- Los challenges de login caducan en 5 minutos y se consumen tras 5 intentos fallidos.
+- La desactivación de MFA exige contraseña y step-up reciente.
+- El 429 de autenticación incluye `Retry-After` (deuda de M3).
+
+### Fixed
+
+- El throttle sigue `controls.md`: 10 fallos por cuenta, ventana de 15 min, backoff 1→2→4…30 s y bloqueo de 15 min; el `Retry-After` ya se envía.
+- La política efectiva de contraseña y sesión se calcula como la más estricta de las organizaciones activas: mínimo de contraseña, idle y absoluta se aplican al cambiar la contraseña y al crear o cambiar de organización.
+- Los eventos de autenticación (`auth.login.*`, `auth.mfa.*`, `auth.recovery.*`, `auth.password.changed`, `session.created`, `session.revoked`) se registran en la auditoría.
+- Nuevos tests de caducidad idle/absoluta, token inválido, revocación global e individual, reset caducado o inexistente, política de organización, auditoría y tiempos equiparables.
+- `GET /v1/auth/sessions` lista las sesiones vivas del propietario y `DELETE /v1/auth/sessions/{id}` revoca una concreta; revocar la actual limpia la cookie.
+
+### Changed
+
+- Las sesiones exponen `amr`, `aal` y `step_up_fresh` en `GET /v1/auth/session`.
+- Las sesiones guardan sus límites efectivos (`idle_seconds`, `absolute_seconds`) y los recalculan al cambiar de organización (migraciones `0014_session_policy.sql` y `0015_session_equal_limits.sql`).
+- Versión 0.3.0 (M4 — MFA y step-up y deuda de M3).
+
+## [Unreleased]
+
 ### Added
 
 - Preferencias de cuenta: zona horaria IANA validada en servidor y avisos de seguridad por email (nuevo inicio de sesión desde otra IP, cambio y restablecimiento de contraseña).
@@ -17,6 +54,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Changed
 
+- La consola se divide en módulos por dominio (`auth`, `layout`, `organizations`, `account`, `admin`) y `App.tsx` queda como composición de providers y arranque.
 - El build de la imagen reutiliza el registro y `target/` de Cargo con cache mounts de BuildKit, así que un cambio de código ya no recompila todas las dependencias.
 
 ### Fixed

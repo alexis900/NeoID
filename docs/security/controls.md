@@ -11,7 +11,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Calibración | 50–100 ms en hardware de referencia |
 | Almacenamiento | PHC string en `password_credentials` |
 | Rehash | Transparente al iniciar sesión si cambian parámetros |
-| Longitud mínima | 12 caracteres (configurable por organización, nunca menos de 10) |
+| Longitud mínima | 12 caracteres (configurable por organización, nunca menos de 10; se aplica la política más estricta de las membresías activas) |
 | Longitud máxima | 128 caracteres |
 | Lista de denegadas | Contraseñas comunes y datos del usuario |
 | Comparación | Constante, con hash dummy para usuarios inexistentes |
@@ -27,7 +27,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Desarrollo | Nombre alternativo con `Secure=false` explícito |
 | Idle | 30 min por defecto |
 | Absoluta | 12 h por defecto |
-| Organización | Configurable dentro de límites |
+| Organización | Configurable dentro de límites; se aplica la política más estricta de las membresías activas |
 | Rotación | En login, step-up, cambio de organización y elevación |
 | Revocación | Individual, por identidad y global |
 | Step-up | ≤5 min para operaciones sensibles |
@@ -42,6 +42,8 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Secreto | Cifrado AES-256-GCM con AAD del factor |
 | Replay | Rechazo si `step <= last_used_step` |
 | Recovery codes | 10 códigos de 128 bits, hash SHA-256, un solo uso |
+| Challenge de login | 5 min, un solo uso, máximo 5 intentos |
+| Step-up | 5 min, rota el token de sesión |
 | Intentos | Rate limit y bloqueo temporal |
 | Desactivación | Requiere contraseña y step-up |
 

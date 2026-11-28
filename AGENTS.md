@@ -6,7 +6,7 @@ Lee este documento antes de proponer o implementar cambios. La documentación de
 
 ## Estado actual
 
-**M3 completado (0.2.0).** Existen identidades globales, organizaciones, membresías, `TenantScope` auditado, autenticación Argon2id, sesiones con revocación y rotación, recuperación por email, throttle y consola con login.
+**M4 completado (0.3.0).** Existen identidades globales, organizaciones, membresías, `TenantScope` auditado, autenticación Argon2id, sesiones con revocación y rotación, recuperación por email, throttle, MFA TOTP con recovery codes, step-up y consola con login en dos pasos.
 
 ## Reglas permanentes
 
@@ -78,7 +78,7 @@ pnpm --dir web build
 pnpm --dir web test
 ```
 
-La consola usa un adaptador en memoria hasta que M3 aporte sesión; no decide autorización. No se documentan comandos que no funcionen.
+La consola usa la API real con cookies; el adaptador en memoria solo sirve para pruebas visuales y no decide autorización. No se documentan comandos que no funcionen.
 
 ## Commits
 
