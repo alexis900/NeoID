@@ -52,7 +52,8 @@ impl FromRequestParts<AppState> for CurrentSession {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = crate::auth::session_token(&parts.headers).ok_or(ApiError::Unauthorized)?;
+        let token = crate::auth::session_token(&parts.headers, state.cookie_secure())
+            .ok_or(ApiError::Unauthorized)?;
         let session = state
             .auth()
             .session(&token)
@@ -72,7 +73,8 @@ impl FromRequestParts<AppState> for neoid_organizations::TenantScope {
         let identity = if let Some(identity) = parts.extensions.get::<CurrentIdentity>().copied() {
             identity
         } else {
-            let token = crate::auth::session_token(&parts.headers).ok_or(ApiError::Unauthorized)?;
+            let token = crate::auth::session_token(&parts.headers, state.cookie_secure())
+                .ok_or(ApiError::Unauthorized)?;
             let session = state
                 .auth()
                 .session(&token)
