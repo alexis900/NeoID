@@ -184,6 +184,7 @@ async fn system_roles_match_the_catalog() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+#[allow(clippy::too_many_lines)]
 async fn custom_roles_and_groups_grant_permissions() {
     let fixture = fixture().await;
     let role = fixture
