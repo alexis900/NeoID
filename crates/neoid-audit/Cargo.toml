@@ -8,7 +8,11 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+serde_json.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
 uuid.workspace = true
 
 [lints]

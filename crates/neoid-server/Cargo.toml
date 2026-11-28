@@ -11,6 +11,7 @@ license.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 neoid-api.workspace = true
+neoid-audit.workspace = true
 neoid-core.workspace = true
 neoid-email.workspace = true
 neoid-identity.workspace = true

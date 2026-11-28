@@ -1,6 +1,6 @@
 # ADR-0015: Cadena de hashes de auditoría en M7
 
-- **Estado:** Aceptado — aplazado a M7
+- **Estado:** Implementado en M7 (0.6.0)
 - **Fecha:** 2026-11-28
 - **Decisores:** Responsable técnico de NeoID
 
@@ -16,11 +16,20 @@ Aplazar la cadena de hashes a M7 y mantener en 0.x la inmutabilidad básica:
 - El owner de la base puede alterar filas; la cadena es la detección de esa manipulación.
 - M7 añade `prev_hash`/`hash`, backfill, comando de verificación y pruebas de manipulación.
 
+## Implementación
+
+- Migración `0021_audit_chain.sql`: añade `prev_hash` y `hash`; un trigger rechaza inserciones sin hash.
+- Hash SHA-256 sobre JSON canónico (`version`, `id`, `occurred_at` en UTC, actor, organización, acción, recurso, resultado, `request_id` y `metadata`) más el hash anterior; el primer evento usa un génesis de 32 bytes cero.
+- `AuditService` serializa los appends con `pg_advisory_xact_lock` sobre una clave constante y asigna `id`/`occurred_at` antes de calcular el hash.
+- `neoid-server migrate` rellena la cadena de filas legacy con el rol de migración, que es el único con `UPDATE`.
+- `neoid-server audit verify` recorre la cadena y devuelve código de salida distinto de cero ante manipulación, borrado o reordenación.
+- `neoid-server audit backfill` permite repetir el relleno de forma idempotente.
+
 ## Consecuencias
 
-- La promesa de detección de manipulación no está completa hasta M7; queda registrada como riesgo residual.
+- La promesa de detección de manipulación cubre los eventos nuevos y los existentes tras ejecutar `migrate`.
 - Antes de 1.0 se exige la cadena verificada y una revisión de la retención.
-- La migración de M7 debe ser forward-only y preservar los eventos existentes.
+- `neoid_app` sigue sin `UPDATE`/`DELETE`; el relleno lo ejecuta el rol de migración.
 
 ## Referencias
 
