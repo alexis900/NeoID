@@ -181,11 +181,12 @@ impl MembershipService {
         email: &EmailAddress,
         invited_by: Option<Uuid>,
     ) -> Result<Uuid, MembershipError> {
-        let organization: Option<String> =
-            sqlx::query_scalar("SELECT name FROM organizations WHERE id = $1")
-                .bind(organization_id)
-                .fetch_optional(&self.pool)
-                .await?;
+        let organization: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM organizations WHERE id = $1 AND status = 'active'",
+        )
+        .bind(organization_id)
+        .fetch_optional(&self.pool)
+        .await?;
         let Some(organization) = organization else {
             return Err(MembershipError::OrganizationNotFound);
         };
@@ -292,12 +293,14 @@ impl MembershipService {
         let mut transaction = self.pool.begin().await?;
 
         let row = sqlx::query(
-            "SELECT id, organization_id, email_normalized
-               FROM organization_invitations
-              WHERE token_hash = $1
-                AND accepted_at IS NULL
-                AND revoked_at IS NULL
-                AND expires_at > now()
+            "SELECT i.id, i.organization_id, i.email_normalized
+               FROM organization_invitations i
+               JOIN organizations o ON o.id = i.organization_id
+              WHERE i.token_hash = $1
+                AND i.accepted_at IS NULL
+                AND i.revoked_at IS NULL
+                AND i.expires_at > now()
+                AND o.status = 'active'
               FOR UPDATE",
         )
         .bind(token_hash.as_slice())
@@ -410,8 +413,11 @@ impl MembershipService {
         identity_id: Uuid,
     ) -> Result<Option<MembershipStatus>, MembershipError> {
         let status: Option<String> = sqlx::query_scalar(
-            "SELECT status FROM memberships
-              WHERE organization_id = $1 AND identity_id = $2",
+            "SELECT m.status FROM memberships m
+               JOIN organizations o ON o.id = m.organization_id
+              WHERE m.organization_id = $1
+                AND m.identity_id = $2
+                AND o.status = 'active'",
         )
         .bind(organization_id)
         .bind(identity_id)

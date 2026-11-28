@@ -187,7 +187,9 @@ impl OrganizationService {
             "SELECT o.id, o.slug, o.name
                FROM organizations o
                JOIN memberships m ON m.organization_id = o.id
-              WHERE m.identity_id = $1 AND m.status = 'active'
+              WHERE m.identity_id = $1
+                AND m.status = 'active'
+                AND o.status = 'active'
               ORDER BY o.name",
         )
         .bind(identity_id)

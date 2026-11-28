@@ -387,3 +387,53 @@ async fn invitation_creation_is_rate_limited_per_actor() {
         .expect_err("rate limited");
     assert!(matches!(error, MembershipError::RateLimited), "{error}");
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn suspended_organizations_cannot_be_resolved_or_invited() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let mailer = Arc::new(CapturingMailer::default());
+    let memberships = MembershipService::new(pool.clone(), mailer);
+    let (identity_id, _) = verified_identity(&pool).await;
+    let organization_id = organization(&organizations).await;
+
+    sqlx::query(
+        "INSERT INTO memberships (id, organization_id, identity_id, status, joined_at)
+         VALUES ($1, $2, $3, 'active', now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(organization_id)
+    .bind(identity_id)
+    .execute(&pool)
+    .await
+    .expect("membership");
+    sqlx::query("UPDATE organizations SET status = 'suspended' WHERE id = $1")
+        .bind(organization_id)
+        .execute(&pool)
+        .await
+        .expect("suspend");
+
+    let resolution = memberships
+        .resolve_tenant(identity_id, organization_id, None)
+        .await;
+    assert!(matches!(resolution, Err(MembershipError::NotAMember)));
+
+    let switch = memberships
+        .switch_organization(identity_id, organization_id, None)
+        .await;
+    assert!(matches!(switch, Err(MembershipError::NotAMember)));
+
+    let active = organizations
+        .active_for_identity(identity_id)
+        .await
+        .expect("active organizations");
+    assert!(active.is_empty());
+
+    let email =
+        EmailAddress::parse(&format!("suspended-{}@example.com", Uuid::now_v7())).expect("email");
+    let invite = memberships
+        .invite(organization_id, &email, Some(identity_id))
+        .await;
+    assert!(matches!(invite, Err(MembershipError::OrganizationNotFound)));
+}
