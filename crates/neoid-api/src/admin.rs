@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::error::{ApiError, ApiResult};
 use crate::request_id::REQUEST_ID_HEADER;
 use crate::state::AppState;
-use crate::tenant::CurrentIdentity;
+use crate::tenant::{CurrentIdentity, CurrentSession};
 
 /// New user payload.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
@@ -103,6 +103,19 @@ pub(crate) async fn require_admin(
     }
 }
 
+pub(crate) async fn require_admin_step_up(
+    state: &AppState,
+    session: &CurrentSession,
+) -> Result<(), ApiError> {
+    require_admin(state, CurrentIdentity(session.identity_id)).await?;
+    state
+        .auth()
+        .require_step_up(session)
+        .await
+        .map_err(crate::auth::auth_error)?;
+    Ok(())
+}
+
 fn request_id(headers: &axum::http::HeaderMap) -> Option<&str> {
     headers
         .get(REQUEST_ID_HEADER)
@@ -149,18 +162,18 @@ fn admin_error(error: AdminError) -> ApiError {
 #[utoipa::path(post, path = "/v1/admin/users", tag = "admin", request_body = CreateUserRequest,
     responses((status = 201, body = CreatedUser), (status = 401), (status = 403), (status = 409), (status = 422)))]
 pub async fn create_user(
-    identity: CurrentIdentity,
+    session: CurrentSession,
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
     Json(request): Json<CreateUserRequest>,
 ) -> ApiResult<(StatusCode, Json<CreatedUser>)> {
-    require_admin(&state, identity).await?;
+    require_admin_step_up(&state, &session).await?;
     let email = neoid_identity::EmailAddress::parse(&request.email)
         .map_err(|_| ApiError::Validation("invalid email".to_owned()))?;
     let id = state
         .admin()
         .create_user(
-            identity.0,
+            session.identity_id,
             &email,
             &request.display_name,
             &request.locale,
@@ -177,17 +190,22 @@ pub async fn create_user(
 #[utoipa::path(put, path = "/v1/admin/users/{user_id}/admin", tag = "admin", request_body = AdminFlagRequest,
     responses((status = 204), (status = 401), (status = 403), (status = 404), (status = 409)))]
 pub async fn set_admin(
-    identity: CurrentIdentity,
+    session: CurrentSession,
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
     Path(parameters): Path<BTreeMap<String, String>>,
     Json(request): Json<AdminFlagRequest>,
 ) -> ApiResult<StatusCode> {
-    require_admin(&state, identity).await?;
+    require_admin_step_up(&state, &session).await?;
     let user_id = parse_user_id(&parameters)?;
     state
         .admin()
-        .set_admin(identity.0, user_id, request.is_admin, request_id(&headers))
+        .set_admin(
+            session.identity_id,
+            user_id,
+            request.is_admin,
+            request_id(&headers),
+        )
         .await
         .map_err(admin_error)?;
     Ok(StatusCode::NO_CONTENT)
@@ -229,13 +247,13 @@ pub async fn list_organizations(
 #[utoipa::path(patch, path = "/v1/admin/users/{user_id}", tag = "admin", request_body = StatusRequest,
     responses((status = 204), (status = 401), (status = 403), (status = 404), (status = 422)))]
 pub async fn set_status(
-    identity: CurrentIdentity,
+    session: CurrentSession,
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
     Path(parameters): Path<BTreeMap<String, String>>,
     Json(request): Json<StatusRequest>,
 ) -> ApiResult<StatusCode> {
-    require_admin(&state, identity).await?;
+    require_admin_step_up(&state, &session).await?;
     let user_id = parse_user_id(&parameters)?;
     let status = UserStatus::parse(&request.status)
         .ok_or(AdminError::InvalidStatus)
@@ -245,7 +263,7 @@ pub async fn set_status(
     }
     state
         .admin()
-        .set_status(identity.0, user_id, status, request_id(&headers))
+        .set_status(session.identity_id, user_id, status, request_id(&headers))
         .await
         .map_err(admin_error)?;
     Ok(StatusCode::NO_CONTENT)
@@ -255,18 +273,18 @@ pub async fn set_status(
 #[utoipa::path(put, path = "/v1/admin/users/{user_id}", tag = "admin", request_body = ProfileRequest,
     responses((status = 204), (status = 401), (status = 403), (status = 404), (status = 422)))]
 pub async fn update_profile(
-    identity: CurrentIdentity,
+    session: CurrentSession,
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
     Path(parameters): Path<BTreeMap<String, String>>,
     Json(request): Json<ProfileRequest>,
 ) -> ApiResult<StatusCode> {
-    require_admin(&state, identity).await?;
+    require_admin_step_up(&state, &session).await?;
     let user_id = parse_user_id(&parameters)?;
     state
         .admin()
         .update_profile(
-            identity.0,
+            session.identity_id,
             user_id,
             &request.display_name,
             &request.locale,
@@ -280,17 +298,17 @@ pub async fn update_profile(
 /// Removes a user from the platform.
 #[utoipa::path(delete, path = "/v1/admin/users/{user_id}", tag = "admin", responses((status = 204), (status = 401), (status = 403), (status = 404)))]
 pub async fn remove_user(
-    identity: CurrentIdentity,
+    session: CurrentSession,
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
     Path(parameters): Path<BTreeMap<String, String>>,
 ) -> ApiResult<StatusCode> {
-    require_admin(&state, identity).await?;
+    require_admin_step_up(&state, &session).await?;
     let user_id = parse_user_id(&parameters)?;
     protect_last_owner(&state, user_id).await?;
     state
         .admin()
-        .remove(identity.0, user_id, request_id(&headers))
+        .remove(session.identity_id, user_id, request_id(&headers))
         .await
         .map_err(admin_error)?;
     Ok(StatusCode::NO_CONTENT)
@@ -300,19 +318,19 @@ pub async fn remove_user(
 #[utoipa::path(post, path = "/v1/admin/users/{user_id}/move", tag = "admin", request_body = MoveRequest,
     responses((status = 204), (status = 401), (status = 403), (status = 404), (status = 409)))]
 pub async fn move_user(
-    identity: CurrentIdentity,
+    session: CurrentSession,
     State(state): State<AppState>,
     headers: axum::http::HeaderMap,
     Path(parameters): Path<BTreeMap<String, String>>,
     Json(request): Json<MoveRequest>,
 ) -> ApiResult<StatusCode> {
-    require_admin(&state, identity).await?;
+    require_admin_step_up(&state, &session).await?;
     let user_id = parse_user_id(&parameters)?;
     protect_last_owner(&state, user_id).await?;
     state
         .admin()
         .move_membership(
-            identity.0,
+            session.identity_id,
             user_id,
             request.from_organization_id,
             request.to_organization_id,
