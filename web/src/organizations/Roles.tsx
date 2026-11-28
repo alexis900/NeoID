@@ -177,7 +177,8 @@ export function RolesSection({
     },
   ];
 
-  const categories = [...new Set(catalog.map((permission) => permission.category))];
+  const assignable = catalog.filter((permission) => permission.category !== 'platform');
+  const categories = [...new Set(assignable.map((permission) => permission.category))];
 
   return (
     <Stack gap={6}>
@@ -266,7 +267,7 @@ export function RolesSection({
           {categories.map((category) => (
             <Stack gap={2} key={category}>
               <h3>{category}</h3>
-              {catalog
+              {assignable
                 .filter((permission) => permission.category === category)
                 .map((permission) => (
                   <Checkbox
