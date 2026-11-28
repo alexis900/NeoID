@@ -231,6 +231,26 @@ async fn members_and_invitations_are_scoped_to_the_tenant() {
         String::from_utf8_lossy(&body)
     );
 
+    let invited_events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events
+          WHERE organization_id = $1 AND action = 'org.member.invited'",
+    )
+    .bind(first)
+    .fetch_one(&pool)
+    .await
+    .expect("invite audit");
+    assert_eq!(invited_events, 1);
+
+    let revoked_events: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events
+          WHERE organization_id = $1 AND action = 'org.invitation.revoked'",
+    )
+    .bind(first)
+    .fetch_one(&pool)
+    .await
+    .expect("revoke audit");
+    assert_eq!(revoked_events, 1);
+
     // The service is not needed directly; keep it alive to prove the mailer
     // boundary compiles against the same pool.
     let _ = membership_service;
@@ -327,6 +347,74 @@ async fn member_cannot_manage_invitations() {
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn accepting_an_invitation_is_audited() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let identities = IdentityService::new(pool.clone(), Arc::new(CapturingMailer));
+
+    let email =
+        EmailAddress::parse(&format!("accept-{}@example.com", Uuid::now_v7())).expect("email");
+    let identity_id = identities
+        .register(Registration::new(email.clone()))
+        .await
+        .expect("identity");
+    sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("verify");
+    sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("activate");
+
+    let organization_id = organization(&organizations).await;
+    let token = format!("invite-{}", Uuid::now_v7());
+    let token_hash = neoid_identity::token::hash(&token);
+    sqlx::query(
+        "INSERT INTO organization_invitations
+            (id, organization_id, email, email_normalized, token_hash, expires_at)
+         VALUES ($1, $2, $3, $4, $5, now() + make_interval(days => 1))",
+    )
+    .bind(Uuid::now_v7())
+    .bind(organization_id)
+    .bind(email.original())
+    .bind(email.normalized())
+    .bind(token_hash.as_slice())
+    .execute(&pool)
+    .await
+    .expect("invitation");
+
+    let cookie = session(&pool, identity_id).await;
+    let app = router(AppState::new(pool.clone(), false).with_csrf(false));
+    let response = app
+        .oneshot(
+            Request::post(format!("/v1/invitations/{token}/accept"))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let audited: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events
+          WHERE organization_id = $1
+            AND actor_identity_id = $2
+            AND action = 'org.invitation.accepted'",
+    )
+    .bind(organization_id)
+    .bind(identity_id)
+    .fetch_one(&pool)
+    .await
+    .expect("audit");
+    assert_eq!(audited, 1);
 }
 
 #[tokio::test]

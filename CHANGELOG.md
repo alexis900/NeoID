@@ -13,6 +13,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ### Security
 
 - `audit_events` es append-only para `neoid_app`: la migración `0018` retira `UPDATE` y `DELETE`.
+- Invitaciones y membresías auditadas; máximo de 10 invitaciones por actor y organización en una hora.
 
 ## [0.4.0] - 2026-11-28
 

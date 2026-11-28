@@ -4,11 +4,12 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use neoid_organizations::MembershipError;
 use serde::Serialize;
 
 use crate::error::{ApiError, ApiResult};
+use crate::request_id::REQUEST_ID_HEADER;
 use crate::state::AppState;
 use crate::tenant::CurrentIdentity;
 
@@ -51,14 +52,31 @@ pub async fn invitation(
 pub async fn accept_invitation(
     identity: CurrentIdentity,
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(parameters): Path<BTreeMap<String, String>>,
 ) -> ApiResult<StatusCode> {
     let token = token(&parameters)?;
-    state
+    let accepted = state
         .memberships()
         .accept(token, identity.0)
         .await
         .map_err(invitation_error)?;
+    let audit = neoid_audit::AuditService::new(state.pool().clone());
+    let request_id = headers
+        .get(REQUEST_ID_HEADER)
+        .and_then(|value| value.to_str().ok());
+    if let Err(error) = audit
+        .record_allowed(
+            Some(identity.0),
+            Some(accepted.organization_id),
+            "org.invitation.accepted",
+            Some("invitation"),
+            request_id,
+        )
+        .await
+    {
+        tracing::error!(%error, "cannot record invitation acceptance");
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -70,6 +88,7 @@ fn invitation_error(error: MembershipError) -> ApiError {
         MembershipError::EmailMismatch => {
             ApiError::Validation("this invitation belongs to another email".to_owned())
         }
+        MembershipError::RateLimited => ApiError::TooMany(3600),
         MembershipError::AlreadyMember => ApiError::Conflict("already a member".to_owned()),
         other => ApiError::Internal(anyhow::Error::new(other)),
     }
