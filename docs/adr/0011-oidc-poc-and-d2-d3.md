@@ -1,6 +1,6 @@
 # ADR-0011: Prueba de concepto OIDC y ratificación de D2/D3
 
-- **Estado:** Aceptado — implementación HTTP completa en M6
+- **Estado:** Aceptado y ratificado en M6 (0.5.0)
 - **Fecha:** 2026-11-28
 - **Decisores:** Responsable técnico de NeoID
 
@@ -33,6 +33,10 @@ La prueba no levanta todavía los endpoints HTTP ni usa un cliente `openidconnec
 - La validación offline de tokens por las aplicaciones queda justificada.
 - El riesgo residual es que la prueba en proceso no cubre interoperabilidad HTTP real; el arnés de M6 es obligatorio antes de la puerta.
 - Si el arnés encuentra incompatibilidades, se reabrirá D2 con un ADR que valore alternativas.
+
+## Ratificación en M6
+
+El arnés HTTP `crates/neoid-api/tests/oidc_api.rs` levanta el router completo sobre PostgreSQL y pasa los casos exigidos: PKCE, nonce, código reutilizado, redirect exacto, reutilización de refresh y flujo completo validado con `openidconnect` 4.1. D2 y D3 quedan ratificadas; la rotación de claves se completa en M7.
 
 ## Referencias
 

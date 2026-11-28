@@ -2,7 +2,7 @@
 
 NeoID es el sistema de identidad y acceso del ecosistema Neo. Proporciona identidades globales, organizaciones, autenticación, autorización y federación OpenID Connect / OAuth 2.0 para comunidades y aplicaciones independientes.
 
-> **Estado: M5 completado (0.4.0).** Arquitectura, modelo de datos, seguridad y roadmap aprobados. Existen workspace, configuración validada, base de datos con migraciones, API operativa, contrato OpenAPI, imagen y Compose. MFA, step-up, permisos, roles, grupos y middleware de autorización están disponibles en la API y la consola. M6 (OIDC/OAuth) es el siguiente hito.
+> **Estado: M6 completado (0.5.0).** Arquitectura, modelo de datos, seguridad y roadmap aprobados. Existen workspace, configuración validada, base de datos con migraciones, API operativa, contrato OpenAPI, imagen y Compose. Identidades, organizaciones, MFA, step-up, permisos, roles, grupos y un proveedor OpenID Connect/OAuth 2.0 completo están disponibles en la API y la consola. M7 (auditoría y endurecimiento) es el siguiente hito.
 
 ## Decisiones fundacionales
 
@@ -35,7 +35,7 @@ NeoID es el sistema de identidad y acceso del ecosistema Neo. Proporciona identi
 | [NeoUI](docs/architecture/neoui.md) | Arquitectura de la interfaz compartida |
 | [Modelo de amenazas](docs/security/threat-model.md) | Activos, actores y riesgos |
 | [Controles de seguridad](docs/security/controls.md) | Parámetros exigibles en implementación |
-| [Perfil OIDC](docs/security/oidc-profile.md) | Superficie de protocolo propuesta |
+| [Perfil OIDC](docs/security/oidc-profile.md) | Superficie de protocolo implementada |
 | [Roadmap](docs/roadmap.md) | Hitos, entregables y puertas de salida |
 | [Criterios de aceptación](docs/acceptance-criteria.md) | Definition of Done y criterios verificables |
 | [Decisiones](docs/decisions.md) | Registro de decisiones y pendientes |

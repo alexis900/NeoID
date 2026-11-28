@@ -6,7 +6,7 @@ Lee este documento antes de proponer o implementar cambios. La arquitectura docu
 
 ## Estado actual
 
-**M5 completado (0.4.0).** Existen identidades globales, organizaciones, membresías, `TenantScope` auditado, autenticación Argon2id, sesiones con revocación y rotación, recuperación por email, throttle, MFA TOTP con recovery codes, step-up, catálogo de permisos, roles, grupos y middleware de autorización, con consola de login, MFA, grupos y roles. M6 (OIDC/OAuth) es el siguiente hito.
+**M6 completado (0.5.0).** Existen identidades globales, organizaciones, membresías, `TenantScope` auditado, autenticación Argon2id, sesiones con revocación y rotación, recuperación por email, throttle, MFA TOTP con recovery codes, step-up, catálogo de permisos, roles, grupos, middleware de autorización y un proveedor OpenID Connect/OAuth 2.0 con aplicaciones, clientes, consentimiento, PKCE, refresh rotation, UserInfo, revocación, logout, discovery y JWKS, con consola de login, consentimiento, aplicaciones, grupos y roles. M7 (auditoría y endurecimiento) es el siguiente hito.
 
 ## Reglas permanentes
 
@@ -25,7 +25,7 @@ Lee este documento antes de proponer o implementar cambios. La arquitectura docu
 11. **Versionado semántico.** `0.0.x` interno, `0.x.0` funcional, `1.0.0` estable. Ver [ADR-0005](docs/adr/0005-versioning-and-release.md).
 12. **Documentación viva.** Todo cambio de API pública, modelo de datos, seguridad o despliegue actualiza su documento o añade un ADR. El CHANGELOG se actualiza en el mismo PR, en `[Unreleased]` (Keep a Changelog).
 13. **Secretos fuera del repositorio.** Nunca se commitean claves, tokens, contraseñas ni `.env` reales. Los logs no contienen secretos ni PII innecesaria.
-14. **Idioma.** Documentación y textos de producto en español. Identificadores, tablas, columnas, permisos y código en inglés. La UI recibe las cadenas desde la aplicación, nunca desde NeoUI.
+14. **Idioma.** Documentación y textos de producto en español. Identificadores, tablas, columnas, permisos y código en inglés. La UI recibe las cadenas desde la aplicación, nunca desde NeoUI. En la consola, todo texto visible pasa por `t(...)`; los catálogos están en `web/src/locales/es.ts` y `web/src/locales/en.ts` y ninguna cadena de interfaz se hardcodea en los componentes.
 
 ## Mapa y límites
 
@@ -83,7 +83,7 @@ cargo run -p neoid-server -- cleanup
 cargo run -p neoid-server -- serve
 ```
 
-- `cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días) y entradas de throttle (1 día); no purga auditoría.
+- `cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días), entradas de throttle (1 día) y estado OIDC caducado (authorization requests, familias de refresh y revocaciones de acceso); no purga auditoría.
 - `deploy/db/init/01-roles.sh` solo se ejecuta al inicializar un volumen vacío. Para bases existentes, los cambios de roles o privilegios van en una migración.
 - En producción la configuración falla si el issuer no es HTTPS, `cookie_secure` es false o `master_key` tiene menos de 32 bytes.
 
@@ -98,6 +98,7 @@ pnpm --dir web test
 ```
 
 - `pnpm --dir web test` usa `node --test` y axe, no vitest.
+- **i18n:** las cadenas fuente están en español y son las claves de `web/src/locales/es.ts` y `web/src/locales/en.ts`; `web/src/i18n.tsx` solo contiene el contexto y el provider. Al añadir texto visible, añade la entrada en ambos catálogos y úsalo con `t(...)`. Los mensajes de error que se muestran al usuario también se traducen con `t(cause.message)`. Los identificadores técnicos (`SMTP`, `Client ID`, nombres de scopes) pueden quedar sin traducir. `I18nProvider` actualiza `document.documentElement.lang`.
 - Para el despliegue bajo Caddy en `/app/`, usa el cliente HTTP real y el prefijo correcto:
 
 ```bash

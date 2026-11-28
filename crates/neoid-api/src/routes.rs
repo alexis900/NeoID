@@ -28,6 +28,20 @@ pub fn router(state: AppState) -> Router {
         .route("/metrics", get(metrics))
         .route("/openapi.json", get(openapi))
         .route(
+            "/.well-known/openid-configuration",
+            get(crate::oidc::discovery),
+        )
+        .route("/.well-known/jwks.json", get(crate::oidc::jwks))
+        .route("/oauth2/authorize", get(crate::oidc::authorize))
+        .route("/oauth2/token", post(crate::oidc::token))
+        .route("/oauth2/userinfo", get(crate::oidc::userinfo))
+        .route("/oauth2/revoke", post(crate::oidc::revoke))
+        .route("/oauth2/logout", get(crate::oidc::logout))
+        .route(
+            "/v1/oauth/consent/{request_id}",
+            get(crate::oidc::consent_info).post(crate::oidc::consent_decision),
+        )
+        .route(
             "/v1/invitations/{token}",
             get(crate::invitations::invitation),
         )
@@ -69,6 +83,7 @@ pub fn router(state: AppState) -> Router {
             get(crate::settings::read_settings).put(crate::settings::update_settings),
         )
         .merge(auth_routes())
+        .merge(application_routes(state.clone()))
         .merge(members_routes(state.clone()))
         .merge(organization_authz_routes(state.clone()))
         .fallback(not_found)
@@ -89,6 +104,48 @@ fn guard(router: Router<AppState>, state: AppState, permission: &'static str) ->
         (state, permission),
         crate::authz::authorize,
     ))
+}
+
+fn application_routes(state: AppState) -> Router<AppState> {
+    let read = guard(
+        Router::new()
+            .route(
+                "/v1/organizations/{organization_id}/applications",
+                get(crate::applications::list),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/applications/{application_id}",
+                get(crate::applications::get),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/applications/{application_id}/clients",
+                get(crate::applications::list_clients),
+            ),
+        state.clone(),
+        "org.app.read",
+    );
+    let manage = guard(
+        Router::new()
+            .route(
+                "/v1/organizations/{organization_id}/applications",
+                post(crate::applications::create),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/applications/{application_id}",
+                axum::routing::put(crate::applications::update),
+            ),
+        state.clone(),
+        "org.app.manage",
+    );
+    let clients = guard(
+        Router::new().route(
+            "/v1/organizations/{organization_id}/applications/{application_id}/clients",
+            post(crate::applications::create_client),
+        ),
+        state,
+        "org.client.manage",
+    );
+    read.merge(manage).merge(clients)
 }
 
 fn members_routes(state: AppState) -> Router<AppState> {
@@ -383,7 +440,10 @@ async fn csrf_guard(State(state): State<AppState>, request: Request, next: Next)
         *method,
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
     );
-    if mutating {
+    // OAuth token and revocation endpoints are called by clients, not by the
+    // browser console. They use their own client authentication.
+    let oauth_endpoint = matches!(request.uri().path(), "/oauth2/token" | "/oauth2/revoke");
+    if mutating && !oauth_endpoint {
         if state.csrf_enabled() {
             let Some(cookie) = crate::auth::csrf_token(request.headers(), state.cookie_secure())
             else {

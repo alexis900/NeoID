@@ -6,11 +6,13 @@ use std::sync::Arc;
 use sqlx::PgPool;
 
 use neoid_admin::AdminService;
+use neoid_applications::ApplicationService;
 use neoid_authn::{AuthnService, SessionConfig, ThrottleConfig};
 use neoid_authz::AuthorizationService;
 use neoid_email::EmailSettingsService;
 use neoid_identity::mailer::Mailer;
 use neoid_identity::{DiscardingMailer, IdentityService};
+use neoid_oidc::OidcService;
 use neoid_organizations::{MembershipService, OrganizationService};
 use neoid_settings::SettingsService;
 
@@ -35,6 +37,8 @@ pub struct AppState {
     issuer_origin: Option<String>,
     settings: SettingsService,
     admin: AdminService,
+    applications: ApplicationService,
+    oidc: Option<OidcService>,
     identities: IdentityService,
     mailer: Arc<dyn Mailer>,
     email_settings: Option<EmailSettingsService>,
@@ -55,6 +59,7 @@ impl AppState {
         let organizations = OrganizationService::new(pool.clone());
         let settings = SettingsService::new(pool.clone());
         let admin = AdminService::new(pool.clone());
+        let applications = ApplicationService::new(pool.clone());
         let identities = IdentityService::new(pool.clone(), Arc::clone(&mailer));
         let auth = AuthnService::new(
             pool.clone(),
@@ -78,6 +83,8 @@ impl AppState {
             issuer_origin: None,
             settings,
             admin,
+            applications,
+            oidc: None,
             identities,
             mailer,
             email_settings: None,
@@ -190,6 +197,43 @@ impl AppState {
     #[must_use]
     pub fn admin(&self) -> &AdminService {
         &self.admin
+    }
+
+    /// Applications and OAuth clients.
+    #[must_use]
+    pub fn applications(&self) -> &ApplicationService {
+        &self.applications
+    }
+
+    /// Attaches the OIDC/OAuth authorization server.
+    #[must_use]
+    pub fn with_oidc(mut self, oidc: OidcService) -> Self {
+        self.oidc = Some(oidc);
+        self
+    }
+
+    /// Loads the signing key and attaches the OIDC server.
+    pub async fn with_oidc_configured(
+        mut self,
+        issuer: &str,
+        master_key: &str,
+    ) -> Result<Self, neoid_oidc::ServerError> {
+        let oidc = OidcService::new(
+            self.pool.clone(),
+            issuer,
+            master_key,
+            self.applications.clone(),
+            self.authz.clone(),
+        )
+        .await?;
+        self.oidc = Some(oidc);
+        Ok(self)
+    }
+
+    /// OIDC/OAuth authorization server, when configured.
+    #[must_use]
+    pub fn oidc(&self) -> Option<&OidcService> {
+        self.oidc.as_ref()
     }
 
     /// Settings service.

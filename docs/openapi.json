@@ -4,11 +4,38 @@
     "title": "NeoID API",
     "description": "Identity and access for the Neo ecosystem. Every error is RFC 9457 application/problem+json.",
     "license": {
-      "name": "Proprietary"
+      "name": "Apache-2.0",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0"
     },
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "paths": {
+    "/.well-known/jwks.json": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "Public JWKS.",
+        "operationId": "jwks",
+        "responses": {
+          "200": {},
+          "404": {}
+        }
+      }
+    },
+    "/.well-known/openid-configuration": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "Discovery document.",
+        "operationId": "discovery",
+        "responses": {
+          "200": {},
+          "404": {}
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "tags": [
@@ -52,6 +79,93 @@
               }
             }
           }
+        }
+      }
+    },
+    "/oauth2/authorize": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "Authorization endpoint.",
+        "operationId": "authorize",
+        "responses": {
+          "303": {},
+          "400": {},
+          "404": {}
+        }
+      }
+    },
+    "/oauth2/logout": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "RP-initiated logout.",
+        "operationId": "logout",
+        "responses": {
+          "204": {},
+          "303": {},
+          "400": {},
+          "404": {}
+        }
+      }
+    },
+    "/oauth2/revoke": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "Revocation endpoint.",
+        "operationId": "revoke",
+        "responses": {
+          "200": {},
+          "404": {}
+        }
+      }
+    },
+    "/oauth2/token": {
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "Token endpoint.",
+        "operationId": "token",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            }
+          },
+          "400": {},
+          "401": {},
+          "404": {}
+        }
+      }
+    },
+    "/oauth2/userinfo": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "UserInfo endpoint.",
+        "operationId": "userinfo",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserInfo"
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {}
         }
       }
     },
@@ -920,6 +1034,248 @@
         }
       }
     },
+    "/v1/oauth/consent/{request_id}": {
+      "get": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "Consent details for the console.",
+        "operationId": "consent_info",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentInfo"
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "oidc"
+        ],
+        "summary": "Consent decision endpoint.",
+        "operationId": "consent_decision",
+        "parameters": [
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsentDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/applications": {
+      "get": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Lists applications.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApplicationResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Creates an application.",
+        "operationId": "create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewApplicationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {},
+          "409": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/applications/{application_id}": {
+      "get": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Returns one application.",
+        "operationId": "get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {}
+        }
+      },
+      "put": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Updates an application.",
+        "operationId": "update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateApplicationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/applications/{application_id}/clients": {
+      "get": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Lists clients of an application.",
+        "operationId": "list_clients",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ClientResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {}
+        }
+      },
+      "post": {
+        "tags": [
+          "applications"
+        ],
+        "summary": "Creates a client for an application.",
+        "operationId": "create_client",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewClientRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "404": {},
+          "409": {},
+          "422": {}
+        }
+      }
+    },
     "/v1/organizations/{organization_id}/groups": {
       "get": {
         "tags": [
@@ -1577,6 +1933,53 @@
           }
         }
       },
+      "ApplicationResponse": {
+        "type": "object",
+        "description": "Application response.",
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "description",
+          "status",
+          "access_policy",
+          "permissions"
+        ],
+        "properties": {
+          "access_policy": {
+            "type": "string",
+            "description": "Access policy."
+          },
+          "description": {
+            "type": "string",
+            "description": "Description."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identifier."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Declared permissions."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Immutable slug."
+          },
+          "status": {
+            "type": "string",
+            "description": "Active or disabled."
+          }
+        }
+      },
       "BrandingResponse": {
         "type": "object",
         "description": "Public branding response.",
@@ -1635,6 +2038,66 @@
           }
         }
       },
+      "ClientResponse": {
+        "type": "object",
+        "description": "Client response.",
+        "required": [
+          "id",
+          "client_id",
+          "client_type",
+          "redirect_uris",
+          "post_logout_uris",
+          "allowed_scopes",
+          "require_pkce"
+        ],
+        "properties": {
+          "allowed_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Allowed scopes."
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Public client identifier."
+          },
+          "client_type": {
+            "type": "string",
+            "description": "`public` or `confidential`."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Internal id."
+          },
+          "post_logout_uris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exact post-logout URIs."
+          },
+          "redirect_uris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exact redirect URIs."
+          },
+          "require_pkce": {
+            "type": "boolean",
+            "description": "Whether PKCE is required."
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Secret, only on creation."
+          }
+        }
+      },
       "ConfirmEnrollmentRequest": {
         "type": "object",
         "description": "Enrollment confirmation payload.",
@@ -1651,6 +2114,58 @@
             "type": "string",
             "format": "uuid",
             "description": "Identifier returned by the enrollment endpoint."
+          }
+        }
+      },
+      "ConsentDecision": {
+        "type": "object",
+        "description": "Consent decision.",
+        "required": [
+          "allow"
+        ],
+        "properties": {
+          "allow": {
+            "type": "boolean",
+            "description": "Whether the user allows the request."
+          }
+        }
+      },
+      "ConsentInfo": {
+        "type": "object",
+        "description": "Consent screen data.",
+        "required": [
+          "client_name",
+          "organization_name",
+          "scopes"
+        ],
+        "properties": {
+          "client_name": {
+            "type": "string",
+            "description": "Client display name."
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Organization display name."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Requested scopes."
+          }
+        }
+      },
+      "ConsentResponse": {
+        "type": "object",
+        "description": "Consent response.",
+        "required": [
+          "redirect"
+        ],
+        "properties": {
+          "redirect": {
+            "type": "string",
+            "description": "URL to which the browser must navigate."
           }
         }
       },
@@ -2138,6 +2653,101 @@
           }
         }
       },
+      "NewApplicationRequest": {
+        "type": "object",
+        "description": "New application request.",
+        "required": [
+          "slug",
+          "name",
+          "access_policy"
+        ],
+        "properties": {
+          "access_policy": {
+            "type": "string",
+            "description": "`open`, `members`, `groups` or `roles`."
+          },
+          "allowed_groups": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Allowed groups for `groups`."
+          },
+          "allowed_roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Allowed roles for `roles`."
+          },
+          "description": {
+            "type": "string",
+            "description": "Description."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Application permissions."
+          },
+          "slug": {
+            "type": "string",
+            "description": "Immutable slug."
+          }
+        }
+      },
+      "NewClientRequest": {
+        "type": "object",
+        "description": "New client request.",
+        "required": [
+          "client_id",
+          "client_type",
+          "redirect_uris",
+          "allowed_scopes"
+        ],
+        "properties": {
+          "allowed_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Allowed scopes."
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Public client identifier."
+          },
+          "client_type": {
+            "type": "string",
+            "description": "`public` or `confidential`."
+          },
+          "post_logout_uris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exact post-logout URIs."
+          },
+          "redirect_uris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Exact redirect URIs."
+          },
+          "require_pkce": {
+            "type": "boolean",
+            "description": "Whether PKCE is required."
+          }
+        }
+      },
       "OrganizationOption": {
         "type": "object",
         "description": "Organization option for move dialogs.",
@@ -2551,6 +3161,87 @@
           }
         }
       },
+      "TokenResponse": {
+        "type": "object",
+        "description": "Token response.",
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "scope"
+        ],
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "description": "Bearer access token."
+          },
+          "expires_in": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Access token lifetime."
+          },
+          "id_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ID token, when `openid` was requested."
+          },
+          "refresh_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Refresh token, when `offline_access` was requested."
+          },
+          "scope": {
+            "type": "string",
+            "description": "Granted scope."
+          },
+          "token_type": {
+            "type": "string",
+            "description": "Usually `Bearer`."
+          }
+        }
+      },
+      "UpdateApplicationRequest": {
+        "type": "object",
+        "description": "Update application request.",
+        "required": [
+          "name",
+          "access_policy"
+        ],
+        "properties": {
+          "access_policy": {
+            "type": "string",
+            "description": "`open`, `members`, `groups` or `roles`."
+          },
+          "allowed_groups": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Allowed groups for `groups`."
+          },
+          "allowed_roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Allowed roles for `roles`."
+          },
+          "description": {
+            "type": "string",
+            "description": "Description."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          }
+        }
+      },
       "UpdateGroupRequest": {
         "type": "object",
         "description": "Group update payload.",
@@ -2590,6 +3281,85 @@
               "type": "string"
             },
             "description": "Permission keys."
+          }
+        }
+      },
+      "UserInfo": {
+        "type": "object",
+        "description": "UserInfo response.",
+        "required": [
+          "sub",
+          "org",
+          "org_id",
+          "permissions"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Email."
+          },
+          "email_verified": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the email is verified."
+          },
+          "groups": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Group slugs, when `neoid.roles` was granted."
+          },
+          "locale": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Locale."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name."
+          },
+          "org": {
+            "type": "string",
+            "description": "Organization slug."
+          },
+          "org_id": {
+            "type": "string",
+            "description": "Organization id."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Application permissions."
+          },
+          "roles": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Role keys, when `neoid.roles` was granted."
+          },
+          "sub": {
+            "type": "string",
+            "description": "Subject."
           }
         }
       },

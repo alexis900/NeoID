@@ -118,7 +118,7 @@ export function AdminUsers({
       } catch (cause) {
         notify({
           title: t('No se pudo actualizar'),
-          description: cause instanceof Error ? cause.message : t('Revisa los valores'),
+          description: cause instanceof Error ? t(cause.message) : t('Revisa los valores'),
           tone: 'error',
         });
       }
@@ -152,7 +152,7 @@ export function AdminUsers({
       } catch (cause) {
         notify({
           title: t('No se pudo crear'),
-          description: cause instanceof Error ? cause.message : t('Revisa los datos'),
+          description: cause instanceof Error ? t(cause.message) : t('Revisa los datos'),
           tone: 'error',
         });
       }
@@ -190,8 +190,8 @@ export function AdminUsers({
       render: (user) => (
         <>
           {user.displayName || '—'}
-          {user.id === currentIdentityId ? ' (tú)' : ''}
-          {user.isAdmin ? ' · Admin' : ''}
+          {user.id === currentIdentityId ? ` · ${t('(tú)')}` : ''}
+          {user.isAdmin ? ` · ${t('Admin')}` : ''}
         </>
       ),
     },
@@ -235,7 +235,7 @@ export function AdminUsers({
       header: t('Acciones'),
       render: (user) => (
         <IconButton
-          label={`Propiedades de ${user.displayName}`}
+          label={`${t('Propiedades de')} ${user.displayName}`}
           variant="tertiary"
           size="sm"
           onClick={() => setDetails(user)}
@@ -278,7 +278,7 @@ export function AdminUsers({
         footer={
           <>
             <Button variant="secondary" onClick={() => setCreating(false)}>
-              Cancelar
+              {t('Cancelar')}
             </Button>
             <Button onClick={createUser}>{t('Crear')}</Button>
           </>
@@ -298,10 +298,10 @@ export function AdminUsers({
             onChange={(event) => setNewEmail(event.currentTarget.value)}
           />
           <TextField
-            label="Contraseña inicial"
+            label={t('Contraseña inicial')}
             type="password"
             required
-            hint="Mínimo 12 caracteres; no puede contener el correo ni el nombre."
+            hint={t('Mínimo 12 caracteres; no puede contener el correo ni el nombre.')}
             value={newPassword}
             onChange={(event) => setNewPassword(event.currentTarget.value)}
           />
@@ -317,7 +317,7 @@ export function AdminUsers({
             ))}
           </SelectField>
           <Checkbox
-            label="Administrador de plataforma"
+            label={t('Administrador de plataforma')}
             checked={newIsAdmin}
             onChange={(event) => setNewIsAdmin(event.currentTarget.checked)}
           />
@@ -326,14 +326,14 @@ export function AdminUsers({
 
       <Dialog
         open={details !== null}
-        title={`Propiedades de ${details?.displayName ?? ''}`}
+        title={`${t('Propiedades de')} ${details?.displayName ?? ''}`}
         closeLabel={t('Cerrar')}
         size="lg"
         onClose={() => setDetails(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setDetails(null)}>
-              Cerrar
+              {t('Cerrar')}
             </Button>
             <Button onClick={() => details && startEditing(details)}>{t('Editar')}</Button>
           </>
@@ -352,7 +352,7 @@ export function AdminUsers({
                 },
                 {
                   term: t('Correo verificado'),
-                  description: details.emailVerified ? 'Sí' : 'No',
+                  description: details.emailVerified ? t('Sí') : t('No'),
                 },
                 {
                   term: t('Estado'),
@@ -387,7 +387,7 @@ export function AdminUsers({
                     details.memberships
                       .map(
                         (membership) =>
-                          `${membership.organizationName} · ${membership.status} · alta ${membership.createdAt}${membership.joinedAt ? ` · ingreso ${membership.joinedAt}` : ''}`,
+                          `${membership.organizationName} · ${t(membership.status === 'active' ? 'Activo' : membership.status === 'suspended' ? 'Suspendido' : 'Eliminado')} · ${t('alta')} ${membership.createdAt}${membership.joinedAt ? ` · ${t('ingreso')} ${membership.joinedAt}` : ''}`,
                       )
                       .join(', ') || '—',
                 },
@@ -395,7 +395,7 @@ export function AdminUsers({
             />
             <Stack gap={2} direction="row">
               <Button size="sm" variant="secondary" onClick={() => changeStatus(details, 'active')}>
-                Habilitar
+                {t('Habilitar')}
               </Button>
               <Button
                 size="sm"
@@ -403,10 +403,10 @@ export function AdminUsers({
                 disabled={details.id === currentIdentityId}
                 onClick={() => changeStatus(details, 'suspended')}
               >
-                Deshabilitar
+                {t('Deshabilitar')}
               </Button>
               <Button size="sm" variant="tertiary" onClick={() => setMoving(details)}>
-                Mover
+                {t('Mover')}
               </Button>
               <Button
                 size="sm"
@@ -414,7 +414,7 @@ export function AdminUsers({
                 disabled={details.id === currentIdentityId}
                 onClick={() => remove(details)}
               >
-                Eliminar
+                {t('Eliminar')}
               </Button>
             </Stack>
           </Stack>
@@ -423,13 +423,13 @@ export function AdminUsers({
 
       <Dialog
         open={editing !== null}
-        title={`Editar ${editing?.displayName ?? ''}`}
+        title={`${t('Editar')} ${editing?.displayName ?? ''}`}
         closeLabel={t('Cerrar')}
         onClose={() => setEditing(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setEditing(null)}>
-              Cancelar
+              {t('Cancelar')}
             </Button>
             <Button onClick={saveProfile}>{t('Guardar')}</Button>
           </>
@@ -454,7 +454,7 @@ export function AdminUsers({
             ))}
           </SelectField>
           <Checkbox
-            label="Administrador de plataforma"
+            label={t('Administrador de plataforma')}
             checked={editIsAdmin}
             disabled={editing?.id === currentIdentityId}
             onChange={(event) => setEditIsAdmin(event.currentTarget.checked)}
@@ -464,26 +464,26 @@ export function AdminUsers({
 
       <Dialog
         open={moving !== null}
-        title={`Mover a ${moving?.displayName ?? ''}`}
+        title={`${t('Mover a')} ${moving?.displayName ?? ''}`}
         closeLabel={t('Cerrar')}
         onClose={() => setMoving(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setMoving(null)}>
-              Cancelar
+              {t('Cancelar')}
             </Button>
             <Button loading={pending} loadingLabel={t('Moviendo')} onClick={move}>
-              Mover
+              {t('Mover')}
             </Button>
           </>
         }
       >
         <SelectField
-          label="Organización destino"
+          label={t('Organización destino')}
           value={target}
           onChange={(event) => setTarget(event.currentTarget.value)}
         >
-          <option value="">Selecciona…</option>
+          <option value="">{t('Selecciona…')}</option>
           {organizations
             .filter(
               (organization) =>

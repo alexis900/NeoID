@@ -78,7 +78,7 @@ Una flecha significa «puede depender de». Las dependencias no declaradas está
 - Authorization, token, userinfo, revoke, logout, discovery y JWKS.
 - Estado del protocolo: authorization requests, códigos, familias de refresh, revocaciones y claves.
 - **Posee:** `authorization_requests`, `authorization_codes`, `refresh_token_families`, `refresh_tokens`, `access_token_revocations`, `signing_keys`, `consents`.
-- **No implementa** criptografía: usa JOSE.
+- **No implementa** primitivas criptográficas: usa `jsonwebtoken`, `rsa` y `aes-gcm`.
 - **No decide** identidad ni permisos: consulta `identity`, `authn`, `authz` y `applications`.
 
 ### `audit`

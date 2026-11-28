@@ -21,6 +21,7 @@ import { LayersIcon, MoonIcon, SettingsIcon, ShieldIcon, SunIcon, UsersIcon } fr
 import { MembersSection, InvitationsSection } from '../organizations/Members.js';
 import { GroupsSection } from '../organizations/Groups.js';
 import { RolesSection } from '../organizations/Roles.js';
+import { ApplicationsSection } from '../organizations/Applications.js';
 import { AccountSettings } from '../account/AccountSettings.js';
 import { useStepUp } from '../account/useStepUp.js';
 import { AdminUsers } from '../admin/AdminUsers.js';
@@ -63,7 +64,13 @@ export function Shell({
       : window.matchMedia('(min-width: 768px)').matches,
   );
   const [view, setView] = useState<
-    'members' | 'groups' | 'roles' | 'account' | 'users' | 'settings'
+    | 'members'
+    | 'groups'
+    | 'roles'
+    | 'applications'
+    | 'account'
+    | 'users'
+    | 'settings'
   >('members');
   const { notify } = useToast();
   const { run: runStepUp, dialog: stepUpDialog } = useStepUp(
@@ -161,7 +168,7 @@ export function Shell({
     } catch (cause) {
       notify({
         title: t('No se pudo invitar'),
-        description: cause instanceof Error ? cause.message : t('Inténtalo de nuevo'),
+        description: cause instanceof Error ? t(cause.message) : t('Inténtalo de nuevo'),
         tone: 'error',
       });
     } finally {
@@ -213,7 +220,7 @@ export function Shell({
                     client.setTheme(next).catch(() => {});
                   }}
                 >
-                  Cambiar tema
+                  {t('Cambiar tema')}
                 </MenuItem>
                 <MenuItem onSelect={() => setView('account')}>{t('Mi cuenta')}</MenuItem>
                 {isAdmin ? (
@@ -227,7 +234,7 @@ export function Shell({
                     client.logout().finally(() => window.location.reload());
                   }}
                 >
-                  Cerrar sesión
+                  {t('Cerrar sesión')}
                 </MenuItem>
               </Menu>
             }
@@ -242,18 +249,18 @@ export function Shell({
                   icon={<UsersIcon size={18} />}
                   onClick={() => setView('users')}
                 >
-                  Usuarios
+                  {t('Usuarios')}
                 </SidebarItem>
                 <SidebarItem
                   active={view === 'settings'}
                   icon={<SettingsIcon size={18} />}
                   onClick={() => setView('settings')}
                 >
-                  Configuración
+                  {t('Configuración')}
                 </SidebarItem>
               </SidebarGroup>
             ) : null}
-            <SidebarGroup label="Cuenta" collapsible defaultOpen={groupsOpenByDefault}>
+            <SidebarGroup label={t('Cuenta')} collapsible defaultOpen={groupsOpenByDefault}>
               <SidebarItem
                 active={view === 'account'}
                 icon={<SettingsIcon size={18} />}
@@ -283,6 +290,13 @@ export function Shell({
                 onClick={() => setView('roles')}
               >
                 {t('Roles')}
+              </SidebarItem>
+              <SidebarItem
+                active={view === 'applications'}
+                icon={<ShieldIcon size={18} />}
+                onClick={() => setView('applications')}
+              >
+                {t('Aplicaciones')}
               </SidebarItem>
             </SidebarGroup>
             <SidebarGroup label={t('Organizaciones')} collapsible defaultOpen={groupsOpenByDefault}>
@@ -322,6 +336,12 @@ export function Shell({
             permissions={permissions}
             members={members ?? []}
           />
+        ) : view === 'applications' && organization ? (
+          <ApplicationsSection
+            client={client}
+            organizationId={organization.id}
+            permissions={permissions}
+          />
         ) : view === 'users' ? (
           <AdminUsers
             client={client}
@@ -342,7 +362,7 @@ export function Shell({
               description={t('Miembros e invitaciones de la organización activa.')}
               actions={
                 <Button onClick={() => setInviteOpen(true)} disabled={!organization}>
-                  Invitar miembro
+                  {t('Invitar miembro')}
                 </Button>
               }
             />
@@ -363,10 +383,10 @@ export function Shell({
         footer={
           <>
             <Button variant="secondary" onClick={() => setInviteOpen(false)}>
-              Cancelar
+              {t('Cancelar')}
             </Button>
             <Button loading={pending} loadingLabel={t('Enviando')} onClick={submitInvitation}>
-              Enviar invitación
+              {t('Enviar invitación')}
             </Button>
           </>
         }
@@ -377,7 +397,7 @@ export function Shell({
           required
           value={email}
           onChange={(event) => setEmail(event.currentTarget.value)}
-          hint="Recibirá un enlace para unirse a la organización."
+          hint={t('Recibirá un enlace para unirse a la organización.')}
         />
       </Dialog>
       {stepUpDialog}

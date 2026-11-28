@@ -8,18 +8,24 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+aes-gcm.workspace = true
 base64.workspace = true
 jsonwebtoken.workspace = true
+neoid-applications.workspace = true
+neoid-audit.workspace = true
 neoid-authn.workspace = true
-neoid-core.workspace = true
+neoid-authz.workspace = true
 neoid-identity.workspace = true
-neoid-organizations.workspace = true
 rand.workspace = true
 rsa.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sqlx.workspace = true
+subtle.workspace = true
 thiserror.workspace = true
+url.workspace = true
+utoipa.workspace = true
 uuid.workspace = true
 
 [lints]

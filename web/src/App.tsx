@@ -1,8 +1,17 @@
 import { useEffect, useState } from 'react';
 import { ToastProvider } from '@neoui/react';
-import { I18nProvider } from './i18n.js';
+import { I18nProvider, useI18n } from './i18n.js';
 import { Gate } from './auth/Gate.js';
 import type { ApiClient, Branding } from './api/types.js';
+
+function Notifications({ children }: { children: React.ReactNode }) {
+  const { t } = useI18n();
+  return (
+    <ToastProvider regionLabel={t('Notificaciones')} closeLabel={t('Cerrar notificación')}>
+      {children}
+    </ToastProvider>
+  );
+}
 
 export function App({ client }: { client: ApiClient }) {
   const [locale, setLocale] = useState('es');
@@ -39,7 +48,7 @@ export function App({ client }: { client: ApiClient }) {
 
   return (
     <I18nProvider locale={locale}>
-      <ToastProvider regionLabel="Notificaciones" closeLabel="Cerrar notificación">
+      <Notifications>
         <Gate
           client={client}
           branding={branding}
@@ -48,7 +57,7 @@ export function App({ client }: { client: ApiClient }) {
           onLocale={setLocale}
           theme={theme}
         />
-      </ToastProvider>
+      </Notifications>
     </I18nProvider>
   );
 }

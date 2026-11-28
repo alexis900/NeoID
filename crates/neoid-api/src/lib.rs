@@ -1,6 +1,7 @@
 //! HTTP API surface: routing, extractors, problem responses and `OpenAPI`.
 
 pub mod admin;
+pub mod applications;
 pub mod auth;
 pub mod authz;
 pub mod email_admin;
@@ -10,6 +11,7 @@ pub mod invitations;
 pub mod members;
 pub mod metrics;
 pub mod mfa;
+pub mod oidc;
 pub mod openapi;
 pub mod problem;
 pub mod request_id;

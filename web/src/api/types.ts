@@ -54,6 +54,33 @@ export type Invitation = {
   email: string;
 };
 
+export type ConsentInfo = {
+  clientName: string;
+  organizationName: string;
+  scopes: string[];
+};
+
+export type Application = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  status: string;
+  accessPolicy: string;
+  permissions: string[];
+};
+
+export type OAuthClient = {
+  id: string;
+  clientId: string;
+  clientType: 'public' | 'confidential';
+  redirectUris: string[];
+  postLogoutUris: string[];
+  allowedScopes: string[];
+  requirePkce: boolean;
+  secret?: string;
+};
+
 export type AuthSession = {
   identityId: string;
   organizationId: string | null;
@@ -210,4 +237,43 @@ export interface ApiClient {
   listInvitations(organizationId: string): Promise<Invitation[]>;
   invite(organizationId: string, email: string): Promise<void>;
   revoke(organizationId: string, invitationId: string): Promise<void>;
+  consentInfo(requestId: string): Promise<ConsentInfo>;
+  consentDecision(requestId: string, allow: boolean): Promise<string>;
+  listApplications(organizationId: string): Promise<Application[]>;
+  createApplication(
+    organizationId: string,
+    input: {
+      slug: string;
+      name: string;
+      description: string;
+      accessPolicy: string;
+      permissions: string[];
+      allowedGroups: string[];
+      allowedRoles: string[];
+    },
+  ): Promise<Application>;
+  updateApplication(
+    organizationId: string,
+    applicationId: string,
+    input: {
+      name: string;
+      description: string;
+      accessPolicy: string;
+      allowedGroups: string[];
+      allowedRoles: string[];
+    },
+  ): Promise<Application>;
+  listClients(organizationId: string, applicationId: string): Promise<OAuthClient[]>;
+  createClient(
+    organizationId: string,
+    applicationId: string,
+    input: {
+      clientId: string;
+      clientType: 'public' | 'confidential';
+      redirectUris: string[];
+      postLogoutUris: string[];
+      allowedScopes: string[];
+      requirePkce: boolean;
+    },
+  ): Promise<OAuthClient>;
 }

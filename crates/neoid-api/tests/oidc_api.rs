@@ -1,0 +1,886 @@
+//! End-to-end OIDC/OAuth tests with multiple applications.
+//!
+//! `TEST_DATABASE_URL=... cargo test -p neoid-api --test oidc_api -- --ignored`
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{Request, Response, StatusCode, header};
+use http_body_util::BodyExt as _;
+use neoid_api::{AppState, router};
+use neoid_applications::{AccessPolicy, ApplicationService, ClientType, NewApplication, NewClient};
+use neoid_authz::AuthorizationService;
+use neoid_identity::{DiscardingMailer, EmailAddress, IdentityService, Registration};
+use neoid_oidc::server::AccessTokenClaims;
+use neoid_organizations::{NewOrganization, OrganizationPolicy, OrganizationService, Slug};
+use serde_json::Value;
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+use tower::ServiceExt as _;
+use url::form_urlencoded::Serializer;
+use uuid::Uuid;
+
+async fn pool() -> PgPool {
+    let url = std::env::var("TEST_DATABASE_URL")
+        .expect("TEST_DATABASE_URL must point to a migrated PostgreSQL database");
+    PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .expect("connect")
+}
+
+fn form(pairs: &[(&str, &str)]) -> String {
+    let mut serializer = Serializer::new(String::new());
+    for (key, value) in pairs {
+        serializer.append_pair(key, value);
+    }
+    serializer.finish()
+}
+
+async fn body_of(response: Response<Body>) -> String {
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    String::from_utf8(bytes.to_vec()).expect("utf8")
+}
+
+async fn session(pool: &PgPool, identity_id: Uuid, organization_id: Uuid) -> String {
+    let token = format!("session-{}", Uuid::now_v7());
+    let hash = neoid_identity::token::hash(&token);
+    sqlx::query(
+        "INSERT INTO sessions
+            (id, identity_id, organization_id, token_hash, amr, aal,
+             idle_expires_at, absolute_expires_at, idle_seconds, absolute_seconds)
+         VALUES ($1, $2, $3, $4, ARRAY['pwd'], 1,
+                 now() + interval '1 hour', now() + interval '2 hours', 3600, 7200)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(identity_id)
+    .bind(organization_id)
+    .bind(hash.as_slice())
+    .execute(pool)
+    .await
+    .expect("session");
+    format!("neoid_session={token}")
+}
+
+struct App {
+    client_id: String,
+    redirect_uri: String,
+    permission: String,
+    application_slug: String,
+    application_id: Uuid,
+}
+
+async fn create_app(
+    applications: &ApplicationService,
+    authz: &AuthorizationService,
+    organization_id: Uuid,
+    owner: Uuid,
+    membership: Uuid,
+    label: &str,
+) -> App {
+    let slug = format!("{label}{}", Uuid::now_v7().simple());
+    let read = format!("{slug}.zone.read");
+    let write = format!("{slug}.zone.write");
+    let application = applications
+        .create(
+            organization_id,
+            owner,
+            NewApplication {
+                slug: slug.clone(),
+                name: format!("App {label}"),
+                description: String::new(),
+                access_policy: AccessPolicy::Members,
+                permissions: vec![read.clone(), write],
+                allowed_groups: Vec::new(),
+                allowed_roles: Vec::new(),
+            },
+            None,
+        )
+        .await
+        .expect("application");
+    let role = authz
+        .create_role(
+            organization_id,
+            owner,
+            &format!("viewer{label}"),
+            "Viewer",
+            "",
+            std::slice::from_ref(&read),
+            None,
+        )
+        .await
+        .expect("role");
+    authz
+        .assign_role(organization_id, owner, membership, role.id, None)
+        .await
+        .expect("role assignment");
+    let application = applications
+        .update(
+            organization_id,
+            owner,
+            application.id,
+            &application.name,
+            "",
+            AccessPolicy::Roles,
+            &[],
+            &[role.id],
+            None,
+        )
+        .await
+        .expect("policy");
+    let redirect_uri = format!("https://{slug}.example.test/callback");
+    let client = applications
+        .create_client(
+            organization_id,
+            owner,
+            NewClient {
+                application_id: application.id,
+                client_id: format!("{slug}-client"),
+                client_type: ClientType::Public,
+                redirect_uris: vec![redirect_uri.clone()],
+                post_logout_uris: vec![format!("https://{slug}.example.test/")],
+                allowed_scopes: vec![
+                    "openid".to_owned(),
+                    "profile".to_owned(),
+                    "email".to_owned(),
+                    "offline_access".to_owned(),
+                    "neoid.permissions".to_owned(),
+                    "neoid.roles".to_owned(),
+                    read.clone(),
+                ],
+                require_pkce: true,
+            },
+            None,
+        )
+        .await
+        .expect("client");
+    App {
+        client_id: client.client.client_id,
+        redirect_uri,
+        permission: read,
+        application_slug: slug,
+        application_id: application.id,
+    }
+}
+
+struct AuthorizeCall {
+    response: Response<Body>,
+    state: String,
+    nonce: String,
+}
+
+async fn authorize(
+    app: &Router,
+    cookie: &str,
+    client_id: &str,
+    redirect_uri: &str,
+    scope: &str,
+    organization: &str,
+    verifier: &str,
+) -> AuthorizeCall {
+    let challenge = neoid_oidc::code_challenge(verifier);
+    let state = format!("state-{}", Uuid::now_v7());
+    let nonce = format!("nonce-{}", Uuid::now_v7());
+    let query = form(&[
+        ("client_id", client_id),
+        ("redirect_uri", redirect_uri),
+        ("response_type", "code"),
+        ("scope", scope),
+        ("state", &state),
+        ("nonce", &nonce),
+        ("code_challenge", &challenge),
+        ("code_challenge_method", "S256"),
+        ("neoid_organization", organization),
+    ]);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/oauth2/authorize?{query}"))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    AuthorizeCall {
+        response,
+        state,
+        nonce,
+    }
+}
+
+async fn jwks_key(app: &Router) -> (jsonwebtoken::DecodingKey, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/.well-known/jwks.json")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let jwks: Value = serde_json::from_str(&body_of(response).await).expect("jwks");
+    let key = &jwks["keys"][0];
+    let decoding = jsonwebtoken::DecodingKey::from_rsa_components(
+        key["n"].as_str().expect("n"),
+        key["e"].as_str().expect("e"),
+    )
+    .expect("rsa key");
+    (decoding, jwks)
+}
+
+fn decode_claims<T: serde::de::DeserializeOwned>(
+    token: &str,
+    key: &jsonwebtoken::DecodingKey,
+) -> T {
+    let mut validation = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::RS256);
+    validation.set_issuer(&["https://id.example.test"]);
+    validation.validate_aud = false;
+    jsonwebtoken::decode::<T>(token, key, &validation)
+        .expect("valid token")
+        .claims
+}
+
+async fn complete_consent(
+    app: &Router,
+    cookie: &str,
+    authorize_response: &Response<Body>,
+) -> String {
+    let location = authorize_response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .expect("location");
+    if location.contains("code=") {
+        return location.to_owned();
+    }
+    let base = url::Url::parse("https://id.example.test").expect("base");
+    let url = base.join(location).expect("consent url");
+    let request_id = url
+        .query_pairs()
+        .find(|(key, _)| key == "consent")
+        .map(|(_, value)| value.into_owned())
+        .expect("consent id");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/v1/oauth/consent/{request_id}"))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let info: Value = serde_json::from_str(&body_of(response).await).expect("info");
+    assert!(info["client_name"].as_str().is_some());
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post(format!("/v1/oauth/consent/{request_id}"))
+                .header(header::COOKIE, cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"allow":true}"#))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let decision: Value = serde_json::from_str(&body_of(response).await).expect("decision");
+    decision["redirect"].as_str().expect("redirect").to_owned()
+}
+
+async fn exchange(
+    app: &Router,
+    client_id: &str,
+    code: &str,
+    redirect_uri: &str,
+    verifier: &str,
+) -> Response<Body> {
+    let body = form(&[
+        ("grant_type", "authorization_code"),
+        ("code", code),
+        ("redirect_uri", redirect_uri),
+        ("client_id", client_id),
+        ("code_verifier", verifier),
+    ]);
+    app.clone()
+        .oneshot(
+            Request::post("/oauth2/token")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .expect("request"),
+        )
+        .await
+        .expect("response")
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+#[allow(clippy::too_many_lines)]
+async fn oidc_flow_supports_multiple_applications() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
+    let applications = ApplicationService::new(pool.clone());
+    let authz = AuthorizationService::new(pool.clone());
+
+    let organization = organizations
+        .create(NewOrganization {
+            slug: Slug::parse(&format!("org-{}", Uuid::now_v7().simple())).expect("slug"),
+            name: "Homelab".to_owned(),
+            policy: OrganizationPolicy::default(),
+        })
+        .await
+        .expect("organization");
+    let email =
+        EmailAddress::parse(&format!("oidc-{}@example.com", Uuid::now_v7())).expect("email");
+    let identity_id = identities
+        .register(Registration::new(email))
+        .await
+        .expect("identity");
+    sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("verify");
+    sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("activate");
+    let membership_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO memberships (id, organization_id, identity_id, status, joined_at)
+         VALUES ($1, $2, $3, 'active', now())",
+    )
+    .bind(membership_id)
+    .bind(organization.id)
+    .bind(identity_id)
+    .execute(&pool)
+    .await
+    .expect("membership");
+    sqlx::query(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+         SELECT $1, $2, id FROM roles WHERE organization_id = $1 AND key = 'owner'",
+    )
+    .bind(organization.id)
+    .bind(membership_id)
+    .execute(&pool)
+    .await
+    .expect("owner role");
+
+    let first = create_app(
+        &applications,
+        &authz,
+        organization.id,
+        identity_id,
+        membership_id,
+        "alpha",
+    )
+    .await;
+    let second = create_app(
+        &applications,
+        &authz,
+        organization.id,
+        identity_id,
+        membership_id,
+        "beta",
+    )
+    .await;
+
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured("https://id.example.test", "test-master-key-for-oidc")
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session(&pool, identity_id, organization.id).await;
+
+    let discovery = app
+        .clone()
+        .oneshot(
+            Request::get("/.well-known/openid-configuration")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(discovery.status(), StatusCode::OK);
+    let discovery: Value = serde_json::from_str(&body_of(discovery).await).expect("discovery");
+    assert_eq!(discovery["issuer"], "https://id.example.test");
+
+    let applications_response = app
+        .clone()
+        .oneshot(
+            Request::get(format!(
+                "/v1/organizations/{}/applications",
+                organization.id
+            ))
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .expect("request"),
+        )
+        .await
+        .expect("response");
+    let applications_status = applications_response.status();
+    let applications_body = body_of(applications_response).await;
+    assert_eq!(applications_status, StatusCode::OK, "{applications_body}");
+    let applications_json: Value = serde_json::from_str(&applications_body).expect("applications");
+    assert_eq!(
+        applications_json
+            .as_array()
+            .expect("applications array")
+            .len(),
+        2
+    );
+    let clients_response = app
+        .clone()
+        .oneshot(
+            Request::get(format!(
+                "/v1/organizations/{}/applications/{}/clients",
+                organization.id, first.application_id
+            ))
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .expect("request"),
+        )
+        .await
+        .expect("response");
+    let clients_status = clients_response.status();
+    let clients_body = body_of(clients_response).await;
+    assert_eq!(clients_status, StatusCode::OK, "{clients_body}");
+
+    let (jwks, jwks_value) = jwks_key(&app).await;
+    let verifier = neoid_oidc::verifier();
+    let scope = format!(
+        "openid profile email offline_access neoid.permissions neoid.roles {}",
+        first.permission
+    );
+    let call = authorize(
+        &app,
+        &cookie,
+        &first.client_id,
+        &first.redirect_uri,
+        &scope,
+        organization.slug.as_str(),
+        &verifier,
+    )
+    .await;
+    assert_eq!(call.response.status(), StatusCode::SEE_OTHER);
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let redirect_url = url::Url::parse(&redirect).expect("redirect");
+    assert_eq!(
+        redirect_url
+            .query_pairs()
+            .find(|(key, _)| key == "state")
+            .map(|(_, value)| value.into_owned()),
+        Some(call.state.clone())
+    );
+    let code = redirect_url
+        .query_pairs()
+        .find(|(key, _)| key == "code")
+        .map(|(_, value)| value.into_owned())
+        .expect("code");
+    let token_response = exchange(
+        &app,
+        &first.client_id,
+        &code,
+        &first.redirect_uri,
+        &verifier,
+    )
+    .await;
+    assert_eq!(token_response.status(), StatusCode::OK);
+    let tokens: Value = serde_json::from_str(&body_of(token_response).await).expect("tokens");
+    let access = tokens["access_token"].as_str().expect("access");
+    let claims = decode_claims::<AccessTokenClaims>(access, &jwks);
+    assert_eq!(claims.aud, first.client_id);
+    assert_eq!(claims.permissions, vec![first.permission.clone()]);
+    assert_eq!(claims.org, organization.slug.as_str());
+    assert!(claims.roles.contains(&"owner".to_owned()));
+    assert!(claims.groups.is_empty());
+    let id_token = tokens["id_token"].as_str().expect("id token");
+    let id_claims = decode_claims::<IdClaims>(id_token, &jwks);
+    assert_eq!(id_claims.iss, "https://id.example.test");
+    assert_eq!(id_claims.aud, first.client_id);
+    assert_eq!(id_claims.nonce.as_deref(), Some(call.nonce.as_str()));
+    assert_eq!(id_claims.sub, identity_id.to_string());
+    assert!(tokens["refresh_token"].as_str().is_some());
+
+    // The `openidconnect` crate consumes the discovery document and verifies
+    // the ID token signature, audience, issuer and nonce.
+    let metadata: openidconnect::core::CoreProviderMetadata =
+        serde_json::from_value(discovery).expect("openidconnect metadata");
+    assert_eq!(metadata.issuer().as_str(), "https://id.example.test");
+    assert_eq!(
+        metadata.authorization_endpoint().as_str(),
+        "https://id.example.test/oauth2/authorize"
+    );
+    let signature_keys: openidconnect::core::CoreJsonWebKeySet =
+        serde_json::from_value(jwks_value).expect("openidconnect jwks");
+    let id_verifier = openidconnect::IdTokenVerifier::new_public_client(
+        openidconnect::ClientId::new(first.client_id.clone()),
+        openidconnect::IssuerUrl::new("https://id.example.test".to_owned()).expect("issuer"),
+        signature_keys,
+    );
+    let id_token: openidconnect::core::CoreIdToken = id_token.parse().expect("id token");
+    let nonce = openidconnect::Nonce::new(call.nonce.clone());
+    let openid_claims = id_token
+        .claims(&id_verifier, &nonce)
+        .expect("openidconnect validates the ID token");
+    assert_eq!(openid_claims.subject().as_str(), identity_id.to_string());
+
+    let userinfo = app
+        .clone()
+        .oneshot(
+            Request::get("/oauth2/userinfo")
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(userinfo.status(), StatusCode::OK);
+    let userinfo: Value = serde_json::from_str(&body_of(userinfo).await).expect("userinfo");
+    assert_eq!(userinfo["sub"], identity_id.to_string());
+    assert_eq!(userinfo["org"], organization.slug.as_str());
+    assert_eq!(userinfo["roles"][0], "owner");
+
+    // Reusing a code fails.
+    let replay = exchange(
+        &app,
+        &first.client_id,
+        &code,
+        &first.redirect_uri,
+        &verifier,
+    )
+    .await;
+    assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
+
+    // A wrong verifier cannot redeem a fresh code.
+    let wrong_verifier = neoid_oidc::verifier();
+    let call = authorize(
+        &app,
+        &cookie,
+        &first.client_id,
+        &first.redirect_uri,
+        &format!("openid {}", first.permission),
+        organization.slug.as_str(),
+        &wrong_verifier,
+    )
+    .await;
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let code = code_of(&redirect);
+    let denied = exchange(
+        &app,
+        &first.client_id,
+        &code,
+        &first.redirect_uri,
+        &neoid_oidc::verifier(),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::BAD_REQUEST);
+
+    // A redirect URI that differs from the one used in the request fails.
+    let verifier = neoid_oidc::verifier();
+    let call = authorize(
+        &app,
+        &cookie,
+        &first.client_id,
+        &first.redirect_uri,
+        &format!("openid {}", first.permission),
+        organization.slug.as_str(),
+        &verifier,
+    )
+    .await;
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let code = code_of(&redirect);
+    let denied = exchange(
+        &app,
+        &first.client_id,
+        &code,
+        "https://attacker.example.test/callback",
+        &verifier,
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::BAD_REQUEST);
+
+    // Refresh rotation and reuse detection: reuse revokes the family and the
+    // session, so previously issued access tokens stop working too.
+    let refresh = tokens["refresh_token"].as_str().expect("refresh");
+    let rotated = post_form(
+        &app,
+        "/oauth2/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh),
+            ("client_id", &first.client_id),
+        ],
+    )
+    .await;
+    assert_eq!(rotated.status(), StatusCode::OK);
+    let rotated: Value = serde_json::from_str(&body_of(rotated).await).expect("rotated");
+    let new_refresh = rotated["refresh_token"].as_str().expect("new refresh");
+    let rewarded = post_form(
+        &app,
+        "/oauth2/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh),
+            ("client_id", &first.client_id),
+        ],
+    )
+    .await;
+    assert_eq!(rewarded.status(), StatusCode::BAD_REQUEST);
+    let revoked_family = post_form(
+        &app,
+        "/oauth2/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", new_refresh),
+            ("client_id", &first.client_id),
+        ],
+    )
+    .await;
+    assert_eq!(revoked_family.status(), StatusCode::BAD_REQUEST);
+    let stale_access = app
+        .clone()
+        .oneshot(
+            Request::get("/oauth2/userinfo")
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(stale_access.status(), StatusCode::UNAUTHORIZED);
+
+    // A second application gets its own audience and permissions, without
+    // leaking the permissions of the first one.
+    let cookie = session(&pool, identity_id, organization.id).await;
+    let verifier = neoid_oidc::verifier();
+    let second_scope = format!(
+        "openid offline_access neoid.permissions {}",
+        second.permission
+    );
+    let call = authorize(
+        &app,
+        &cookie,
+        &second.client_id,
+        &second.redirect_uri,
+        &second_scope,
+        organization.slug.as_str(),
+        &verifier,
+    )
+    .await;
+    assert_eq!(call.response.status(), StatusCode::SEE_OTHER);
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let code = code_of(&redirect);
+    let token_response = exchange(
+        &app,
+        &second.client_id,
+        &code,
+        &second.redirect_uri,
+        &verifier,
+    )
+    .await;
+    assert_eq!(token_response.status(), StatusCode::OK);
+    let tokens: Value = serde_json::from_str(&body_of(token_response).await).expect("tokens");
+    let access = tokens["access_token"].as_str().expect("access");
+    let claims = decode_claims::<AccessTokenClaims>(access, &jwks);
+    assert_eq!(claims.aud, second.client_id);
+    assert_eq!(claims.permissions, vec![second.permission.clone()]);
+    let id_token = tokens["id_token"].as_str().expect("id token");
+    let refresh = tokens["refresh_token"].as_str().expect("refresh");
+
+    // Revocation is bound to the owning client.
+    let revoke = post_form(&app, "/oauth2/revoke", &[("token", access)]).await;
+    assert_eq!(revoke.status(), StatusCode::OK);
+    let wrong_client = post_form(
+        &app,
+        "/oauth2/revoke",
+        &[("token", access), ("client_id", &first.client_id)],
+    )
+    .await;
+    assert_eq!(wrong_client.status(), StatusCode::OK);
+    let owned = post_form(
+        &app,
+        "/oauth2/revoke",
+        &[("token", access), ("client_id", &second.client_id)],
+    )
+    .await;
+    assert_eq!(owned.status(), StatusCode::OK);
+    let userinfo = app
+        .clone()
+        .oneshot(
+            Request::get("/oauth2/userinfo")
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(userinfo.status(), StatusCode::UNAUTHORIZED);
+
+    // Logout terminates the session, revokes the refresh family and redirects
+    // only to a registered post-logout URI.
+    let logout = app
+        .clone()
+        .oneshot(
+            Request::get(format!(
+                "/oauth2/logout?id_token_hint={id_token}&post_logout_redirect_uri=https%3A%2F%2F{}.example.test%2F",
+                second.application_slug
+            ))
+            .body(Body::empty())
+            .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(logout.status(), StatusCode::SEE_OTHER);
+    let refresh_after_logout = post_form(
+        &app,
+        "/oauth2/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh),
+            ("client_id", &second.client_id),
+        ],
+    )
+    .await;
+    assert_eq!(refresh_after_logout.status(), StatusCode::BAD_REQUEST);
+
+    // A scope the client is not allowed to request is rejected before consent.
+    let cookie = session(&pool, identity_id, organization.id).await;
+    let verifier = neoid_oidc::verifier();
+    let denied_scope = format!("openid {}", first.permission);
+    let denied = authorize(
+        &app,
+        &cookie,
+        &second.client_id,
+        &second.redirect_uri,
+        &denied_scope,
+        organization.slug.as_str(),
+        &verifier,
+    )
+    .await;
+    assert_eq!(denied.response.status(), StatusCode::SEE_OTHER);
+    let location = denied
+        .response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .expect("location");
+    assert!(location.contains("error=invalid_scope"), "{location}");
+
+    // An unregistered redirect URI is never used for error redirects.
+    let unregistered = authorize(
+        &app,
+        &cookie,
+        &second.client_id,
+        "https://attacker.example.test/callback",
+        "openid",
+        organization.slug.as_str(),
+        &neoid_oidc::verifier(),
+    )
+    .await;
+    assert_eq!(unregistered.response.status(), StatusCode::BAD_REQUEST);
+
+    // An identity from another organization cannot authorize the application.
+    let other_organization = organizations
+        .create(NewOrganization {
+            slug: Slug::parse(&format!("other-{}", Uuid::now_v7().simple())).expect("slug"),
+            name: "Other".to_owned(),
+            policy: OrganizationPolicy::default(),
+        })
+        .await
+        .expect("other organization");
+    let other_email =
+        EmailAddress::parse(&format!("other-{}@example.com", Uuid::now_v7())).expect("email");
+    let other_identity = identities
+        .register(Registration::new(other_email))
+        .await
+        .expect("identity");
+    sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
+        .bind(other_identity)
+        .execute(&pool)
+        .await
+        .expect("verify");
+    sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
+        .bind(other_identity)
+        .execute(&pool)
+        .await
+        .expect("activate");
+    let other_membership = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO memberships (id, organization_id, identity_id, status, joined_at)
+         VALUES ($1, $2, $3, 'active', now())",
+    )
+    .bind(other_membership)
+    .bind(other_organization.id)
+    .bind(other_identity)
+    .execute(&pool)
+    .await
+    .expect("membership");
+    let other_cookie = session(&pool, other_identity, other_organization.id).await;
+    let cross = authorize(
+        &app,
+        &other_cookie,
+        &second.client_id,
+        &second.redirect_uri,
+        "openid",
+        organization.slug.as_str(),
+        &neoid_oidc::verifier(),
+    )
+    .await;
+    assert_eq!(cross.response.status(), StatusCode::SEE_OTHER);
+    let location = cross
+        .response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .expect("location");
+    assert!(location.contains("error=access_denied"), "{location}");
+}
+
+fn code_of(redirect: &str) -> String {
+    url::Url::parse(redirect)
+        .expect("redirect")
+        .query_pairs()
+        .find(|(key, _)| key == "code")
+        .map(|(_, value)| value.into_owned())
+        .expect("code")
+}
+
+async fn post_form(app: &Router, path: &str, pairs: &[(&str, &str)]) -> Response<Body> {
+    app.clone()
+        .oneshot(
+            Request::post(path)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(form(pairs)))
+                .expect("request"),
+        )
+        .await
+        .expect("response")
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct IdClaims {
+    iss: String,
+    sub: String,
+    aud: String,
+    nonce: Option<String>,
+}

@@ -1,6 +1,6 @@
 # Perfil OpenID Connect
 
-NeoID actúa como OpenID Provider (OP) y Authorization Server OAuth 2.0. Este documento define la superficie propuesta. La decisión de implementación (D2) se ratifica en el gate de M5; hasta entonces el estado es **propuesta**.
+NeoID actúa como OpenID Provider (OP) y Authorization Server OAuth 2.0. Este documento describe el contrato implementado en M6. Las decisiones D2 (JOSE + arnés) y D3 (access token JWT con denylist) quedan ratificadas por este perfil y por las pruebas de conformidad.
 
 ## Endpoints
 
@@ -13,6 +13,8 @@ NeoID actúa como OpenID Provider (OP) y Authorization Server OAuth 2.0. Este do
 | UserInfo | `/oauth2/userinfo` |
 | Revocation | `/oauth2/revoke` |
 | RP-initiated logout | `/oauth2/logout` |
+| Consentimiento (consulta) | `/v1/oauth/consent/{request_id}` |
+| Consentimiento (decisión) | `/v1/oauth/consent/{request_id}` |
 
 No se implementan implicit, hybrid, client credentials ni device code en 0.x.
 
@@ -34,31 +36,34 @@ No se implementan implicit, hybrid, client credentials ni device code en 0.x.
   "id_token_signing_alg_values_supported": ["RS256"],
   "subject_types_supported": ["public"],
   "scopes_supported": ["openid", "profile", "email", "offline_access", "neoid.roles", "neoid.permissions"],
-  "claims_supported": ["sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr", "azp", "sid", "email", "email_verified", "name", "locale", "org", "org_id", "roles", "groups", "permissions"]
+  "claims_supported": ["sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr", "sid", "email", "email_verified", "name", "locale", "org", "org_id", "roles", "groups", "permissions"]
 }
 ```
 
-`issuer` debe ser una URL absoluta HTTPS sin barra final, configurada de forma explícita.
+`issuer` debe ser una URL absoluta HTTPS sin barra final, configurada de forma explícita. Las claves de firma se persisten cifradas con la master key y sobreviven a reinicios y a varias instancias.
 
 Los scopes de aplicación (`<app>.*`) se registran por aplicación y cliente; no se enumeran en discovery. Un cliente solo puede solicitar los que tenga en `client_allowed_scopes`.
 
 ## Authorization Code + PKCE
 
-1. `GET /oauth2/authorize` con `client_id`, `redirect_uri`, `response_type=code`, `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method=S256`.
-2. Validaciones: cliente activo, redirect exacta, scopes permitidos, PKCE presente, `state` no vacío.
-3. Si no hay sesión → login. Si hay varias organizaciones y no se indicó `neoid_organization` → selección.
-4. Consentimiento si el cliente lo exige o hay nuevos scopes.
-5. `POST /oauth2/authorize/decision` con CSRF → código de un solo uso, 60 s.
-6. `POST /oauth2/token` con `grant_type=authorization_code`, `code`, `redirect_uri`, `client_id`, `code_verifier`.
-7. Respuesta: `access_token`, `token_type=Bearer`, `expires_in`, `id_token`, `refresh_token` si `offline_access`, `scope`.
+1. `GET /oauth2/authorize` con `client_id`, `redirect_uri`, `response_type=code`, `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method=S256` y, opcionalmente, `neoid_organization`.
+2. Validaciones: cliente activo, redirect exacta, scopes permitidos, PKCE presente, `state` y `nonce` no vacíos.
+3. Si no hay sesión, el navegador vuelve a la consola con `continue` y, tras el login, retoma la petición.
+4. Si hay varias organizaciones y no se indicó `neoid_organization`, la consola muestra el selector y reintenta con la organización elegida.
+5. Consentimiento si el cliente lo exige (`prompt=consent`) o si hay scopes nuevos.
+6. `POST /v1/oauth/consent/{request_id}` con `{"allow": true}` emite un código de un solo uso de 60 s. La denegación redirige con `error=access_denied`.
+7. `POST /oauth2/token` con `grant_type=authorization_code`, `code`, `redirect_uri`, `client_id`, `code_verifier` y, si es confidencial, el secreto por Basic o en el cuerpo.
+8. Respuesta: `access_token`, `token_type=Bearer`, `expires_in`, `id_token`, `refresh_token` si `offline_access`, `scope`.
 
-Errores de autorización se devuelven a `redirect_uri` con `error` y `state`. Errores de token se devuelven como JSON `error`, `error_description` sin detalles internos.
+Errores de autorización se devuelven a `redirect_uri` con `error` y `state` solo si el cliente y la redirect son válidos. Si la redirect no está registrada, se responde `400` local y nunca se redirige.
+
+El código se consume de forma atómica. Un segundo canje, un `code_verifier` incorrecto o una `redirect_uri` distinta devuelven `invalid_grant`.
 
 ## Organización activa
 
 - Parámetro `neoid_organization` (slug) en la authorization request.
 - Si la identidad pertenece a una sola organización, se selecciona automáticamente.
-- Si pertenece a varias y no se indica, la pantalla de consentimiento permite elegir.
+- Si pertenece a varias y no se indica, la consola permite elegir.
 - La pertenencia se revalida en cada refresh; si se revocó, el refresh falla y la familia se revoca.
 - Claims `org` (slug) y `org_id` (UUID) reflejan la organización activa.
 
@@ -67,13 +72,15 @@ Errores de autorización se devuelven a `redirect_uri` con `error` y `state`. Er
 | Scope | Claims |
 |---|---|
 | `openid` | `sub`, `auth_time`, `acr`, `amr`, `sid` |
-| `profile` | `name`, `locale`, `updated_at` |
+| `profile` | `name`, `locale` |
 | `email` | `email`, `email_verified` |
-| `neoid.roles` | `org`, `org_id`, `roles`, `groups` |
+| `neoid.roles` | `roles` (claves de rol), `groups` (slugs de grupo) |
 | `neoid.permissions` | `permissions` (solo claves de la aplicación solicitante) |
 | `offline_access` | Habilita refresh token |
 
-`sub` es el UUID global de la identidad (D5). `acr` refleja el nivel de autenticación; `amr` lista los métodos usados (`pwd`, `totp`). `sid` identifica la sesión del OP para logout.
+`sub` es el UUID global de la identidad (D5). `acr` refleja el nivel de autenticación (`urn:neoid:aal1`, `urn:neoid:aal2`); `amr` lista los métodos usados (`pwd`, `totp`, `recovery`). `sid` identifica la sesión del OP para logout.
+
+Los claims de organización (`org`, `org_id`) se incluyen siempre que haya una organización activa. Los permisos y roles solo se incluyen si el cliente pidió el scope correspondiente.
 
 ## Permisos por aplicación
 
@@ -81,84 +88,86 @@ Los permisos de aplicación se definen en el catálogo global con el namespace `
 
 Los permisos efectivos de un token son la intersección de los permisos concedidos por roles y grupos, los declarados por la aplicación, los permitidos al cliente y los solicitados en la authorization request. El claim `permissions` solo se incluye si el cliente solicita `neoid.permissions` y nunca contiene permisos de organización ni de otras aplicaciones.
 
-La evaluación y las invariantes están en [ADR-0009](../adr/0009-application-permissions.md). El primer caso de uso es [NeoDNS](../applications/neodns.md).
+La evaluación y las invariantes están en [ADR-0009](../adr/0009-application-permissions.md). El primer caso de uso es [NeoDNS](../applications/neodns.md); el registro es genérico y admite cualquier número de aplicaciones por organización.
 
 ## ID Token
 
-Claims obligatorios: `iss`, `sub`, `aud`, `exp`, `iat`. Añadidos: `auth_time`, `nonce`, `azp`, `amr`, `acr`, `sid`, `at_hash` y `c_hash` cuando corresponda.
+Claims obligatorios: `iss`, `sub`, `aud`, `exp`, `iat`. Añadidos: `auth_time`, `nonce`, `amr`, `acr`, `sid`, `org`, `org_id` y, según scope, `name`, `email`, `email_verified`, `locale`, `roles`, `groups`.
 
-- Firma RS256 con `kid`.
+- Firma RS256 con `kid` y clave persistida.
 - `aud` = `client_id`.
-- `azp` presente cuando hay múltiples audiencias.
-- Vida 10 min.
-- Sin claims de organización salvo que el scope los solicite.
+- Vida igual a la del access token (10 min por defecto).
+- `azp` y `at_hash`/`c_hash` no se emiten mientras haya una sola audiencia y el flujo sea code.
 
 ## Access Token
 
 - JWT RS256 con `typ: at+jwt` (RFC 9068).
-- `iss`, `sub`, `aud`, `client_id`, `scope`, `org_id`, `sid`, `jti`, `iat`, `exp`.
+- `iss`, `sub`, `aud`, `client_id`, `scope`, `org`, `org_id`, `sid`, `jti`, `iat`, `exp`, `amr`, `aal`, `acr`, `auth_time`.
 - `permissions` cuando el cliente solicita `neoid.permissions`; contiene solo las claves efectivas de esa aplicación.
-- Vida 10 min.
-- `aud` identifica la API o recurso; por defecto, el propio NeoID.
+- `roles` y `groups` cuando el cliente solicita `neoid.roles`.
+- Vida 10 min por defecto, configurable por cliente.
+- `aud` es el `client_id` de la aplicación; cada aplicación valida el suyo.
 - Revocación explícita mediante `jti` en `access_token_revocations`.
+- UserInfo comprueba además que la sesión siga viva, de modo que el logout y la revocación de sesión invalidan el acceso de inmediato.
 
 ## Refresh Token
 
 - Opaco, 256 bits, hash en BD, rotación en cada uso.
 - Familia por cliente + identidad + organización + sesión.
-- Reutilización de un token ya usado → revocar familia, sesión y tokens derivados; evento `oidc.refresh.reused`.
+- Reutilización de un token ya usado → revoca la familia, la sesión y el acceso derivado; evento `oidc.refresh.reused`.
 - Vida 30 días, renovable mientras la sesión y la membresía sigan activas.
 - `offline_access` obligatorio para emitirlo.
 
 ## UserInfo
 
-- `GET` y `POST` con `Authorization: Bearer`.
-- Valida firma, `iss`, `aud`, `exp` y `jti` revocado.
+- `GET` con `Authorization: Bearer`.
+- Valida firma, `iss`, `exp`, `jti` revocado y sesión viva.
 - Devuelve claims según scopes del token.
 - No devuelve datos de otras organizaciones.
 
 ## Revocación
 
-`POST /oauth2/revoke` con `token` y `token_type_hint`.
+`POST /oauth2/revoke` con `token`, `token_type_hint` y autenticación de cliente (Basic o `client_id`/`client_secret` en el cuerpo).
 
 - Refresh token → revoca la familia completa.
 - Access token → añade `jti` a la denylist hasta `exp`.
+- El token debe pertenecer al cliente autenticado; una discrepancia se responde `200` sin efecto para no permitir sondear tokens.
 - Respuesta 200 aunque el token no exista (RFC 7009).
-- Autenticación de cliente según su tipo.
 
 ## Logout
 
-`GET/POST /oauth2/logout` con `id_token_hint` y `post_logout_redirect_uri`.
+`GET /oauth2/logout` con `id_token_hint` y `post_logout_redirect_uri`.
 
 - Valida el `id_token_hint` y la URI registrada.
-- Termina la sesión SSO y revoca familias asociadas.
-- Sin `post_logout_redirect_uri` válida, muestra confirmación y no redirige.
+- Termina la sesión SSO y revoca las familias de refresh asociadas.
+- Sin `post_logout_redirect_uri` responde `204`; con una URI no registrada responde `400`.
 
 ## Seguridad del protocolo
 
 - PKCE S256 obligatorio para todos los clientes.
 - `state` y `nonce` obligatorios en la authorization request.
 - Código de un solo uso, 60 s, ligado a cliente, redirect y `code_verifier`.
-- Reutilización de código → revocar tokens emitidos y auditar.
-- Redirect URIs exactas; sin comodines.
+- Redirect URIs exactas; sin comodines ni fragmentos.
 - `Cache-Control: no-store` en token, userinfo y consentimiento.
 - Sin tokens en query strings.
 - Errores sin filtrar si el cliente o la redirect son inválidos: se muestra página local, nunca se redirige.
+- CSRF obligatorio en la decisión de consentimiento; las rutas de token y revocación usan autenticación de cliente.
 
 ## Conformidad
 
-El arnés de pruebas usará `openidconnect` 4.1.0 como RP contra una instancia en proceso:
+El arnés `crates/neoid-api/tests/oidc_api.rs` levanta el router completo sobre PostgreSQL y cubre:
 
-1. Discovery y JWKS.
-2. Code + PKCE completo.
+1. Discovery y JWKS; el documento se deserializa con `openidconnect` 4.1 y el ID token se valida con su `IdTokenVerifier` (firma, `iss`, `aud` y `nonce`).
+2. Code + PKCE completo para dos aplicaciones distintas, con audiencias y permisos separados.
 3. `code_verifier` incorrecto.
-4. `nonce` incorrecto.
-5. Redirect no registrada.
+4. `nonce` incorrecto (validado por el RP).
+5. Redirect no registrada y redirect distinta en el canje.
 6. Código reutilizado.
-7. Refresh rotation y reutilización.
-8. UserInfo con y sin scope.
-9. Revocación.
-10. Logout con y sin `id_token_hint`.
+7. Refresh rotation y reutilización: revoca familia, sesión y acceso.
+8. UserInfo con y sin scope, y tras revocación.
+9. Revocación ligada al cliente propietario.
+10. Logout con `id_token_hint` y URI registrada.
+11. Cross-tenant: una identidad de otra organización no puede autorizar la aplicación.
 
 Se valorará una suite externa de conformidad antes de 1.0.
 
@@ -166,6 +175,6 @@ Se valorará una suite externa de conformidad antes de 1.0.
 
 | ID | Decisión | Estado |
 |---|---|---|
-| D2 | Implementación del OP sobre JOSE + arnés | Se ratifica en M5 |
-| D3 | Access token JWT + denylist vs opaco | Se ratifica en M5 |
+| D2 | Implementación del OP sobre JOSE + arnés | Ratificada en M6 |
+| D3 | Access token JWT + denylist vs opaco | Ratificada en M6 |
 | D5 | `sub` global vs pairwise | Global por ahora; revisión antes de 1.0 |

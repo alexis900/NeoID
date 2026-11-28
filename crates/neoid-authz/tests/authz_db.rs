@@ -129,10 +129,11 @@ async fn fixture() -> Fixture {
 #[ignore = "requires PostgreSQL"]
 async fn catalog_matches_the_database() {
     let fixture = fixture().await;
-    let rows: Vec<String> = sqlx::query_scalar("SELECT key FROM permissions")
-        .fetch_all(&fixture.pool)
-        .await
-        .expect("permissions");
+    let rows: Vec<String> =
+        sqlx::query_scalar("SELECT key FROM permissions WHERE category IN ('platform', 'org')")
+            .fetch_all(&fixture.pool)
+            .await
+            .expect("permissions");
     let database: BTreeSet<String> = rows.into_iter().collect();
     let code: BTreeSet<String> = neoid_authz::PERMISSIONS
         .iter()

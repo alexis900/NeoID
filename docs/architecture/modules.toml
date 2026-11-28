@@ -11,7 +11,7 @@ neoid-organizations = ["neoid-core", "neoid-identity", "neoid-audit"]
 neoid-groups = ["neoid-core", "neoid-organizations"]
 neoid-authn = ["neoid-core", "neoid-identity", "neoid-organizations", "neoid-authz", "neoid-audit"]
 neoid-authz = ["neoid-core", "neoid-identity", "neoid-organizations", "neoid-groups", "neoid-audit"]
-neoid-applications = ["neoid-core", "neoid-organizations", "neoid-groups", "neoid-authz"]
+neoid-applications = ["neoid-core", "neoid-identity", "neoid-organizations", "neoid-groups", "neoid-authz", "neoid-audit"]
 neoid-oidc = [
     "neoid-core",
     "neoid-identity",
@@ -19,6 +19,7 @@ neoid-oidc = [
     "neoid-authn",
     "neoid-authz",
     "neoid-applications",
+    "neoid-audit",
 ]
 neoid-audit = ["neoid-core"]
 neoid-settings = ["neoid-core"]
