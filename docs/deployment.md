@@ -110,6 +110,8 @@ export NEOID_ADMIN_IDENTITIES=085592d9-c876-4311-93bf-d300c28982c7
 docker compose up -d
 ```
 
+`NEOID_ADMIN_IDENTITIES` solo hace bootstrap: los UUID se persisten en `platform_admins`. Quitarlos de la variable no revoca el acceso. Para revocar, otro administrador debe llamar a `PUT /v1/admin/users/{id}/admin` con `{"is_admin": false}`.
+
 ## Correo saliente
 
 NeoID envía verificación de correo, recuperación de cuenta e invitaciones por SMTP. El método y las credenciales se editan en **Configuración → Correo** y se guardan en `email_settings`; la contraseña o el refresh token se cifran con `master_key`.
@@ -242,7 +244,11 @@ Las etiquetas nunca contienen identificadores de usuario, tenant, cliente ni IP:
 
 ### Límites conocidos
 
-El throttle de login y recuperación vive en memoria del proceso: se reinicia con el servicio y no se comparte entre réplicas. Con una sola instancia es suficiente; antes de escalar horizontalmente debe moverse a PostgreSQL o Redis. La autorización por permisos llega en M5; hasta entonces cualquier miembro activo puede gestionar invitaciones.
+El throttle de login y recuperación vive en memoria del proceso: se reinicia con el servicio y no se comparte entre réplicas. Con una sola instancia es suficiente; antes de escalar horizontalmente debe moverse a PostgreSQL (ADR-0013).
+
+### Retención
+
+`cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día) e invitaciones (30 días). La auditoría no se purga automáticamente en 0.x; su retención es una decisión del operador.
 
 ## Problemas frecuentes
 

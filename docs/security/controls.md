@@ -59,6 +59,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 
 - `audit_events` es append-only para `neoid_app`: solo `INSERT` y `SELECT`.
 - La cadena de hashes y su verificación llegan en M7.
+- La retención de auditoría no se purga automáticamente en 0.x; la define el operador.
 
 ## Fuerza bruta
 
@@ -73,8 +74,11 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 
 A escala multi-instancia, los contadores viven en PostgreSQL. No se usa Redis en 0.x. En 0.x el despliegue es un único proceso; el throttle en memoria es una limitación conocida y se sustituye antes de escalar (ADR-0013).
 
-## Tokens OAuth
+## Correo saliente
 
+- SMTP exige TLS en producción; `tls=false` se rechaza al guardar la configuración.
+
+## Tokens OAuth
 | Token | Formato | TTL | Revocación |
 |---|---|---|---|
 | Access | JWT RS256 `at+jwt` | 10 min | Denylist `jti` |

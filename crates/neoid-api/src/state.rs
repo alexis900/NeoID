@@ -17,6 +17,8 @@ use neoid_settings::SettingsService;
 use crate::metrics::Metrics;
 
 /// State handed to every handler.
+// Configuration flags are independent facts, not states of one machine.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone)]
 pub struct AppState {
     pool: PgPool,
@@ -28,6 +30,7 @@ pub struct AppState {
     authz: AuthorizationService,
     cookie_secure: bool,
     csrf_enabled: bool,
+    production: bool,
     trusted_proxies: Vec<String>,
     issuer_origin: Option<String>,
     settings: SettingsService,
@@ -70,6 +73,7 @@ impl AppState {
             authz,
             cookie_secure: false,
             csrf_enabled: true,
+            production: false,
             trusted_proxies: Vec::new(),
             issuer_origin: None,
             settings,
@@ -110,6 +114,13 @@ impl AppState {
     #[must_use]
     pub fn with_csrf(mut self, enabled: bool) -> Self {
         self.csrf_enabled = enabled;
+        self
+    }
+
+    /// Marks the instance as a production deployment.
+    #[must_use]
+    pub fn with_production(mut self, production: bool) -> Self {
+        self.production = production;
         self
     }
 
@@ -235,6 +246,12 @@ impl AppState {
     #[must_use]
     pub fn csrf_enabled(&self) -> bool {
         self.csrf_enabled
+    }
+
+    /// Whether this is a production deployment.
+    #[must_use]
+    pub fn production(&self) -> bool {
+        self.production
     }
 
     /// Whether `/metrics` is exposed.
