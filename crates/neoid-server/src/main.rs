@@ -30,6 +30,7 @@ async fn run() -> Result<()> {
         "serve" => serve().await,
         "migrate" => migrate().await,
         "cleanup" => cleanup().await,
+        "audit" => audit_command().await,
         "healthcheck" => healthcheck::run(),
         "email-oauth2" => email_oauth2().await,
         "openapi" => {
@@ -40,8 +41,8 @@ async fn run() -> Result<()> {
             Ok(())
         }
         other => anyhow::bail!(
-            "unknown command {other:?}; expected serve, migrate, cleanup, healthcheck, \
-             email-oauth2 or openapi"
+            "unknown command {other:?}; expected serve, migrate, cleanup, audit, \
+             healthcheck, email-oauth2 or openapi"
         ),
     }
 }
@@ -116,8 +117,39 @@ async fn migrate() -> Result<()> {
     let config = load_config()?;
     let pool = db::connect(&config).await?;
     db::migrate(&pool).await?;
-    tracing::info!("migrations applied");
+    let backfilled = neoid_audit::AuditService::new(pool)
+        .backfill_chain()
+        .await
+        .context("cannot backfill the audit chain")?;
+    tracing::info!(backfilled, "migrations applied");
     Ok(())
+}
+
+async fn audit_command() -> Result<()> {
+    telemetry::init();
+    let action = std::env::args().nth(2).unwrap_or_default();
+    let config = load_config()?;
+    let pool = db::connect(&config).await?;
+    let audit = neoid_audit::AuditService::new(pool);
+    match action.as_str() {
+        "verify" => {
+            let events = audit
+                .verify_chain()
+                .await
+                .context("audit chain verification failed")?;
+            println!("audit chain ok: {events} events");
+            Ok(())
+        }
+        "backfill" => {
+            let events = audit
+                .backfill_chain()
+                .await
+                .context("audit chain backfill failed")?;
+            println!("audit chain backfilled: {events} events");
+            Ok(())
+        }
+        other => anyhow::bail!("unknown audit action {other:?}; expected verify or backfill"),
+    }
 }
 
 /// Connects the outbound mailbox with the OAuth2 device authorization grant.

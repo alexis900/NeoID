@@ -109,12 +109,12 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 4. **Un evento por efecto.** Una operación que crea varios recursos puede emitir varios eventos si cada efecto es auditable por separado.
 5. **Denegaciones incluidas.** Un acceso denegado, un login fallido, un refresh reutilizado o un consentimiento rechazado son eventos, no logs.
 6. **Correlación.** `request_id` conecta auditoría, logs y trazas.
-7. **Append-only.** Ningún módulo actualiza o borra `audit_events`; la cadena de integridad llega en #125.
+7. **Append-only.** Ningún módulo actualiza o borra `audit_events`. Cada evento se encadena por SHA-256 y se verifica con `neoid-server audit verify`.
 
 ## Huecos conocidos
 
 - Rotación de secretos de cliente y deshabilitación de aplicaciones: pendientes de implementación; añadir sus eventos cuando exista la operación.
 - Rotación de claves de firma y master key: eventos definidos en #127.
 - Consulta, filtros y exportación: #126.
-- Cadena de integridad y verificación: #125.
+- La cadena de integridad se implementó en #125; la consulta/exportación llega en #126.
 - La revisión de #129 valida que la cobertura siga siendo completa.

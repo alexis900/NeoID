@@ -80,6 +80,7 @@ cargo run -q -p neoid-server -- openapi > docs/openapi.json
 ```bash
 cargo run -p neoid-server -- migrate
 cargo run -p neoid-server -- cleanup
+cargo run -p neoid-server -- audit verify
 cargo run -p neoid-server -- serve
 ```
 

@@ -211,10 +211,10 @@ org.audit.read             org.invitation.manage
 
 ### `audit_events`
 
-`id` (bigserial), `occurred_at`, `organization_id`, `actor_identity_id`, `actor_type`, `action`, `target_type`, `target_id`, `outcome` (`success`, `denied`, `failure`), `ip`, `user_agent`, `request_id`, `metadata` (jsonb), `prev_hash` (bytea), `entry_hash` (bytea).
+`id` (bigserial), `occurred_at`, `actor_identity_id`, `organization_id`, `action`, `resource`, `outcome` (`allowed`, `denied`), `request_id`, `metadata` (jsonb), `prev_hash` (bytea), `hash` (bytea).
 
 - Append-only: sin `UPDATE` ni `DELETE`.
-- Cadena de hashes verificable.
+- Cadena SHA-256 verificable con `neoid-server audit verify`; `prev_hash` enlaza con el evento anterior y `hash` cubre el contenido canónico.
 - Particionado mensual cuando el volumen lo justifique.
 
 ### `auth_throttles`

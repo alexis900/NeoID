@@ -93,6 +93,10 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://neoid@localhost:5432/neoid
         run: cargo test -p neoid-identity -p neoid-organizations -p neoid-api -p neoid-authn -p neoid-authz -p neoid-email -- --ignored
+      - name: Verify the audit chain
+        env:
+          NEOID_CONFIG: ci.toml
+        run: cargo run -p neoid-server -- audit verify
       - name: Readiness after migrating
         env:
           NEOID_CONFIG: ci.toml

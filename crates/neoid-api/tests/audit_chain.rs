@@ -1,0 +1,105 @@
+//! Audit hash-chain tests.
+//!
+//! `TEST_DATABASE_URL=... cargo test -p neoid-api --test audit_chain -- --ignored`
+
+use neoid_audit::{AuditError, AuditService};
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+
+async fn pool() -> PgPool {
+    let url = std::env::var("TEST_DATABASE_URL")
+        .expect("TEST_DATABASE_URL must point to a migrated PostgreSQL database");
+    PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&url)
+        .await
+        .expect("connect")
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn detects_tampering_and_restores_the_tail() {
+    let pool = pool().await;
+    let audit = AuditService::new(pool.clone());
+    let before = audit.verify_chain().await.expect("initial chain");
+    assert_eq!(audit.backfill_chain().await.expect("idempotent"), 0);
+
+    audit
+        .record_allowed(None, None, "test.chain.append", Some("test"), None)
+        .await
+        .expect("append");
+    let id: i64 =
+        sqlx::query_scalar("SELECT max(id) FROM audit_events WHERE action = 'test.chain.append'")
+            .fetch_one(&pool)
+            .await
+            .expect("test event");
+
+    // Block new appends while the event is tampered, so no other test writes
+    // a dependent row in the middle of the check.
+    let mut connection = pool.acquire().await.expect("connection");
+    sqlx::query("SELECT pg_advisory_lock(hashtextextended('neoid.audit.chain.v1', 0))")
+        .execute(&mut *connection)
+        .await
+        .expect("lock chain");
+
+    sqlx::query("UPDATE audit_events SET action = 'tampered' WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("tamper");
+    let error = audit
+        .verify_chain()
+        .await
+        .expect_err("tampering is detected");
+    assert!(
+        matches!(error, AuditError::ChainBroken { id: broken } if broken == id),
+        "unexpected error: {error:?}"
+    );
+
+    sqlx::query("UPDATE audit_events SET action = 'test.chain.append' WHERE id = $1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("restore");
+    let after = audit.verify_chain().await.expect("restored chain");
+    assert!(after > before, "chain count regressed: {before} -> {after}");
+
+    sqlx::query("SELECT pg_advisory_unlock(hashtextextended('neoid.audit.chain.v1', 0))")
+        .execute(&mut *connection)
+        .await
+        .expect("unlock chain");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn concurrent_appends_preserve_the_chain() {
+    let pool = pool().await;
+    let audit = AuditService::new(pool.clone());
+    let before = audit.verify_chain().await.expect("initial chain");
+
+    let mut tasks = Vec::new();
+    for index in 0..20 {
+        let audit = audit.clone();
+        tasks.push(tokio::spawn(async move {
+            audit
+                .record_allowed(
+                    None,
+                    None,
+                    "test.chain.concurrent",
+                    Some(&format!("worker-{index}")),
+                    None,
+                )
+                .await
+                .expect("append");
+        }));
+    }
+    for task in tasks {
+        task.await.expect("task");
+    }
+
+    let after = audit.verify_chain().await.expect("chain after concurrency");
+    assert!(
+        after.saturating_sub(before) >= 20,
+        "chain count regressed: {before} -> {after}"
+    );
+}

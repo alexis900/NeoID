@@ -8,6 +8,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Added
 
+- Cadena de integridad SHA-256 en `audit_events`, relleno en `migrate`, comandos `audit verify`/`audit backfill` y trigger que exige hash.
 - Taxonomía de eventos de auditoría en `docs/security/audit-events.md` y emisión de consentimiento, código y tokens OIDC.
 
 ## [0.5.0] - 2026-11-28
@@ -112,6 +113,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Added
 
+- Cadena de integridad SHA-256 en `audit_events`, relleno en `migrate`, comandos `audit verify`/`audit backfill` y trigger que exige hash.
 - Taxonomía de eventos de auditoría en `docs/security/audit-events.md` y emisión de consentimiento, código y tokens OIDC.
 
 ### Added
