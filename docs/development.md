@@ -141,8 +141,9 @@ Cada push a `main` o `dev/**` y cada PR ejecutan:
 | `database` | Migración desde base vacía, idempotencia y `/readyz` sobre PostgreSQL 17 | ~1 min 45 s |
 | `dependencies` | `cargo deny check` (advisories, licencias, bans) | 20–25 s |
 | `commits` | Conventional Commits del PR | 5–7 s |
+| `web` | Submódulo público, `pnpm build` y `pnpm test` | ~1 min |
 
-En total, unos 2–3 minutos en frío y menos con la caché de Rust. El build de la imagen se valida en local con `docker compose build`; no se ejecuta en cada PR para no duplicar la compilación en release.
+En total, unos 2–4 minutos en frío y menos con la caché de Rust. El build de la imagen se valida en local con `docker compose build`; no se ejecuta en cada PR para no duplicar la compilación en release.
 
 ### Entorno sin enlazador C
 

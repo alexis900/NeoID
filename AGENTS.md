@@ -106,7 +106,7 @@ VITE_API_MODE=http VITE_BASE=/app/ pnpm --dir web build
 
 - Sin `VITE_API_MODE=http` se bundlea `src/api/mock.ts`; sin `VITE_BASE=/app/` los assets apuntan a `/` y `/app/` queda en blanco. El job `web` de CI compila sin esos flags, así que un CI verde no valida el bundle de despliegue.
 - `web/dist/` está ignorado y `compose.yaml` lo monta en Caddy: si no existe, `/app/` sirve vacío.
-- El job `web` de CI solo corre si `NEOUI_SUBMODULE_CI=true`; necesita `NEOUI_READ_TOKEN` para clonar el submódulo.
+- El job `web` de CI clona el submódulo público y compila con el cliente mock; el build de despliegue usa `VITE_API_MODE=http` y `VITE_BASE=/app/`.
 
 ## Despliegue
 

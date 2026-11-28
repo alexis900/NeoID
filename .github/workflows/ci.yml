@@ -117,16 +117,11 @@ jobs:
       - run: scripts/check-commit-messages.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
 
   web:
-    # NeoUI is a private repository: enable this job with a repository
-    # variable NEOUI_SUBMODULE_CI=true and a NEOUI_READ_TOKEN secret that can
-    # read it.
-    if: vars.NEOUI_SUBMODULE_CI == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-          token: ${{ secrets.NEOUI_READ_TOKEN }}
       - uses: pnpm/action-setup@v4
         with:
           version: 11.25.0
