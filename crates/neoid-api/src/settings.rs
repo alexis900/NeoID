@@ -5,9 +5,10 @@ use axum::extract::State;
 use neoid_settings::{Branding, SettingsError};
 use serde::{Deserialize, Serialize};
 
+use crate::admin::require_admin_step_up;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
-use crate::tenant::CurrentIdentity;
+use crate::tenant::{CurrentIdentity, CurrentSession};
 
 /// Public branding response.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -51,11 +52,11 @@ pub async fn read_settings(
 #[utoipa::path(put, path = "/v1/admin/settings", tag = "settings", request_body = BrandingUpdate,
     responses((status = 200, body = BrandingResponse), (status = 401), (status = 403), (status = 422)))]
 pub async fn update_settings(
-    identity: CurrentIdentity,
+    session: CurrentSession,
     State(state): State<AppState>,
     Json(request): Json<BrandingUpdate>,
 ) -> ApiResult<Json<BrandingResponse>> {
-    require_admin(&state, identity).await?;
+    require_admin_step_up(&state, &session).await?;
     let branding = state
         .settings()
         .update_branding(
@@ -63,7 +64,7 @@ pub async fn update_settings(
                 product_name: request.product_name,
                 logo_url: request.logo_url,
             },
-            identity.0,
+            session.identity_id,
         )
         .await
         .map_err(settings_error)?;

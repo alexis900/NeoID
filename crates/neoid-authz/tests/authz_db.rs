@@ -367,6 +367,75 @@ async fn prevents_cross_tenant_and_amplification() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn prevents_group_membership_amplification() {
+    let fixture = fixture().await;
+    let role = fixture
+        .authz
+        .create_role(
+            fixture.org,
+            fixture.owner_identity,
+            "auditor",
+            "Auditor",
+            "",
+            &["org.role.manage".to_owned()],
+            None,
+        )
+        .await
+        .expect("role");
+    let group = fixture
+        .authz
+        .create_group(
+            fixture.org,
+            fixture.owner_identity,
+            "audit-team",
+            "Audit team",
+            "",
+            None,
+        )
+        .await
+        .expect("group");
+    fixture
+        .authz
+        .assign_group_role(fixture.org, fixture.owner_identity, group.id, role.id, None)
+        .await
+        .expect("group role");
+
+    let error = fixture
+        .authz
+        .add_group_member(
+            fixture.org,
+            fixture.member_identity,
+            group.id,
+            fixture.member_membership,
+            None,
+        )
+        .await
+        .expect_err("amplification");
+    assert!(matches!(error, AuthzError::Amplification));
+    assert!(
+        !fixture
+            .authz
+            .effective_permissions(fixture.member_identity, fixture.org)
+            .await
+            .expect("permissions")
+            .contains("org.role.manage")
+    );
+
+    fixture
+        .authz
+        .add_group_member(
+            fixture.org,
+            fixture.owner_identity,
+            group.id,
+            fixture.owner_membership,
+            None,
+        )
+        .await
+        .expect("owner can join");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn protects_the_last_owner() {
     let fixture = fixture().await;
     let owner_role = role_id(&fixture.pool, fixture.org, "owner").await;

@@ -187,7 +187,7 @@ pub async fn step_up(
     headers: HeaderMap,
     Json(request): Json<StepUpRequest>,
 ) -> ApiResult<Response> {
-    let token = session_token(&headers).ok_or(ApiError::Unauthorized)?;
+    let token = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
     let code = non_empty(&request.code)?;
     let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
     let rotated = state

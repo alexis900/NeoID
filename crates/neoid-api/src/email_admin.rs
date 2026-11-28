@@ -8,11 +8,11 @@ use neoid_core::config::{EmailAuth, EmailMode};
 use neoid_email::EmailSettings;
 use serde::{Deserialize, Serialize};
 
-use crate::admin::require_admin;
+use crate::admin::{require_admin, require_admin_step_up};
 use crate::error::{ApiError, ApiResult};
 use crate::request_id::REQUEST_ID_HEADER;
 use crate::state::AppState;
-use crate::tenant::CurrentIdentity;
+use crate::tenant::{CurrentIdentity, CurrentSession};
 
 /// Email settings returned to administrators.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -107,12 +107,12 @@ pub async fn read_email(
 #[utoipa::path(put, path = "/v1/admin/email", tag = "admin", request_body = EmailSettingsRequest,
     responses((status = 204), (status = 401), (status = 403), (status = 422)))]
 pub async fn update_email(
-    identity: CurrentIdentity,
+    session: CurrentSession,
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(request): Json<EmailSettingsRequest>,
 ) -> ApiResult<StatusCode> {
-    require_admin(&state, identity).await?;
+    require_admin_step_up(&state, &session).await?;
     let mode = match request.mode.as_str() {
         "smtp" => EmailMode::Smtp,
         "file" => EmailMode::File,
@@ -154,7 +154,12 @@ pub async fn update_email(
     };
     neoid_email::validate(&settings).map_err(ApiError::Validation)?;
     service
-        .update(&settings, Some(&request.password), None, identity.0)
+        .update(
+            &settings,
+            Some(&request.password),
+            None,
+            session.identity_id,
+        )
         .await
         .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
     let audit = neoid_audit::AuditService::new(state.pool().clone());
@@ -163,7 +168,7 @@ pub async fn update_email(
         .and_then(|value| value.to_str().ok());
     if let Err(error) = audit
         .record_allowed(
-            Some(identity.0),
+            Some(session.identity_id),
             None,
             "admin.email.update",
             Some("email_settings"),
@@ -179,13 +184,13 @@ pub async fn update_email(
 /// Sends a test message to the administrator.
 #[utoipa::path(post, path = "/v1/admin/email/test", tag = "admin", responses((status = 204), (status = 401), (status = 403), (status = 500)))]
 pub async fn test_email(
-    identity: CurrentIdentity,
+    session: CurrentSession,
     State(state): State<AppState>,
 ) -> ApiResult<StatusCode> {
-    require_admin(&state, identity).await?;
+    require_admin_step_up(&state, &session).await?;
     let to = state
         .identities()
-        .primary_email(identity.0)
+        .primary_email(session.identity_id)
         .await
         .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
     state
@@ -221,11 +226,11 @@ fn response(settings: EmailSettings) -> EmailSettingsResponse {
 /// Disconnects the OAuth2 account and returns to password authentication.
 #[utoipa::path(delete, path = "/v1/admin/email/oauth2", tag = "admin", responses((status = 204), (status = 401), (status = 403)))]
 pub async fn disconnect_oauth(
-    identity: CurrentIdentity,
+    session: CurrentSession,
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> ApiResult<StatusCode> {
-    require_admin(&state, identity).await?;
+    require_admin_step_up(&state, &session).await?;
     let service = state
         .email_settings()
         .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("email service unavailable")))?;
@@ -239,7 +244,7 @@ pub async fn disconnect_oauth(
         .and_then(|value| value.to_str().ok());
     if let Err(error) = audit
         .record_allowed(
-            Some(identity.0),
+            Some(session.identity_id),
             None,
             "admin.email.oauth2.disconnect",
             Some("email_settings"),

@@ -53,10 +53,10 @@ cargo deny check
 
 ```bash
 TEST_DATABASE_URL=postgres://neoid:neoid@localhost:5432/neoid \
-  cargo test -p neoid-identity -p neoid-organizations -p neoid-api -p neoid-authn -p neoid-email -- --ignored
+  cargo test -p neoid-identity -p neoid-organizations -p neoid-api -p neoid-authn -p neoid-authz -p neoid-email -- --ignored
 ```
 
-- `neoid-authz` también tiene tests de BD ignorados y el job `database` de CI no los ejecuta. Añádelos al tocar autorización:
+- Los tests de BD de `neoid-authz` también se ejecutan en el job `database`. Para ejecutarlos solos:
 
 ```bash
 TEST_DATABASE_URL=... cargo test -p neoid-authz -- --ignored

@@ -25,11 +25,16 @@ fn cookie_name(secure: bool) -> &'static str {
 }
 
 /// Reads the session token from the cookie header.
-pub fn session_token(headers: &HeaderMap) -> Option<String> {
+///
+/// Production deployments only accept the `__Host-` cookie. The unprefixed
+/// development cookie would let a sibling subdomain set or shadow the session.
+pub fn session_token(headers: &HeaderMap, secure: bool) -> Option<String> {
     let raw = headers.get(header::COOKIE)?.to_str().ok()?;
     for part in raw.split(';') {
-        let (name, value) = part.trim().split_once('=')?;
-        if name == SECURE_COOKIE || name == DEV_COOKIE {
+        let Some((name, value)) = part.trim().split_once('=') else {
+            continue;
+        };
+        if name == SECURE_COOKIE || (!secure && name == DEV_COOKIE) {
             return Some(value.to_owned());
         }
     }
@@ -178,7 +183,7 @@ pub async fn login(
 /// Revokes the current session.
 #[utoipa::path(post, path = "/v1/auth/logout", tag = "auth", responses((status = 204)))]
 pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
-    if let Some(token) = session_token(&headers) {
+    if let Some(token) = session_token(&headers, state.cookie_secure()) {
         state.auth().logout(&token).await.map_err(auth_error)?;
     }
     let mut response = StatusCode::NO_CONTENT.into_response();
@@ -194,7 +199,7 @@ pub async fn current(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> ApiResult<Json<SessionResponse>> {
-    let token = session_token(&headers).ok_or(ApiError::Unauthorized)?;
+    let token = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
     let session: SessionContext = state.auth().session(&token).await.map_err(auth_error)?;
     let theme = state
         .identities()
@@ -399,7 +404,7 @@ pub async fn switch_organization(
     headers: HeaderMap,
     Json(request): Json<SwitchRequest>,
 ) -> ApiResult<Response> {
-    let token = session_token(&headers).ok_or(ApiError::Unauthorized)?;
+    let token = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
     let request_id = headers
         .get(crate::request_id::REQUEST_ID_HEADER)
         .and_then(|value| value.to_str().ok());
@@ -547,9 +552,9 @@ mod tests {
     use std::net::{IpAddr, SocketAddr};
 
     use axum::extract::ConnectInfo;
-    use axum::http::{HeaderMap, HeaderValue};
+    use axum::http::{HeaderMap, HeaderValue, header};
 
-    use super::client_ip;
+    use super::{client_ip, session_token};
 
     fn connect(ip: &str) -> ConnectInfo<SocketAddr> {
         ConnectInfo(SocketAddr::new(ip.parse::<IpAddr>().expect("ip"), 1234))
@@ -584,5 +589,27 @@ mod tests {
             ),
             "203.0.113.7"
         );
+    }
+
+    #[test]
+    fn production_ignores_the_development_cookie() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_static("neoid_session=dev"),
+        );
+        assert_eq!(session_token(&headers, true), None);
+        assert_eq!(session_token(&headers, false), Some("dev".to_owned()));
+    }
+
+    #[test]
+    fn secure_cookie_wins_over_the_development_cookie() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_static("neoid_session=dev; __Host-neoid_session=secure"),
+        );
+        assert_eq!(session_token(&headers, true), Some("secure".to_owned()));
+        assert_eq!(session_token(&headers, false), Some("dev".to_owned()));
     }
 }

@@ -182,7 +182,7 @@ pub(crate) async fn authorize(
     let Some(organization_id) = organization_id else {
         return ApiError::NotFound.into_response();
     };
-    let Some(token) = session_token(request.headers()) else {
+    let Some(token) = session_token(request.headers(), state.cookie_secure()) else {
         return ApiError::Unauthorized.into_response();
     };
     let Ok(session) = state.auth().session(&token).await else {

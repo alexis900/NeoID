@@ -193,10 +193,20 @@ async fn readiness_fails_when_the_database_is_unreachable() {
 #[tokio::test]
 async fn email_admin_endpoints_require_a_platform_admin() {
     let app = router(state_without_database()).layer(Extension(CurrentIdentity(Uuid::now_v7())));
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/v1/admin/email")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    // Mutations require a full session because they also demand step-up.
     let requests = [
-        Request::get("/v1/admin/email")
-            .body(Body::empty())
-            .expect("request"),
         Request::put("/v1/admin/email")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(r#"{"mode":"discard"}"#))
@@ -207,7 +217,7 @@ async fn email_admin_endpoints_require_a_platform_admin() {
     ];
     for request in requests {
         let response = app.clone().oneshot(request).await.expect("response");
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 }
 

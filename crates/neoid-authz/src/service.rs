@@ -789,6 +789,10 @@ impl AuthorizationService {
     }
 
     /// Adds a membership to a group.
+    ///
+    /// The actor cannot acquire permissions they do not already hold through
+    /// the group's roles. The check and the insert share a transaction and a
+    /// row lock on the group.
     pub async fn add_group_member(
         &self,
         organization_id: Uuid,
@@ -797,6 +801,69 @@ impl AuthorizationService {
         membership_id: Uuid,
         request_id: Option<&str>,
     ) -> Result<(), AuthzError> {
+        let mut transaction = self.pool.begin().await?;
+        let group_exists: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM groups WHERE id = $1 AND organization_id = $2 FOR UPDATE",
+        )
+        .bind(group_id)
+        .bind(organization_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if group_exists.is_none() {
+            return Err(AuthzError::NotFound);
+        }
+
+        let role_permissions: BTreeSet<String> = sqlx::query_scalar(
+            "SELECT DISTINCT rp.permission_key
+               FROM group_roles gr
+               JOIN role_permissions rp ON rp.role_id = gr.role_id
+              WHERE gr.organization_id = $1 AND gr.group_id = $2",
+        )
+        .bind(organization_id)
+        .bind(group_id)
+        .fetch_all(&mut *transaction)
+        .await?
+        .into_iter()
+        .collect();
+
+        let actor_permissions: BTreeSet<String> = sqlx::query_scalar(
+            "SELECT DISTINCT rp.permission_key
+               FROM memberships m
+               JOIN membership_roles mr ON mr.membership_id = m.id
+               JOIN role_permissions rp ON rp.role_id = mr.role_id
+              WHERE m.identity_id = $1
+                AND m.organization_id = $2
+                AND m.status = 'active'
+             UNION
+             SELECT DISTINCT rp.permission_key
+               FROM memberships m
+               JOIN group_members gm ON gm.membership_id = m.id
+               JOIN group_roles gr ON gr.group_id = gm.group_id
+               JOIN role_permissions rp ON rp.role_id = gr.role_id
+              WHERE m.identity_id = $1
+                AND m.organization_id = $2
+                AND m.status = 'active'
+             UNION
+             SELECT rp.permission_key
+               FROM platform_role_assignments pra
+               JOIN role_permissions rp ON rp.role_id = pra.role_id
+               JOIN roles r ON r.id = pra.role_id
+              WHERE pra.identity_id = $1 AND r.organization_id IS NULL",
+        )
+        .bind(actor)
+        .bind(organization_id)
+        .fetch_all(&mut *transaction)
+        .await?
+        .into_iter()
+        .collect();
+
+        if !role_permissions.is_subset(&actor_permissions) {
+            transaction.rollback().await?;
+            self.denied(actor, organization_id, "group.member_add", request_id)
+                .await;
+            return Err(AuthzError::Amplification);
+        }
+
         let inserted = sqlx::query(
             "INSERT INTO group_members
                 (organization_id, group_id, membership_id, added_by)
@@ -809,7 +876,7 @@ impl AuthorizationService {
         .bind(group_id)
         .bind(membership_id)
         .bind(actor)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
         if inserted.rows_affected() == 0 {
             let exists: bool = sqlx::query_scalar(
@@ -817,12 +884,13 @@ impl AuthorizationService {
             )
             .bind(group_id)
             .bind(membership_id)
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *transaction)
             .await?;
             if !exists {
                 return Err(AuthzError::NotFound);
             }
         }
+        transaction.commit().await?;
         self.allowed(
             actor,
             organization_id,

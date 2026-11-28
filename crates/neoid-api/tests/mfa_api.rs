@@ -267,6 +267,11 @@ async fn full_mfa_flow_rejects_stale_step_up() {
             .contains("urn:neoid:step-up-required")
     );
 
+    // Platform administration is sensitive too.
+    let admin = post_json(&app, "/v1/admin/email/test", Some(&second), "{}").await;
+    assert_eq!(admin.status(), StatusCode::FORBIDDEN);
+    assert!(body_of(admin).await.contains("urn:neoid:step-up-required"));
+
     // Step-up rotates the token and the operation is accepted.
     sqlx::query("UPDATE totp_factors SET last_used_step = 0 WHERE identity_id = $1")
         .bind(
@@ -290,6 +295,9 @@ async fn full_mfa_flow_rejects_stale_step_up() {
     assert_eq!(step_up.status(), StatusCode::NO_CONTENT);
     let elevated = cookie_of(&step_up);
     assert_ne!(elevated, second, "step-up must rotate the session token");
+
+    let admin = post_json(&app, "/v1/admin/email/test", Some(&elevated), "{}").await;
+    assert_eq!(admin.status(), StatusCode::NO_CONTENT);
 
     let disable = Request::delete("/v1/auth/mfa")
         .header(header::CONTENT_TYPE, "application/json")
