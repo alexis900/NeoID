@@ -72,7 +72,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Alcance | Login, MFA, recuperación e invitaciones |
 | Respuesta | 429 con `Retry-After`, sin revelar existencia |
 
-A escala multi-instancia, los contadores viven en PostgreSQL. No se usa Redis en 0.x. En 0.x el despliegue es un único proceso; el throttle en memoria es una limitación conocida y se sustituye antes de escalar (ADR-0013).
+A escala multi-instancia, los contadores viven en PostgreSQL (`throttle_entries`), con claves hash de cuenta e IP. No se usa Redis en 0.x.
 
 ## Correo saliente
 

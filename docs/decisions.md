@@ -12,7 +12,7 @@ Registro de decisiones abiertas y cerradas. Las decisiones de arquitectura con c
 | D4 | RLS como endurecimiento | Abierta | App-level en 0.x; RLS como puerta de 1.0 | 1.0 |
 | D5 | `sub` global o pairwise | Abierta | Global estable; revisar antes de 1.0 | 1.0 |
 | D6 | Email saliente | Abierta | SMTP con `lettre` + `askama`; sin SaaS obligatorio | M3 |
-| D7 | Store de sesiones y rate limit | **Aceptada condicionada** | Sesiones en PostgreSQL; throttle en memoria en 0.x, PostgreSQL antes de escalar | 1.0 |
+| D7 | Store de sesiones y rate limit | **Aceptada** | Sesiones y throttle en PostgreSQL; sin Redis | M3 |
 | D8 | Estrategia de ramas | **Aceptada** | `main` + ramas cortas + tags; rama de fase `dev/mN` solo si el hito necesita integración | M1 |
 | D9 | Master key | Abierta | Fichero 0400 o Docker secret | M7 |
 | D10 | Idiomas de la consola | Abierta | Copy externalizada; primer locale `es` | M8 |
@@ -47,7 +47,7 @@ El aislamiento se garantiza en aplicación con `TenantScope`, claves compuestas 
 
 ## D7 — Rate limit
 
-Las sesiones viven en PostgreSQL. El throttle de autenticación, MFA y recuperación está en memoria en 0.x porque el despliegue de referencia es un único proceso. Antes de escalar horizontalmente se mueve a PostgreSQL, con contadores atómicos por cuenta e IP. Ver [ADR-0013](adr/0013-throttle-in-memory.md).
+Las sesiones viven en PostgreSQL. El throttle de autenticación, MFA y recuperación también vive en PostgreSQL (`throttle_entries`, claves SHA-256 de cuenta e IP, ventana y bloqueo atómicos). Dos instancias comparten el estado y un reinicio no borra los bloqueos. Ver [ADR-0016](adr/0016-persistent-throttle.md).
 
 ## D13 — Licencia
 

@@ -54,9 +54,6 @@ fn load_config() -> Result<Config> {
 async fn serve() -> Result<()> {
     telemetry::init();
     let config = load_config()?;
-    tracing::warn!(
-        "authentication throttling is in-memory; run one instance until counters move to PostgreSQL"
-    );
     let pool = db::connect(&config).await?;
     let email_settings =
         neoid_email::EmailSettingsService::new(pool.clone(), config.security.master_key.expose());
@@ -195,11 +192,18 @@ async fn cleanup() -> Result<()> {
              OR (accepted_at IS NOT NULL AND accepted_at < now() - interval '30 days')",
     )
     .await?;
+    let throttle = purge(
+        &pool,
+        "old throttle entries",
+        "DELETE FROM throttle_entries WHERE updated_at < now() - interval '1 day'",
+    )
+    .await?;
     tracing::info!(
         email_tokens,
         sessions,
         challenges,
         invitations,
+        throttle,
         "cleanup finished"
     );
     Ok(())

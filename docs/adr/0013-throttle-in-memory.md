@@ -1,6 +1,6 @@
 # ADR-0013: Throttle en memoria hasta 1.0
 
-- **Estado:** Aceptado — revisión antes de escalar horizontalmente
+- **Estado:** Sustituido por [ADR-0016](0016-persistent-throttle.md)
 - **Fecha:** 2026-11-28
 - **Decisores:** Responsable técnico de NeoID
 

@@ -1,4 +1,8 @@
-//! In-memory throttling for authentication attempts.
+//! Authentication throttling.
+//!
+//! Production uses the PostgreSQL-backed [`DbThrottle`], so counters are
+//! shared by every instance and survive restarts. The in-memory [`Throttle`]
+//! remains for unit tests and simple embedding.
 //!
 //! Each failure inside the sliding window adds an exponential backoff; once the
 //! account reaches the threshold the lock lasts [`ThrottleConfig::lock`]. The
@@ -8,6 +12,9 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use sha2::{Digest as _, Sha256};
+use sqlx::PgPool;
 
 /// Throttling thresholds.
 #[derive(Debug, Clone, Copy)]
@@ -139,6 +146,138 @@ impl Throttle {
                 .locked_until
                 .map_or(until, |current| current.max(until)),
         );
+    }
+}
+
+/// PostgreSQL-backed sliding-window limiter.
+///
+/// Keys are SHA-256 hashes of the account and IP, so the table never stores
+/// raw identifiers. The counter is shared by every process using the database
+/// and survives restarts.
+#[derive(Clone, Debug)]
+pub struct DbThrottle {
+    pool: PgPool,
+    config: ThrottleConfig,
+    scope: String,
+}
+
+impl DbThrottle {
+    /// Builds a persistent limiter.
+    ///
+    /// `scope` namespaces the counters (`login`, `reset`, `mfa-login`,
+    /// `mfa-step-up`) so one flow does not lock another.
+    #[must_use]
+    pub fn new(pool: PgPool, config: ThrottleConfig, scope: impl Into<String>) -> Self {
+        Self {
+            pool,
+            config,
+            scope: scope.into(),
+        }
+    }
+
+    /// Configuration in use.
+    #[must_use]
+    pub fn config(&self) -> ThrottleConfig {
+        self.config
+    }
+
+    fn key(&self, kind: &str, value: &str) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(self.scope.as_bytes());
+        hasher.update(b":");
+        hasher.update(kind.as_bytes());
+        hasher.update(b":");
+        hasher.update(value.as_bytes());
+        format!("{:x}", hasher.finalize())
+    }
+
+    /// Rejects the attempt while a lock or backoff is active.
+    pub async fn check(&self, account: &str, ip: &str) -> sqlx::Result<Option<Duration>> {
+        let mut keys = vec![self.key("a", account)];
+        if ip != "unknown" {
+            keys.push(self.key("i", ip));
+        }
+        let remaining: Option<f64> = sqlx::query_scalar(
+            "SELECT MAX(EXTRACT(EPOCH FROM (locked_until - now()))::double precision)
+               FROM throttle_entries
+              WHERE key = ANY($1)
+                AND locked_until > now()",
+        )
+        .bind(&keys)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(remaining
+            .filter(|seconds| *seconds > 0.0)
+            .map(Duration::from_secs_f64))
+    }
+
+    /// Records a failed attempt and applies backoff or the long lock.
+    pub async fn record_failure(&self, account: &str, ip: &str) -> sqlx::Result<()> {
+        let mut transaction = self.pool.begin().await?;
+        let mut entries = vec![("a", account, self.config.account_threshold)];
+        // `unknown` is the internal sentinel used when no address is available;
+        // there is no IP counter to update in that case.
+        if ip != "unknown" {
+            entries.push(("i", ip, self.config.ip_threshold));
+        }
+        for (kind, value, threshold) in entries {
+            let key = self.key(kind, value);
+            let failures: i32 = sqlx::query_scalar(
+                "INSERT INTO throttle_entries
+                    (key, window_start, failures, locked_until, updated_at)
+                 VALUES ($1, now(), 1, NULL, now())
+                 ON CONFLICT (key) DO UPDATE SET
+                    window_start = CASE
+                        WHEN throttle_entries.window_start
+                             < now() - make_interval(secs => $2)
+                        THEN now()
+                        ELSE throttle_entries.window_start
+                    END,
+                    failures = CASE
+                        WHEN throttle_entries.window_start
+                             < now() - make_interval(secs => $2)
+                        THEN 1
+                        ELSE throttle_entries.failures + 1
+                    END,
+                    updated_at = now()
+                 RETURNING failures",
+            )
+            .bind(&key)
+            .bind(self.config.window.as_secs_f64())
+            .fetch_one(&mut *transaction)
+            .await?;
+            let failures = u32::try_from(failures).unwrap_or(u32::MAX);
+            let delay = if failures >= threshold {
+                self.config.lock
+            } else {
+                let extra = failures.saturating_sub(1).min(16);
+                (self.config.base_backoff * 2_u32.pow(extra)).min(self.config.max_backoff)
+            };
+            sqlx::query(
+                "UPDATE throttle_entries
+                    SET locked_until = GREATEST(
+                            COALESCE(locked_until, now()),
+                            now() + make_interval(secs => $2)
+                        ),
+                        updated_at = now()
+                  WHERE key = $1",
+            )
+            .bind(&key)
+            .bind(delay.as_secs_f64())
+            .execute(&mut *transaction)
+            .await?;
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Clears account failures after a successful login.
+    pub async fn record_success(&self, account: &str) -> sqlx::Result<()> {
+        sqlx::query("DELETE FROM throttle_entries WHERE key = $1")
+            .bind(self.key("a", account))
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 }
 
