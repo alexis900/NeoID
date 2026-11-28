@@ -1037,6 +1037,7 @@
           "locale",
           "theme",
           "has_password",
+          "mfa_enabled",
           "is_admin",
           "created_at",
           "updated_at",
@@ -1093,6 +1094,10 @@
               "$ref": "#/components/schemas/UserMembership"
             },
             "description": "Memberships."
+          },
+          "mfa_enabled": {
+            "type": "boolean",
+            "description": "Whether a confirmed second factor is active."
           },
           "status": {
             "type": "string",

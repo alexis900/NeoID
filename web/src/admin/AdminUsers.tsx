@@ -200,6 +200,15 @@ export function AdminUsers({
         </Badge>
       ),
     },
+    {
+      key: 'mfaEnabled',
+      header: t('Segundo factor'),
+      render: (user) => (
+        <Badge tone={user.mfaEnabled ? 'success' : 'neutral'}>
+          {t(user.mfaEnabled ? 'Configurado' : 'No configurado')}
+        </Badge>
+      ),
+    },
     { key: 'locale', header: t('Idioma') },
     { key: 'createdAt', header: t('Alta') },
     {
@@ -347,6 +356,10 @@ export function AdminUsers({
                 {
                   term: t('Contraseña'),
                   description: details.hasPassword ? t('Configurada') : t('Sin contraseña'),
+                },
+                {
+                  term: t('Segundo factor'),
+                  description: details.mfaEnabled ? t('Configurado') : t('No configurado'),
                 },
                 { term: t('Alta'), description: details.createdAt },
                 { term: t('Última actualización'), description: details.updatedAt },

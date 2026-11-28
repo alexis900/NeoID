@@ -55,6 +55,8 @@ pub struct UserMembership {
 }
 
 /// User row for the admin console.
+// A wire DTO: these flags are independent facts, not states of one machine.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, serde::Serialize, utoipa::ToSchema)]
 pub struct AdminUser {
     /// Identity id.
@@ -75,6 +77,8 @@ pub struct AdminUser {
     pub theme: String,
     /// Whether a password credential exists.
     pub has_password: bool,
+    /// Whether a confirmed second factor is active.
+    pub mfa_enabled: bool,
     /// Whether the identity is a platform administrator.
     pub is_admin: bool,
     /// Creation date.
@@ -314,6 +318,12 @@ impl AdminService {
                     COALESCE(e.email_normalized, '') AS email_normalized,
                     EXISTS (SELECT 1 FROM password_credentials c WHERE c.identity_id = i.id)
                       AS has_password,
+                    EXISTS (
+                      SELECT 1 FROM totp_factors f
+                       WHERE f.identity_id = i.id
+                         AND f.confirmed_at IS NOT NULL
+                         AND f.disabled_at IS NULL
+                    ) AS mfa_enabled,
                     EXISTS (SELECT 1 FROM platform_admins a WHERE a.identity_id = i.id)
                       AS is_admin,
                     COALESCE(
@@ -359,6 +369,7 @@ impl AdminService {
                     locale: row.try_get("locale")?,
                     theme: row.try_get("theme")?,
                     has_password: row.try_get("has_password")?,
+                    mfa_enabled: row.try_get("mfa_enabled")?,
                     is_admin: row.try_get("is_admin")?,
                     created_at: row.try_get("created_at")?,
                     updated_at: row.try_get("updated_at")?,

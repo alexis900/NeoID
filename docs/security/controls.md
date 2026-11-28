@@ -44,7 +44,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Recovery codes | 10 códigos de 128 bits, hash SHA-256, un solo uso |
 | Challenge de login | 5 min, un solo uso, máximo 5 intentos |
 | Step-up | 5 min, rota el token de sesión |
-| Intentos | Rate limit y bloqueo temporal |
+| Intentos | Rate limit y bloqueo temporal por cuenta/IP; login MFA cuenta fallos entre challenges |
 | Desactivación | Requiere contraseña y step-up |
 
 ## Recuperación

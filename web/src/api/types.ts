@@ -81,6 +81,7 @@ export type AdminUser = {
   locale: string;
   theme: string;
   hasPassword: boolean;
+  mfaEnabled: boolean;
   isAdmin: boolean;
   createdAt: string;
   updatedAt: string;

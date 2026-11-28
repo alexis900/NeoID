@@ -6,6 +6,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Security
+
+- El throttling de login MFA se aplica por cuenta e IP entre challenges; tras 10 fallos en 15 minutos `/v1/auth/mfa/verify` responde `429`.
+
 ## [0.3.0] - 2026-11-28
 
 ### Added
@@ -17,6 +21,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Step-up de 5 minutos para operaciones sensibles (`PUT /v1/auth/password`, revocación global y desactivación de MFA) con rotación del token, `POST /v1/auth/step-up` y error `urn:neoid:step-up-required`.
 - Endpoints `GET/POST/DELETE /v1/auth/mfa`, `POST /v1/auth/mfa/enroll` y `POST /v1/auth/mfa/enroll/confirm`, con contrato OpenAPI.
 - Pantallas de la consola para login en dos pasos, activación con QR, recovery codes, desactivación y step-up.
+- La administración de usuarios muestra si el segundo factor está configurado, tanto en la tabla como en las propiedades.
 - Migración `0013_mfa.sql` con `totp_factors`, `recovery_codes`, `mfa_challenges` y `sessions.step_up_at`.
 
 ### Security

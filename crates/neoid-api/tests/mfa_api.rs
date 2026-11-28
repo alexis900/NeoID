@@ -34,7 +34,7 @@ async fn pool() -> PgPool {
         .expect("connect")
 }
 
-async fn fixture() -> (PgPool, Router, String) {
+async fn fixture() -> (PgPool, Router, String, Uuid) {
     let pool = pool().await;
     let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
     let email =
@@ -61,12 +61,13 @@ async fn fixture() -> (PgPool, Router, String) {
         .expect("credentials");
 
     let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
-        .with_master_key("test-master-key-for-api-mfa", "NeoID");
+        .with_master_key("test-master-key-for-api-mfa", "NeoID")
+        .with_admin_identities(vec![identity_id]);
     let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
         [127, 0, 0, 1],
         4000,
     )))));
-    (pool, app, email.normalized().to_owned())
+    (pool, app, email.normalized().to_owned(), identity_id)
 }
 
 async fn body_of(response: Response<Body>) -> String {
@@ -120,7 +121,7 @@ async fn get(app: &Router, uri: &str, cookie: Option<&str>) -> Response<Body> {
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
 async fn mfa_endpoints_require_authentication() {
-    let (_pool, app, _email) = fixture().await;
+    let (_pool, app, _email, _identity) = fixture().await;
     assert_eq!(
         get(&app, "/v1/auth/mfa", None).await.status(),
         StatusCode::UNAUTHORIZED
@@ -133,7 +134,7 @@ async fn mfa_endpoints_require_authentication() {
 #[ignore = "requires PostgreSQL"]
 #[allow(clippy::too_many_lines)]
 async fn full_mfa_flow_rejects_stale_step_up() {
-    let (pool, app, email) = fixture().await;
+    let (pool, app, email, _identity) = fixture().await;
 
     // Password-only session to enroll the factor.
     let login = post_json(
@@ -321,7 +322,7 @@ async fn full_mfa_flow_rejects_stale_step_up() {
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
 async fn lists_and_revokes_own_sessions_over_http() {
-    let (_pool, app, email) = fixture().await;
+    let (_pool, app, email, _identity) = fixture().await;
     let login = post_json(
         &app,
         "/v1/auth/login",
@@ -367,4 +368,57 @@ async fn lists_and_revokes_own_sessions_over_http() {
         .expect("request");
     let missing = app.clone().oneshot(missing).await.expect("response");
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn admin_listing_reports_whether_mfa_is_configured() {
+    let (_pool, app, email, identity_id) = fixture().await;
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+
+    let users = get(&app, "/v1/admin/users", Some(&cookie)).await;
+    assert_eq!(users.status(), StatusCode::OK);
+    let users: Value = serde_json::from_str(&body_of(users).await).expect("json");
+    let user = users["users"]
+        .as_array()
+        .expect("users")
+        .iter()
+        .find(|user| user["id"] == identity_id.to_string())
+        .expect("identity");
+    assert_eq!(user["mfa_enabled"], false);
+
+    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&cookie), "{}").await;
+    assert_eq!(enroll.status(), StatusCode::OK);
+    let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
+    let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
+    let secret = enroll["secret"].as_str().expect("secret").to_owned();
+    let confirm = post_json(
+        &app,
+        "/v1/auth/mfa/enroll/confirm",
+        Some(&cookie),
+        &format!(
+            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            code_for(&secret, 0)
+        ),
+    )
+    .await;
+    assert_eq!(confirm.status(), StatusCode::OK);
+
+    let users = get(&app, "/v1/admin/users", Some(&cookie)).await;
+    let users: Value = serde_json::from_str(&body_of(users).await).expect("json");
+    let user = users["users"]
+        .as_array()
+        .expect("users")
+        .iter()
+        .find(|user| user["id"] == identity_id.to_string())
+        .expect("identity");
+    assert_eq!(user["mfa_enabled"], true);
 }
