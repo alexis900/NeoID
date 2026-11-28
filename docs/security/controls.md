@@ -50,6 +50,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 ## Recuperación
 
 - Token de 256 bits, hash en BD, un solo uso, 30 min.
+- Enlaces con el token en el fragmento (`#`), nunca en query string.
 - Respuesta genérica siempre, exista o no la cuenta.
 - Revocación de todas las sesiones al completar.
 - Notificación al email primario y evento de auditoría.

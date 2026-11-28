@@ -16,6 +16,13 @@ use neoid_identity::mailer::{DiscardingMailer, Mailer, MailerError};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row as _};
 
+/// Builds a console link whose token stays in the fragment. Fragments are not
+/// sent to the server, so proxy access logs never contain the token.
+#[must_use]
+pub fn action_link(issuer: &str, kind: &str, token: &str) -> String {
+    format!("{}/app/#{kind}={token}", issuer.trim_end_matches('/'))
+}
+
 /// Builds the configured mailer.
 #[must_use]
 pub fn build(config: &EmailConfig, issuer: &str) -> Arc<dyn Mailer> {
@@ -98,7 +105,7 @@ impl SmtpMailer {
     }
 
     fn link(&self, kind: &str, token: &str) -> String {
-        format!("{}/app/?{kind}={token}", self.issuer.trim_end_matches('/'))
+        action_link(&self.issuer, kind, token)
     }
 }
 
@@ -177,7 +184,7 @@ impl FileMailer {
     }
 
     fn link(&self, kind: &str, token: &str) -> String {
-        format!("{}/app/?{kind}={token}", self.issuer.trim_end_matches('/'))
+        action_link(&self.issuer, kind, token)
     }
 }
 
@@ -664,12 +671,19 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
 
 #[cfg(test)]
 mod tests {
-    use super::uses_implicit_tls;
+    use super::{action_link, uses_implicit_tls};
 
     #[test]
     fn implicit_tls_is_only_used_on_port_465() {
         assert!(uses_implicit_tls(465));
         assert!(!uses_implicit_tls(587));
         assert!(!uses_implicit_tls(25));
+    }
+
+    #[test]
+    fn action_links_keep_tokens_out_of_the_query() {
+        let link = action_link("https://id.example.com/", "verify", "secret");
+        assert_eq!(link, "https://id.example.com/app/#verify=secret");
+        assert!(!link.contains('?'));
     }
 }
