@@ -30,6 +30,17 @@ pub trait Mailer: Send + Sync {
     ) -> Result<(), MailerError> {
         Ok(())
     }
+
+    /// Delivers a security notice. The default implementation does nothing so
+    /// existing mailers stay valid.
+    fn send_security_notice(
+        &self,
+        _to: &str,
+        _subject: &str,
+        _body: &str,
+    ) -> Result<(), MailerError> {
+        Ok(())
+    }
 }
 
 /// Delivery failed. The message never contains the token or the address.

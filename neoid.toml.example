@@ -3,7 +3,12 @@
 # NEOID_ENVIRONMENT, NEOID_ISSUER, NEOID_LISTEN, NEOID_DATABASE_URL,
 # NEOID_DATABASE_MAX_CONNECTIONS, NEOID_COOKIE_SECURE, NEOID_MASTER_KEY,
 # NEOID_METRICS_ENABLED, NEOID_TRUSTED_PROXIES (comma separated),
-# NEOID_ADMIN_IDENTITIES (comma separated identity UUIDs).
+# NEOID_ADMIN_IDENTITIES (comma separated identity UUIDs) and, for outbound
+# email, NEOID_EMAIL_MODE, NEOID_EMAIL_AUTH, NEOID_EMAIL_HOST, NEOID_EMAIL_PORT,
+# NEOID_EMAIL_USERNAME, NEOID_EMAIL_PASSWORD, NEOID_EMAIL_FROM,
+# NEOID_EMAIL_DIRECTORY, NEOID_EMAIL_TLS, NEOID_EMAIL_OAUTH2_CLIENT_ID,
+# NEOID_EMAIL_OAUTH2_TENANT, NEOID_EMAIL_OAUTH2_CLIENT_SECRET and
+# NEOID_EMAIL_OAUTH2_SCOPE.
 #
 # Any variable may be replaced by a <VARIABLE>_FILE companion pointing to a
 # file, which is how Docker secrets and systemd LoadCredential are consumed.
@@ -24,3 +29,21 @@ trusted_proxies = ["127.0.0.1/32"]
 
 [metrics]
 enabled = false
+
+# Outbound email. The console overrides these values once an administrator
+# saves them; the OAuth2 client is deployment configuration.
+[email]
+mode = "discard"
+auth = "password"
+host = "smtp.example.com"
+port = 587
+username = "no-reply@example.com"
+from = "no-reply@example.com"
+tls = true
+
+# OAuth2 (XOAUTH2): needed for Outlook.com and Exchange Online.
+# [email.oauth2]
+# client_id = "00000000-0000-0000-0000-000000000000"
+# tenant = "consumers"
+# client_secret = ""
+# scope = "https://outlook.office.com/SMTP.Send offline_access"

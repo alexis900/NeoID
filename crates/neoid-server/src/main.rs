@@ -31,6 +31,7 @@ async fn run() -> Result<()> {
         "migrate" => migrate().await,
         "cleanup" => cleanup().await,
         "healthcheck" => healthcheck::run(),
+        "email-oauth2" => email_oauth2().await,
         "openapi" => {
             println!(
                 "{}",
@@ -38,7 +39,10 @@ async fn run() -> Result<()> {
             );
             Ok(())
         }
-        other => anyhow::bail!("unknown command {other:?}; expected serve, migrate or healthcheck"),
+        other => anyhow::bail!(
+            "unknown command {other:?}; expected serve, migrate, cleanup, healthcheck, \
+             email-oauth2 or openapi"
+        ),
     }
 }
 
@@ -64,6 +68,7 @@ async fn serve() -> Result<()> {
         .with_cookie_secure(config.security.cookie_secure)
         .with_trusted_proxies(config.security.trusted_proxies.clone())
         .with_issuer_origin(config.issuer.origin().ascii_serialization())
+        .with_master_key(config.security.master_key.expose(), "NeoID")
         .with_admin_identities(config.admin.identity_ids.clone());
 
     state
@@ -108,6 +113,43 @@ async fn migrate() -> Result<()> {
     let pool = db::connect(&config).await?;
     db::migrate(&pool).await?;
     tracing::info!("migrations applied");
+    Ok(())
+}
+
+/// Connects the outbound mailbox with the OAuth2 device authorization grant.
+async fn email_oauth2() -> Result<()> {
+    let config = load_config()?;
+    let oauth2 = &config.email.oauth2;
+    if !oauth2.is_configured() {
+        anyhow::bail!(
+            "configure [email.oauth2] client_id/tenant/client_secret or NEOID_EMAIL_OAUTH2_* first"
+        );
+    }
+    let pool = db::connect(&config).await?;
+    let flow = neoid_email::oauth2::start_device_flow(oauth2)
+        .context("cannot start the device authorization")?;
+    println!(
+        "Abre {} e introduce el código {}",
+        flow.verification_uri, flow.user_code
+    );
+    println!(
+        "Esperando autorización (caduca en {} s)...",
+        flow.expires_in
+    );
+    let grant = neoid_email::oauth2::wait_for_device_token(oauth2, &flow)
+        .context("device authorization failed")?;
+    let refresh = grant.refresh_token.ok_or_else(|| {
+        anyhow::anyhow!("the provider returned no refresh token; add offline_access to the scope")
+    })?;
+    let service = neoid_email::EmailSettingsService::new(pool, config.security.master_key.expose());
+    service
+        .connect_oauth2(&refresh)
+        .await
+        .context("cannot store the refresh token")?;
+    println!(
+        "OAuth2 conectado. Configura host, usuario y remitente en Configuración → Correo \
+         y envía la prueba."
+    );
     Ok(())
 }
 

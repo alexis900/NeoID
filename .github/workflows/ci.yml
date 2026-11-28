@@ -92,7 +92,7 @@ jobs:
       - name: Integration tests against PostgreSQL
         env:
           TEST_DATABASE_URL: postgres://neoid@localhost:5432/neoid
-        run: cargo test -p neoid-identity -p neoid-organizations -p neoid-api -p neoid-authn -- --ignored
+        run: cargo test -p neoid-identity -p neoid-organizations -p neoid-api -p neoid-authn -p neoid-email -- --ignored
       - name: Readiness after migrating
         env:
           NEOID_CONFIG: ci.toml

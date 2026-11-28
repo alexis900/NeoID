@@ -1,0 +1,184 @@
+import { useState } from 'react';
+import { Alert, Button, IconButton, Stack, TextField } from '@neoui/react';
+import { Brand } from '../Brand.js';
+import { useI18n } from '../i18n.js';
+import { MoonIcon, SunIcon } from '../icons.js';
+import type { ApiClient, Branding } from '../api/types.js';
+
+export function LoginScreen({
+  client,
+  branding,
+  onAuthenticated,
+  onTheme,
+  initialResetToken,
+}: {
+  client: ApiClient;
+  branding: Branding;
+  onAuthenticated: () => void;
+  onTheme: (theme: 'light' | 'dark' | 'system') => void;
+  initialResetToken?: string | null;
+}) {
+  const { t } = useI18n();
+  const [mode, setMode] = useState<'login' | 'reset'>(
+    initialResetToken ? 'reset' : 'login',
+  );
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [token, setToken] = useState(initialResetToken ?? '');
+  const [challenge, setChallenge] = useState<string | null>(null);
+  const [mfaCode, setMfaCode] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  async function submit() {
+    setPending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (mode === 'login') {
+        if (challenge) {
+          await client.verifyMfa(challenge, mfaCode.trim());
+          onAuthenticated();
+        } else {
+          const result = await client.login(email.trim(), password);
+          if (result.mfaRequired && result.challenge) {
+            setChallenge(result.challenge);
+            setPassword('');
+            setNotice(t('Introduce el código de tu aplicación autenticadora.'));
+          } else {
+            onAuthenticated();
+          }
+        }
+      } else if (token.trim() === '') {
+        await client.requestPasswordReset(email.trim());
+        setNotice(t('Si la cuenta existe, recibirás un enlace de recuperación.'));
+      } else {
+        await client.confirmPasswordReset(token.trim(), password);
+        setNotice(t('Contraseña actualizada. Ya puedes iniciar sesión.'));
+        setToken('');
+        setMode('login');
+      }
+    } catch {
+      setError(
+        challenge
+          ? t('El código no es válido o ha caducado.')
+          : t('No se pudo completar la operación. Revisa los datos e inténtalo de nuevo.'),
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function resendVerification() {
+    setError(null);
+    setNotice(null);
+    if (email.trim() === '') {
+      setError(t('Escribe tu correo electrónico.'));
+      return;
+    }
+    setPending(true);
+    try {
+      await client.requestEmailVerification(email.trim());
+      setNotice(t('Si la cuenta existe y no está verificada, recibirás un correo.'));
+    } catch {
+      setError(t('No se pudo solicitar la verificación.'));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const dark =
+    typeof document !== 'undefined' &&
+    document.documentElement.dataset.theme === 'dark';
+
+  return (
+    <main id="neo-main" className="neo-auth">
+      <div className="neo-auth__theme">
+        <IconButton
+          label={dark ? t('Cambiar a modo claro') : t('Cambiar a modo oscuro')}
+          variant="tertiary"
+          onClick={() => {
+            const next =
+              document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+            document.documentElement.dataset.theme = next;
+            onTheme(next);
+          }}
+        >
+          {dark ? <SunIcon /> : <MoonIcon />}
+        </IconButton>
+      </div>
+      <Brand
+        markSrc={branding.logoUrl ?? undefined}
+        productName={branding.productName}
+      />
+      <h1>{mode === 'login' ? t('Iniciar sesión') : t('Recuperar cuenta')}</h1>
+      <p>{t('Accede a la consola de NeoID con tu cuenta.')}</p>
+      {error ? <Alert tone="error" title={t('Error')}>{error}</Alert> : null}
+      {notice ? <Alert tone="success" title={t('Hecho')}>{notice}</Alert> : null}
+      <Stack gap={4}>
+        {challenge ? (
+          <TextField
+            label={t('Código de verificación')}
+            hint={t('Código de 6 dígitos o uno de tus códigos de recuperación.')}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            required
+            value={mfaCode}
+            onChange={(event) => setMfaCode(event.currentTarget.value)}
+          />
+        ) : (
+          <>
+            <TextField
+              label={t('Correo electrónico')}
+              type="email"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.currentTarget.value)}
+            />
+            {mode === 'reset' ? (
+              <TextField
+                label={t('Token de recuperación')}
+                hint={t('Déjalo vacío para solicitar uno nuevo.')}
+                value={token}
+                onChange={(event) => setToken(event.currentTarget.value)}
+              />
+            ) : null}
+            <TextField
+              label={t('Contraseña')}
+              type="password"
+              required={mode === 'login' || token.trim() !== ''}
+              value={password}
+              onChange={(event) => setPassword(event.currentTarget.value)}
+            />
+          </>
+        )}
+        <Button loading={pending} loadingLabel={t('Enviando')} onClick={submit}>
+          {challenge ? t('Verificar') : mode === 'login' ? t('Entrar') : t('Continuar')}
+        </Button>
+        {challenge ? (
+          <Button
+            variant="tertiary"
+            onClick={() => {
+              setChallenge(null);
+              setMfaCode('');
+              setNotice(null);
+              setError(null);
+            }}
+          >
+            {t('Volver al inicio de sesión')}
+          </Button>
+        ) : (
+          <Button variant="tertiary" onClick={() => setMode(mode === 'login' ? 'reset' : 'login')}>
+            {mode === 'login' ? t('He olvidado mi contraseña') : t('Volver al inicio de sesión')}
+          </Button>
+        )}
+        {mode === 'login' && !challenge ? (
+          <Button variant="tertiary" onClick={resendVerification}>
+            {t('Reenviar verificación de correo')}
+          </Button>
+        ) : null}
+      </Stack>
+    </main>
+  );
+}

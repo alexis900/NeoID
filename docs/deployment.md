@@ -108,6 +108,49 @@ export NEOID_ADMIN_IDENTITIES=085592d9-c876-4311-93bf-d300c28982c7
 docker compose up -d
 ```
 
+## Correo saliente
+
+NeoID envía verificación de correo, recuperación de cuenta e invitaciones por SMTP. El método y las credenciales se editan en **Configuración → Correo** y se guardan en `email_settings`; la contraseña o el refresh token se cifran con `master_key`.
+
+### Contraseña SMTP
+
+Modo `smtp`, servidor, puerto (`587` con STARTTLS), usuario y remitente. El remitente debe ser una dirección real: en Gmail, con verificación en dos pasos, hace falta una contraseña de aplicación.
+
+### OAuth2 (Outlook y Microsoft 365)
+
+Microsoft ya no acepta usuario y contraseña por SMTP en cuentas personales y retirará la autenticación básica en Exchange Online. NeoID usa `XOAUTH2` con un refresh token.
+
+1. Registra una aplicación en Microsoft Entra ID (gratis) y habilita *Allow public client flows*.
+2. Añade el permiso delegado `SMTP.Send` de *Office 365 Exchange Online*.
+3. Configura el cliente y reinicia el servicio para que lo lea:
+
+```bash
+export NEOID_EMAIL_OAUTH2_CLIENT_ID=00000000-0000-0000-0000-000000000000
+export NEOID_EMAIL_OAUTH2_TENANT=consumers   # o el tenant de la organización
+export NEOID_EMAIL_OAUTH2_CLIENT_SECRET=...  # opcional; sin secreto es cliente público
+docker compose up -d neoid
+```
+
+4. Conecta el buzón con el flujo de dispositivo:
+
+```bash
+docker compose run --rm neoid email-oauth2
+```
+
+El comando imprime una URL y un código. Al autorizar, el refresh token queda cifrado en la base; no hay que reiniciar.
+
+5. En **Configuración → Correo** elige modo `smtp`, servidor `smtp-mail.outlook.com` (personal) o `smtp.office365.com` (Microsoft 365), y usuario y remitente iguales al buzón. Deja la contraseña vacía: el comando ya marcó el método como `oauth2` y guardar desde la consola lo conserva. Envía la prueba.
+
+| Variable | Por defecto | Uso |
+|---|---|---|
+| `NEOID_EMAIL_AUTH` | `password` | `password` u `oauth2` en la configuración de respaldo |
+| `NEOID_EMAIL_OAUTH2_CLIENT_ID` | vacío | Application (client) id |
+| `NEOID_EMAIL_OAUTH2_TENANT` | `consumers` | Tenant de Entra ID |
+| `NEOID_EMAIL_OAUTH2_CLIENT_SECRET` | vacío | Secreto del cliente; admite `_FILE` |
+| `NEOID_EMAIL_OAUTH2_SCOPE` | `https://outlook.office.com/SMTP.Send offline_access` | Scopes solicitados |
+
+Para desconectar y volver a contraseña: guarda `auth = password` en la consola o llama a `DELETE /v1/admin/email/oauth2`; el refresh token se borra. Rotar `master_key` invalida el token y exige repetir el paso 4. El detalle está en [ADR-0010](adr/0010-email-oauth2.md).
+
 ## Volúmenes
 
 | Volumen | Contenido | Copia de seguridad |

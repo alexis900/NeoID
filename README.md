@@ -2,7 +2,7 @@
 
 NeoID es el sistema de identidad y acceso del ecosistema Neo. Proporciona identidades globales, organizaciones, autenticación, autorización y federación OpenID Connect / OAuth 2.0 para comunidades y aplicaciones independientes.
 
-> **Estado: M3 completado (0.2.0).** Arquitectura, modelo de datos, seguridad y roadmap aprobados. Existen workspace, configuración validada, base de datos con migraciones, API operativa, contrato OpenAPI, imagen y Compose. M4 (MFA y step-up) es el siguiente hito.
+> **Estado: M4 completado (0.3.0).** Arquitectura, modelo de datos, seguridad y roadmap aprobados. Existen workspace, configuración validada, base de datos con migraciones, API operativa, contrato OpenAPI, imagen y Compose. MFA TOTP, recovery codes y step-up están disponibles en la API y la consola. M5 (autorización) es el siguiente hito.
 
 ## Decisiones fundacionales
 

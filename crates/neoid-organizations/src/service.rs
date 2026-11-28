@@ -65,6 +65,29 @@ pub struct OrganizationSummary {
     pub name: String,
 }
 
+/// Strictest policy across the active memberships of an identity.
+///
+/// Organizations may tighten the platform defaults, never relax them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EffectivePolicy {
+    /// Largest minimum password length required by any organization.
+    pub password_min_length: u8,
+    /// Shortest idle timeout required by any organization.
+    pub session_idle_seconds: u32,
+    /// Shortest absolute timeout required by any organization.
+    pub session_absolute_seconds: u32,
+}
+
+impl Default for EffectivePolicy {
+    fn default() -> Self {
+        Self {
+            password_min_length: crate::policy::DEFAULT_PASSWORD_MIN_LENGTH,
+            session_idle_seconds: crate::policy::DEFAULT_SESSION_IDLE_SECONDS,
+            session_absolute_seconds: crate::policy::DEFAULT_SESSION_ABSOLUTE_SECONDS,
+        }
+    }
+}
+
 /// Data required to create an organization.
 #[derive(Debug, Clone)]
 pub struct NewOrganization {
@@ -187,38 +210,97 @@ impl OrganizationService {
         &self,
         slug: &Slug,
     ) -> Result<Option<Organization>, OrganizationError> {
+        let row = sqlx::query(ORGANIZATION_SELECT_BY_SLUG)
+            .bind(slug.as_str())
+            .fetch_optional(&self.pool)
+            .await?;
+        row.as_ref().map(organization_from_row).transpose()
+    }
+
+    /// Looks up an organization by identifier.
+    pub async fn find_by_id(
+        &self,
+        organization_id: Uuid,
+    ) -> Result<Option<Organization>, OrganizationError> {
+        let row = sqlx::query(ORGANIZATION_SELECT_BY_ID)
+            .bind(organization_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        row.as_ref().map(organization_from_row).transpose()
+    }
+
+    /// Computes the strictest policy across active memberships.
+    pub async fn effective_policy(
+        &self,
+        identity_id: Uuid,
+    ) -> Result<EffectivePolicy, OrganizationError> {
         let row = sqlx::query(
-            "SELECT id, slug, name, status, mfa_required, session_idle_seconds,
-                    session_absolute_seconds, password_min_length, allowed_email_domains
-               FROM organizations
-              WHERE slug = $1",
+            "SELECT MAX(o.password_min_length) AS password_min_length,
+                    MIN(o.session_idle_seconds) AS session_idle_seconds,
+                    MIN(o.session_absolute_seconds) AS session_absolute_seconds
+               FROM memberships m
+               JOIN organizations o ON o.id = m.organization_id
+              WHERE m.identity_id = $1
+                AND m.status = 'active'
+                AND o.status = 'active'",
         )
-        .bind(slug.as_str())
-        .fetch_optional(&self.pool)
+        .bind(identity_id)
+        .fetch_one(&self.pool)
         .await?;
 
-        let Some(row) = row else {
-            return Ok(None);
-        };
-
-        let status: String = row.try_get("status")?;
-        Ok(Some(Organization {
-            id: row.try_get("id")?,
-            slug: Slug::parse(row.try_get("slug")?).map_err(|_| OrganizationError::Corrupt)?,
-            name: row.try_get("name")?,
-            status: OrganizationStatus::parse(&status).ok_or(OrganizationError::Corrupt)?,
-            policy: OrganizationPolicy {
-                mfa_required: row.try_get("mfa_required")?,
-                session_idle_seconds: u32::try_from(row.try_get::<i32, _>("session_idle_seconds")?)
-                    .map_err(|_| OrganizationError::Corrupt)?,
-                session_absolute_seconds: u32::try_from(
-                    row.try_get::<i32, _>("session_absolute_seconds")?,
-                )
-                .map_err(|_| OrganizationError::Corrupt)?,
-                password_min_length: u8::try_from(row.try_get::<i16, _>("password_min_length")?)
-                    .map_err(|_| OrganizationError::Corrupt)?,
-                allowed_email_domains: row.try_get("allowed_email_domains")?,
-            },
-        }))
+        let defaults = EffectivePolicy::default();
+        let password_min_length: Option<i16> = row.try_get("password_min_length")?;
+        let session_idle_seconds: Option<i32> = row.try_get("session_idle_seconds")?;
+        let session_absolute_seconds: Option<i32> = row.try_get("session_absolute_seconds")?;
+        Ok(EffectivePolicy {
+            password_min_length: password_min_length
+                .map_or(defaults.password_min_length, |value| {
+                    u8::try_from(value).unwrap_or(defaults.password_min_length)
+                }),
+            session_idle_seconds: session_idle_seconds
+                .map_or(defaults.session_idle_seconds, |value| {
+                    u32::try_from(value).unwrap_or(defaults.session_idle_seconds)
+                }),
+            session_absolute_seconds: session_absolute_seconds
+                .map_or(defaults.session_absolute_seconds, |value| {
+                    u32::try_from(value).unwrap_or(defaults.session_absolute_seconds)
+                }),
+        })
     }
+}
+
+const ORGANIZATION_SELECT_BY_SLUG: &str = "SELECT id, slug, name, status, mfa_required,
+        session_idle_seconds, session_absolute_seconds, password_min_length,
+        allowed_email_domains
+   FROM organizations
+  WHERE slug = $1";
+
+const ORGANIZATION_SELECT_BY_ID: &str = "SELECT id, slug, name, status, mfa_required,
+        session_idle_seconds, session_absolute_seconds, password_min_length,
+        allowed_email_domains
+   FROM organizations
+  WHERE id = $1";
+
+fn organization_from_row(row: &sqlx::postgres::PgRow) -> Result<Organization, OrganizationError> {
+    use sqlx::Row as _;
+
+    let status: String = row.try_get("status")?;
+    Ok(Organization {
+        id: row.try_get("id")?,
+        slug: Slug::parse(row.try_get("slug")?).map_err(|_| OrganizationError::Corrupt)?,
+        name: row.try_get("name")?,
+        status: OrganizationStatus::parse(&status).ok_or(OrganizationError::Corrupt)?,
+        policy: OrganizationPolicy {
+            mfa_required: row.try_get("mfa_required")?,
+            session_idle_seconds: u32::try_from(row.try_get::<i32, _>("session_idle_seconds")?)
+                .map_err(|_| OrganizationError::Corrupt)?,
+            session_absolute_seconds: u32::try_from(
+                row.try_get::<i32, _>("session_absolute_seconds")?,
+            )
+            .map_err(|_| OrganizationError::Corrupt)?,
+            password_min_length: u8::try_from(row.try_get::<i16, _>("password_min_length")?)
+                .map_err(|_| OrganizationError::Corrupt)?,
+            allowed_email_domains: row.try_get("allowed_email_domains")?,
+        },
+    })
 }

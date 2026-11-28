@@ -298,6 +298,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "data-encoding"
+version = "2.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
+
+[[package]]
 name = "der"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -849,6 +855,48 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jiff"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
+dependencies = [
+ "jiff-core",
+ "jiff-static",
+ "jiff-tzdb",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
+]
+
+[[package]]
+name = "jiff-core"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d44c923edf2bf456a982253f1a9ee1f6e89e421dffd0065d9b9a581da0def58f"
+dependencies = [
+ "log",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8"
+dependencies = [
+ "jiff-core",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "jiff-tzdb"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
+
+[[package]]
 name = "js-sys"
 version = "0.3.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -997,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-admin"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "neoid-audit",
  "neoid-authn",
@@ -1015,10 +1063,11 @@ dependencies = [
 
 [[package]]
 name = "neoid-api"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
+ "data-encoding",
  "http-body-util",
  "neoid-admin",
  "neoid-audit",
@@ -1042,11 +1091,11 @@ dependencies = [
 
 [[package]]
 name = "neoid-applications"
-version = "0.2.2"
+version = "0.3.0"
 
 [[package]]
 name = "neoid-audit"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "sqlx",
  "uuid",
@@ -1054,14 +1103,21 @@ dependencies = [
 
 [[package]]
 name = "neoid-authn"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
+ "aes-gcm",
  "argon2",
+ "base64 0.22.1",
+ "data-encoding",
  "getrandom 0.3.4",
+ "hmac",
+ "neoid-audit",
  "neoid-core",
  "neoid-identity",
  "neoid-organizations",
+ "qrcode",
  "serde",
+ "sha1",
  "sha2",
  "sqlx",
  "thiserror",
@@ -1072,11 +1128,11 @@ dependencies = [
 
 [[package]]
 name = "neoid-authz"
-version = "0.2.2"
+version = "0.3.0"
 
 [[package]]
 name = "neoid-core"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "serde",
  "thiserror",
@@ -1087,30 +1143,35 @@ dependencies = [
 
 [[package]]
 name = "neoid-email"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "aes-gcm",
  "getrandom 0.3.4",
  "lettre",
  "neoid-core",
  "neoid-identity",
+ "serde",
+ "serde_json",
  "sha2",
  "sqlx",
+ "thiserror",
  "tokio",
  "tracing",
+ "ureq",
  "uuid",
 ]
 
 [[package]]
 name = "neoid-groups"
-version = "0.2.2"
+version = "0.3.0"
 
 [[package]]
 name = "neoid-identity"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
+ "jiff",
  "neoid-core",
  "sha2",
  "sqlx",
@@ -1121,11 +1182,11 @@ dependencies = [
 
 [[package]]
 name = "neoid-oidc"
-version = "0.2.2"
+version = "0.3.0"
 
 [[package]]
 name = "neoid-organizations"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "neoid-audit",
  "neoid-core",
@@ -1140,7 +1201,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-server"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1157,7 +1218,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-settings"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "neoid-core",
  "serde",
@@ -1349,6 +1410,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "portable-atomic"
+version = "1.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
+
+[[package]]
+name = "portable-atomic-util"
+version = "0.2.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
+dependencies = [
+ "portable-atomic",
+]
+
+[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1374,6 +1450,12 @@ checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
 
 [[package]]
 name = "quote"
@@ -2281,6 +2363,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
+name = "ureq"
+version = "2.12.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "02d1a66277ed75f640d608235660df48c8e3c19f3b4edb6a263315626cc3c01d"
+dependencies = [
+ "base64 0.22.1",
+ "log",
+ "once_cell",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "url",
+ "webpki-roots 0.26.11",
+]
+
+[[package]]
 name = "url"
 version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2635,7 +2734,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "xtask"
-version = "0.2.2"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "toml",

@@ -41,6 +41,10 @@ La identidad no pertenece a ninguna organización. Es la cuenta única que se re
 
 `id`, `identity_id`, `code_hash`, `used_at`, `created_at`.
 
+### `mfa_challenges`
+
+`id`, `identity_id`, `token_hash` (unique), `ip`, `user_agent`, `attempts`, `created_at`, `expires_at`, `consumed_at`.
+
 ### `email_tokens`
 
 `id`, `identity_id`, `purpose` (`verify_email`, `reset_password`), `token_hash`, `email`, `expires_at`, `used_at`, `created_at`.
@@ -171,7 +175,7 @@ org.audit.read             org.invitation.manage
 
 ### `sessions`
 
-`id`, `identity_id`, `kind` (`admin`, `sso`, `account`), `token_hash` (unique), `organization_id`, `amr` (text[]), `aal`, `ip`, `user_agent`, `created_at`, `last_seen_at`, `idle_expires_at`, `absolute_expires_at`, `revoked_at`, `revoke_reason`.
+`id`, `identity_id`, `kind` (`admin`, `sso`, `account`), `token_hash` (unique), `organization_id`, `amr` (text[]), `aal`, `step_up_at`, `idle_seconds`, `absolute_seconds`, `ip`, `user_agent`, `created_at`, `last_seen_at`, `idle_expires_at`, `absolute_expires_at`, `revoked_at`, `revoke_reason`.
 
 ### `authorization_requests`
 

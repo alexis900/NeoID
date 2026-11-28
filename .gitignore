@@ -1,30 +1,54 @@
 # Rust
 /target
+**/target/
 **/*.rs.bk
+*.profraw
+*.profdata
 
 # Node / frontend
 node_modules/
 web/dist/
 dist/
 .vite/
+*.tsbuildinfo
+.eslintcache
+.turbo/
+coverage/
 
 # Entornos y secretos
 .env
 .env.*
 !.env.example
+!.env.sample
+*.crt
+*.cer
+*.csr
 *.pem
 *.key
 *.p12
+*.pfx
+*.jks
 secrets/
+*.dump
+*.sql.gz
 
 # Datos locales
 /var/
 /data/
 
+# Overrides locales de Compose (los .lan del repo sí se versionan)
+compose.override.yml
+compose.override.yaml
+docker-compose.override.yml
+docker-compose.override.yaml
+
 # Herramientas y sistema
 .idea/
 .vscode/
 .DS_Store
+Thumbs.db
 *.log
+pnpm-debug.log*
+npm-debug.log*
 
 # SQLx: .sqlx/ SÍ se versiona (consultas offline para CI)

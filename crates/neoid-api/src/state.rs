@@ -49,7 +49,7 @@ impl AppState {
         let organizations = OrganizationService::new(pool.clone());
         let settings = SettingsService::new(pool.clone());
         let admin = AdminService::new(pool.clone());
-        let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
+        let identities = IdentityService::new(pool.clone(), Arc::clone(&mailer));
         let auth = AuthnService::new(
             pool.clone(),
             Arc::clone(&mailer),
@@ -196,6 +196,14 @@ impl AppState {
     #[must_use]
     pub fn auth(&self) -> &AuthnService {
         &self.auth
+    }
+
+    /// Enables TOTP storage and encryption with the instance master key.
+    #[must_use]
+    pub fn with_master_key(mut self, master_key: &str, issuer: impl Into<String>) -> Self {
+        let mfa = neoid_authn::MfaService::new(self.pool.clone(), master_key).with_issuer(issuer);
+        self.auth = self.auth.clone().with_mfa(mfa);
+        self
     }
 
     /// Whether cookies must be `Secure`.

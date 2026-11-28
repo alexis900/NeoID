@@ -142,6 +142,86 @@ pub enum EmailMode {
     Smtp,
 }
 
+/// What to do with outbound email.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EmailAuth {
+    /// SMTP AUTH PLAIN/LOGIN with a password.
+    #[default]
+    Password,
+    /// XOAUTH2 with an access token obtained from a refresh token.
+    OAuth2,
+}
+
+/// OAuth2 client for outbound SMTP.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OAuth2Config {
+    /// Application (client) id registered in the identity provider.
+    #[serde(default)]
+    pub client_id: String,
+    /// Directory tenant; `consumers` for personal Microsoft accounts.
+    #[serde(default = "default_oauth2_tenant")]
+    pub tenant: String,
+    /// Client secret; empty for a public client.
+    #[serde(default)]
+    pub client_secret: Secret,
+    /// Space-separated scopes.
+    #[serde(default = "default_oauth2_scope")]
+    pub scope: String,
+    /// Refresh token, only supplied at runtime from the database.
+    #[serde(skip)]
+    pub refresh_token: Secret,
+}
+
+impl OAuth2Config {
+    /// Whether an application id has been configured.
+    #[must_use]
+    pub fn is_configured(&self) -> bool {
+        !self.client_id.trim().is_empty()
+    }
+
+    /// Token endpoint for the configured tenant.
+    #[must_use]
+    pub fn token_endpoint(&self) -> String {
+        format!(
+            "{}/oauth2/v2.0/token",
+            self.authority().trim_end_matches('/')
+        )
+    }
+
+    /// Device authorization endpoint for the configured tenant.
+    #[must_use]
+    pub fn device_code_endpoint(&self) -> String {
+        format!(
+            "{}/oauth2/v2.0/devicecode",
+            self.authority().trim_end_matches('/')
+        )
+    }
+
+    fn authority(&self) -> String {
+        let tenant = self.tenant.trim();
+        let tenant = if tenant.is_empty() {
+            "consumers"
+        } else {
+            tenant
+        };
+        format!("https://login.microsoftonline.com/{tenant}")
+    }
+}
+
+impl Default for OAuth2Config {
+    fn default() -> Self {
+        Self {
+            client_id: String::new(),
+            tenant: default_oauth2_tenant(),
+            client_secret: Secret::default(),
+            scope: default_oauth2_scope(),
+            refresh_token: Secret::default(),
+        }
+    }
+}
+
 /// Outbound email settings.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -149,6 +229,12 @@ pub struct EmailConfig {
     /// Delivery mode.
     #[serde(default)]
     pub mode: EmailMode,
+    /// SMTP authentication method.
+    #[serde(default)]
+    pub auth: EmailAuth,
+    /// OAuth2 client used when `auth` is `oauth2`.
+    #[serde(default)]
+    pub oauth2: OAuth2Config,
     /// SMTP host.
     #[serde(default)]
     pub host: String,
@@ -176,6 +262,8 @@ impl Default for EmailConfig {
     fn default() -> Self {
         Self {
             mode: EmailMode::Discard,
+            auth: EmailAuth::Password,
+            oauth2: OAuth2Config::default(),
             host: String::new(),
             port: default_smtp_port(),
             username: String::new(),
@@ -201,6 +289,14 @@ fn default_mail_directory() -> String {
 
 fn default_mail_tls() -> bool {
     true
+}
+
+fn default_oauth2_tenant() -> String {
+    "consumers".to_owned()
+}
+
+fn default_oauth2_scope() -> String {
+    "https://outlook.office.com/SMTP.Send offline_access".to_owned()
 }
 
 /// Platform administrators identified by identity id.
@@ -398,6 +494,29 @@ impl Config {
                 variable: "NEOID_EMAIL_TLS",
             })?;
         }
+        if let Some(value) = lookup("NEOID_EMAIL_AUTH") {
+            self.email.auth = match value.as_str() {
+                "password" => EmailAuth::Password,
+                "oauth2" => EmailAuth::OAuth2,
+                _ => {
+                    return Err(ConfigError::Environment {
+                        variable: "NEOID_EMAIL_AUTH",
+                    });
+                }
+            };
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_OAUTH2_CLIENT_ID") {
+            self.email.oauth2.client_id = value;
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_OAUTH2_TENANT") {
+            self.email.oauth2.tenant = value;
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_OAUTH2_CLIENT_SECRET") {
+            self.email.oauth2.client_secret = Secret::new(value);
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_OAUTH2_SCOPE") {
+            self.email.oauth2.scope = value;
+        }
         if let Some(value) = lookup("NEOID_ADMIN_IDENTITIES") {
             let mut identities = Vec::new();
             for item in value
@@ -480,6 +599,15 @@ impl Config {
         if self.email.mode == EmailMode::File && self.email.directory.is_empty() {
             return Err(invalid("email.directory", "must not be empty"));
         }
+        if self.email.mode == EmailMode::Smtp
+            && self.email.auth == EmailAuth::OAuth2
+            && !self.email.oauth2.is_configured()
+        {
+            return Err(invalid(
+                "email.oauth2",
+                "oauth2 authentication requires a client id",
+            ));
+        }
         if production && self.security.master_key.len() < 32 {
             return Err(invalid(
                 "security.master_key",
@@ -519,6 +647,11 @@ const ENVIRONMENT_VARIABLES: &[&str] = &[
     "NEOID_EMAIL_FROM",
     "NEOID_EMAIL_DIRECTORY",
     "NEOID_EMAIL_TLS",
+    "NEOID_EMAIL_AUTH",
+    "NEOID_EMAIL_OAUTH2_CLIENT_ID",
+    "NEOID_EMAIL_OAUTH2_TENANT",
+    "NEOID_EMAIL_OAUTH2_CLIENT_SECRET",
+    "NEOID_EMAIL_OAUTH2_SCOPE",
 ];
 
 /// Reads every override from the process environment.
@@ -865,8 +998,18 @@ mod tests {
     fn never_prints_secrets() {
         let config = Config::from_toml(PRODUCTION).expect("valid");
         let debug = format!("{config:?}");
-        assert!(!debug.contains("secret"), "{debug}");
         assert!(!debug.contains("0123456789abcdef"), "{debug}");
+        assert!(!debug.contains("neoid:secret"), "{debug}");
         assert!(debug.contains("Secret(***)"));
+    }
+
+    #[test]
+    fn never_prints_oauth2_secrets() {
+        let mut config = Config::from_toml(PRODUCTION).expect("valid");
+        config.email.oauth2.client_secret = Secret::new("client-secret-value");
+        config.email.oauth2.refresh_token = Secret::new("refresh-token-value");
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("client-secret-value"), "{debug}");
+        assert!(!debug.contains("refresh-token-value"), "{debug}");
     }
 }

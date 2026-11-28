@@ -11,13 +11,17 @@ COPY crates ./crates
 COPY migrations ./migrations
 COPY xtask ./xtask
 
-RUN cargo build --release --locked -p neoid-server
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/src/target \
+    cargo build --release --locked -p neoid-server \
+    && cp target/release/neoid-server /usr/local/bin/neoid-server
 
 # Runtime: distroless has a C library and CA roots but no shell or package
 # manager. The binary runs as an unprivileged user with a read-only rootfs.
 FROM gcr.io/distroless/cc-debian12:nonroot
 
-COPY --from=builder /src/target/release/neoid-server /usr/local/bin/neoid-server
+COPY --from=builder /usr/local/bin/neoid-server /usr/local/bin/neoid-server
 
 ENV NEOID_CONFIG=/etc/neoid/neoid.toml
 

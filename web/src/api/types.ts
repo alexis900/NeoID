@@ -29,6 +29,31 @@ export type AuthSession = {
   isAdmin: boolean;
   theme: 'light' | 'dark' | 'system';
   locale: string;
+  timezone: string;
+  notifySecurityEmail: boolean;
+  mfaEnabled: boolean;
+  amr: string[];
+  aal: number;
+  stepUpFresh: boolean;
+};
+
+export type LoginResult = {
+  mfaRequired: boolean;
+  challenge?: string;
+};
+
+export type MfaStatus = {
+  enabled: boolean;
+  factorId: string | null;
+  confirmedAt: string | null;
+  recoveryRemaining: number;
+};
+
+export type MfaEnrollment = {
+  factorId: string;
+  secret: string;
+  otpauthUri: string;
+  qrDataUri: string;
 };
 
 export type Branding = {
@@ -56,6 +81,7 @@ export type AdminUser = {
   locale: string;
   theme: string;
   hasPassword: boolean;
+  mfaEnabled: boolean;
   isAdmin: boolean;
   createdAt: string;
   updatedAt: string;
@@ -96,12 +122,22 @@ export interface ApiClient {
   testEmail(): Promise<void>;
   setTheme(theme: 'light' | 'dark' | 'system'): Promise<void>;
   setLocale(locale: string): Promise<void>;
+  setTimezone(timezone: string): Promise<void>;
+  setSecurityNotifications(enabled: boolean): Promise<void>;
   changePassword(currentPassword: string, newPassword: string): Promise<void>;
   invitationInfo(token: string): Promise<InvitationInfo>;
   acceptInvitation(token: string): Promise<void>;
   currentSession(): Promise<AuthSession | null>;
-  login(email: string, password: string): Promise<void>;
+  login(email: string, password: string): Promise<LoginResult>;
+  verifyMfa(challenge: string, code: string): Promise<void>;
+  mfaStatus(): Promise<MfaStatus>;
+  enrollMfa(): Promise<MfaEnrollment>;
+  confirmMfaEnrollment(factorId: string, code: string): Promise<string[]>;
+  disableMfa(password: string): Promise<void>;
+  stepUp(code: string): Promise<void>;
   logout(): Promise<void>;
+  verifyEmail(token: string): Promise<void>;
+  requestEmailVerification(email: string): Promise<void>;
   requestPasswordReset(email: string): Promise<void>;
   confirmPasswordReset(token: string, password: string): Promise<void>;
   listOrganizations(): Promise<Organization[]>;

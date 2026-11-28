@@ -1,0 +1,51 @@
+# Front door local de NeoID (HTTP, sin TLS).
+#
+# El TLS y el origen público los pone el Caddy global de la máquina, que
+# termina https://neoid.home.arpa y hace reverse_proxy aquí. Este contenedor
+# solo sirve la consola (/app/) y enruta la API al servicio `neoid`.
+
+{
+	admin off
+	auto_https off
+}
+
+:80 {
+	encode zstd gzip
+
+	log {
+		output stdout
+		format console
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+		-Server
+	}
+
+	handle /v1/* {
+		header Cache-Control "no-store"
+		reverse_proxy neoid:8080
+	}
+
+	@metrics path /metrics
+	respond @metrics 404
+
+	handle_path /app/* {
+		root * /srv
+		try_files {path} /index.html
+
+		@shell path / /index.html
+		header @shell Cache-Control "no-cache"
+
+		file_server
+	}
+
+	reverse_proxy neoid:8080
+}

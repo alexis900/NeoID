@@ -13,6 +13,8 @@ let server;
 let App;
 let LoginScreen;
 let MembersSection;
+let MfaSettings;
+let ToastProvider;
 let mockClient;
 
 before(async () => {
@@ -22,8 +24,11 @@ before(async () => {
     server: { middlewareMode: true },
     appType: 'custom',
   });
-  ({ App, LoginScreen } = await server.ssrLoadModule('./src/App.tsx'));
-  ({ MembersSection } = await server.ssrLoadModule('./src/App.tsx'));
+  ({ App } = await server.ssrLoadModule('./src/App.tsx'));
+  ({ LoginScreen } = await server.ssrLoadModule('./src/auth/LoginScreen.tsx'));
+  ({ MembersSection } = await server.ssrLoadModule('./src/organizations/Members.tsx'));
+  ({ MfaSettings } = await server.ssrLoadModule('./src/account/MfaSettings.tsx'));
+  ({ ToastProvider } = await server.ssrLoadModule('@neoui/react'));
   ({ mockClient } = await server.ssrLoadModule('./src/api/mock.ts'));
 });
 
@@ -83,6 +88,42 @@ describe('login', () => {
     assert.match(html, /Correo electrónico/);
     assert.match(html, /Contraseña/);
     assert.match(html, /He olvidado mi contraseña/);
+  });
+});
+
+describe('mfa settings', () => {
+  it('renders the disabled and enabled states', () => {
+    const disabled = renderToStaticMarkup(
+      React.createElement(
+        ToastProvider,
+        { regionLabel: 'Notificaciones', closeLabel: 'Cerrar' },
+        React.createElement(MfaSettings, {
+          client: mockClient,
+          status: { enabled: false, factorId: null, confirmedAt: null, recoveryRemaining: 0 },
+          onStatusChange() {},
+        }),
+      ),
+    );
+    assert.match(disabled, /Activar verificación en dos pasos/);
+
+    const enabled = renderToStaticMarkup(
+      React.createElement(
+        ToastProvider,
+        { regionLabel: 'Notificaciones', closeLabel: 'Cerrar' },
+        React.createElement(MfaSettings, {
+          client: mockClient,
+          status: {
+            enabled: true,
+            factorId: 'factor',
+            confirmedAt: '2026-11-28 10:00',
+            recoveryRemaining: 8,
+          },
+          onStatusChange() {},
+        }),
+      ),
+    );
+    assert.match(enabled, /Códigos de recuperación disponibles/);
+    assert.match(enabled, /Desactivar verificación en dos pasos/);
   });
 });
 

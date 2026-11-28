@@ -1,0 +1,320 @@
+import { useEffect, useState } from 'react';
+import {
+  AppShell,
+  Button,
+  Dialog,
+  Header,
+  IconButton,
+  Menu,
+  MenuItem,
+  PageHeader,
+  Sidebar,
+  SidebarGroup,
+  SidebarItem,
+  SkipLink,
+  Stack,
+  TextField,
+  useToast,
+} from '@neoui/react';
+import { useI18n } from '../i18n.js';
+import { MoonIcon, SettingsIcon, SunIcon, UsersIcon } from '../icons.js';
+import { MembersSection, InvitationsSection } from '../organizations/Members.js';
+import { AccountSettings } from '../account/AccountSettings.js';
+import { AdminUsers } from '../admin/AdminUsers.js';
+import { AdminSettings } from '../admin/AdminSettings.js';
+import type { ApiClient, Branding, Invitation, Member, Organization } from '../api/types.js';
+
+export function Shell({
+  client,
+  identityId,
+  activeOrganizationId,
+  isAdmin,
+  branding,
+  onBranding,
+  onTheme,
+  onLocale,
+  theme,
+  timezone,
+  notifySecurityEmail,
+}: {
+  client: ApiClient;
+  identityId: string;
+  activeOrganizationId: string | null;
+  isAdmin: boolean;
+  branding: Branding;
+  onBranding: (branding: Branding) => void;
+  onTheme: (theme: 'light' | 'dark' | 'system') => void;
+  onLocale: (locale: string) => void;
+  theme: 'light' | 'dark' | 'system';
+  timezone: string;
+  notifySecurityEmail: boolean;
+}) {
+  const { t } = useI18n();
+  const [groupsOpenByDefault] = useState(() =>
+    typeof window === 'undefined' || !window.matchMedia
+      ? true
+      : window.matchMedia('(min-width: 768px)').matches,
+  );
+  const [view, setView] = useState<'members' | 'account' | 'users' | 'settings'>('members');
+  const { notify } = useToast();
+  const [organizations, setOrganizations] = useState<Organization[]>([]);
+  const [organization, setOrganization] = useState<Organization | null>(null);
+  const [members, setMembers] = useState<Member[] | null>(null);
+  const [invitations, setInvitations] = useState<Invitation[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [email, setEmail] = useState('');
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    client
+      .listOrganizations()
+      .then((result) => {
+        if (!active) return;
+        setOrganizations(result);
+        setOrganization(
+          result.find((item) => item.id === activeOrganizationId) ?? result[0] ?? null,
+        );
+      })
+      .catch(() => active && setError(t('No se pudieron cargar las organizaciones')));
+    return () => {
+      active = false;
+    };
+  }, [client]);
+
+  async function selectOrganization(item: Organization) {
+    if (item.id === organization?.id) return;
+    try {
+      await client.switchOrganization(item.id);
+      setOrganization(item);
+    } catch {
+      notify({ title: t('No se pudo cambiar de organización'), tone: 'error' });
+    }
+  }
+
+  useEffect(() => {
+    if (!organization) return;
+    let active = true;
+    setMembers(null);
+    setInvitations(null);
+    setError(null);
+    Promise.all([
+      client.listMembers(organization.id),
+      client.listInvitations(organization.id),
+    ])
+      .then(([memberList, invitationList]) => {
+        if (!active) return;
+        setMembers(memberList);
+        setInvitations(invitationList);
+      })
+      .catch(() => active && setError(t('No se pudieron cargar los miembros')));
+    return () => {
+      active = false;
+    };
+  }, [client, organization]);
+
+  async function revokeInvitation(invitation: Invitation) {
+    if (!organization) return;
+    try {
+      await client.revoke(organization.id, invitation.id);
+      setInvitations(await client.listInvitations(organization.id));
+      notify({ title: t('Invitación revocada'), tone: 'success' });
+    } catch {
+      notify({ title: t('No se pudo revocar'), tone: 'error' });
+    }
+  }
+
+  async function submitInvitation() {
+    if (!organization) return;
+    setPending(true);
+    try {
+      await client.invite(organization.id, email.trim());
+      const [memberList, invitationList] = await Promise.all([
+        client.listMembers(organization.id),
+        client.listInvitations(organization.id),
+      ]);
+      setMembers(memberList);
+      setInvitations(invitationList);
+      setInviteOpen(false);
+      setEmail('');
+      notify({ title: t('Invitación enviada'), tone: 'success' });
+    } catch (cause) {
+      notify({
+        title: t('No se pudo invitar'),
+        description: cause instanceof Error ? cause.message : t('Inténtalo de nuevo'),
+        tone: 'error',
+      });
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const dark =
+    typeof document !== 'undefined' &&
+    document.documentElement.dataset.theme === 'dark';
+
+  return (
+    <>
+      <SkipLink>{t('Saltar al contenido')}</SkipLink>
+      <AppShell
+        openNavigationLabel={t('Abrir navegación')}
+        closeNavigationLabel={t('Cerrar navegación')}
+        header={
+          <Header
+            breadcrumb={<span>{branding.productName}</span>}
+            actions={
+              <IconButton
+                label={dark ? t('Cambiar a modo claro') : t('Cambiar a modo oscuro')}
+                variant="tertiary"
+                size="sm"
+                onClick={() => {
+                  const next =
+                    document.documentElement.dataset.theme === 'dark'
+                      ? 'light'
+                      : 'dark';
+                  document.documentElement.dataset.theme = next;
+                  onTheme(next);
+                  client.setTheme(next).catch(() => {});
+                }}
+              >
+                {dark ? <SunIcon /> : <MoonIcon />}
+              </IconButton>
+            }
+            user={
+              <Menu label="AL" triggerLabel={t('Cuenta de usuario')} align="end">
+                <MenuItem
+                  onSelect={() => {
+                    const next =
+                      document.documentElement.dataset.theme === 'dark'
+                        ? 'light'
+                        : 'dark';
+                    document.documentElement.dataset.theme = next;
+                    onTheme(next);
+                    client.setTheme(next).catch(() => {});
+                  }}
+                >
+                  Cambiar tema
+                </MenuItem>
+                <MenuItem onSelect={() => setView('account')}>{t('Mi cuenta')}</MenuItem>
+                {isAdmin ? (
+                  <MenuItem onSelect={() => setView('users')}>{t('Usuarios')}</MenuItem>
+                ) : null}
+                {isAdmin ? (
+                  <MenuItem onSelect={() => setView('settings')}>{t('Configuración')}</MenuItem>
+                ) : null}
+                <MenuItem
+                  onSelect={() => {
+                    client.logout().finally(() => window.location.reload());
+                  }}
+                >
+                  Cerrar sesión
+                </MenuItem>
+              </Menu>
+            }
+          />
+        }
+        sidebar={
+          <Sidebar label={t('Navegación principal')}>
+            {isAdmin ? (
+              <SidebarGroup label={t('Administración')} collapsible defaultOpen={groupsOpenByDefault}>
+                <SidebarItem
+                  active={view === 'users'}
+                  icon={<UsersIcon size={18} />}
+                  onClick={() => setView('users')}
+                >
+                  Usuarios
+                </SidebarItem>
+                <SidebarItem
+                  active={view === 'settings'}
+                  icon={<SettingsIcon size={18} />}
+                  onClick={() => setView('settings')}
+                >
+                  Configuración
+                </SidebarItem>
+              </SidebarGroup>
+            ) : null}
+            <SidebarGroup label="Cuenta" collapsible defaultOpen={groupsOpenByDefault}>
+              <SidebarItem
+                active={view === 'account'}
+                icon={<SettingsIcon size={18} />}
+                onClick={() => setView('account')}
+              >
+                {t('Mi cuenta')}
+              </SidebarItem>
+            </SidebarGroup>
+            <SidebarGroup label={t('Organizaciones')} collapsible defaultOpen={groupsOpenByDefault}>
+              {organizations.map((item) => (
+                <SidebarItem
+                  key={item.id}
+                  active={item.id === organization?.id}
+                  onClick={() => void selectOrganization(item)}
+                >
+                  {item.name}
+                </SidebarItem>
+              ))}
+            </SidebarGroup>
+          </Sidebar>
+        }
+      >
+        {view === 'account' ? (
+          <AccountSettings
+            client={client}
+            initialTheme={theme}
+            initialTimezone={timezone}
+            initialNotifySecurityEmail={notifySecurityEmail}
+            onTheme={onTheme}
+            onLocale={onLocale}
+          />
+        ) : view === 'users' ? (
+          <AdminUsers client={client} currentIdentityId={identityId} />
+        ) : view === 'settings' ? (
+          <AdminSettings client={client} branding={branding} onSaved={onBranding} />
+        ) : (
+          <Stack gap={6}>
+            <PageHeader
+              title={organization?.name ?? t('Organización')}
+              description={t('Miembros e invitaciones de la organización activa.')}
+              actions={
+                <Button onClick={() => setInviteOpen(true)} disabled={!organization}>
+                  Invitar miembro
+                </Button>
+              }
+            />
+            <MembersSection members={members} error={error} loading={members === null && !error} />
+            <Stack gap={3}>
+              <h2>{t('Invitaciones pendientes')}</h2>
+              <InvitationsSection invitations={invitations} onRevoke={revokeInvitation} />
+            </Stack>
+          </Stack>
+        )}
+      </AppShell>
+
+      <Dialog
+        open={inviteOpen}
+        title={t('Invitar miembro')}
+        closeLabel={t('Cerrar')}
+        onClose={() => setInviteOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setInviteOpen(false)}>
+              Cancelar
+            </Button>
+            <Button loading={pending} loadingLabel={t('Enviando')} onClick={submitInvitation}>
+              Enviar invitación
+            </Button>
+          </>
+        }
+      >
+        <TextField
+          label={t('Correo electrónico')}
+          type="email"
+          required
+          value={email}
+          onChange={(event) => setEmail(event.currentTarget.value)}
+          hint="Recibirá un enlace para unirse a la organización."
+        />
+      </Dialog>
+    </>
+  );
+}

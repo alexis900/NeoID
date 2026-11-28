@@ -2,6 +2,9 @@ import type {
   AdminUser,
   ApiClient,
   AuthSession,
+  LoginResult,
+  MfaEnrollment,
+  MfaStatus,
   Branding,
   EmailSettings,
   Invitation,
@@ -61,6 +64,7 @@ export const httpClient: ApiClient = {
       locale: String(user.locale),
       theme: String(user.theme),
       hasPassword: Boolean(user.has_password),
+      mfaEnabled: Boolean(user.mfa_enabled),
       isAdmin: Boolean(user.is_admin),
       createdAt: String(user.created_at),
       updatedAt: String(user.updated_at),
@@ -201,6 +205,20 @@ export const httpClient: ApiClient = {
     });
     if (!response.ok) throw new Error('No se pudo guardar el idioma');
   },
+  async setTimezone(timezone) {
+    const response = await request('/v1/auth/preferences', {
+      method: 'PUT',
+      body: JSON.stringify({ timezone }),
+    });
+    if (!response.ok) throw new Error('No se pudo guardar la zona horaria');
+  },
+  async setSecurityNotifications(enabled) {
+    const response = await request('/v1/auth/preferences', {
+      method: 'PUT',
+      body: JSON.stringify({ notify_security_email: enabled }),
+    });
+    if (!response.ok) throw new Error('No se pudieron guardar los avisos');
+  },
   async currentSession() {
     const response = await request('/v1/auth/session');
     if (response.status === 401) return null;
@@ -211,6 +229,12 @@ export const httpClient: ApiClient = {
       is_admin: boolean;
       theme: AuthSession['theme'];
       locale: string;
+      timezone: string;
+      notify_security_email: boolean;
+      mfa_enabled: boolean;
+      amr: string[];
+      aal: number;
+      step_up_fresh: boolean;
     };
     return {
       identityId: body.identity_id,
@@ -218,6 +242,12 @@ export const httpClient: ApiClient = {
       isAdmin: body.is_admin,
       theme: body.theme,
       locale: body.locale,
+      timezone: body.timezone,
+      notifySecurityEmail: body.notify_security_email,
+      mfaEnabled: body.mfa_enabled,
+      amr: body.amr,
+      aal: body.aal,
+      stepUpFresh: body.step_up_fresh,
     } satisfies AuthSession;
   },
   async login(email, password) {
@@ -225,10 +255,93 @@ export const httpClient: ApiClient = {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     });
-    if (!response.ok) throw new Error('Credenciales incorrectas');
+    if (response.status === 204) return { mfaRequired: false } satisfies LoginResult;
+    if (response.ok) {
+      const body = (await response.json()) as { mfa_required: boolean; challenge?: string };
+      if (body.mfa_required && !body.challenge) {
+        throw new Error('Respuesta de autenticación incompleta');
+      }
+      return {
+        mfaRequired: body.mfa_required,
+        challenge: body.challenge,
+      } satisfies LoginResult;
+    }
+    throw new Error('Credenciales incorrectas');
+  },
+  async verifyMfa(challenge, code) {
+    const response = await request('/v1/auth/mfa/verify', {
+      method: 'POST',
+      body: JSON.stringify({ challenge, code }),
+    });
+    if (!response.ok) throw new Error('Código de verificación incorrecto');
+  },
+  async mfaStatus() {
+    const body = await json<{
+      enabled: boolean;
+      factor_id: string | null;
+      confirmed_at: string | null;
+      recovery_remaining: number;
+    }>('/v1/auth/mfa');
+    return {
+      enabled: body.enabled,
+      factorId: body.factor_id,
+      confirmedAt: body.confirmed_at,
+      recoveryRemaining: body.recovery_remaining,
+    } satisfies MfaStatus;
+  },
+  async enrollMfa() {
+    const body = await json<{
+      factor_id: string;
+      secret: string;
+      otpauth_uri: string;
+      qr_data_uri: string;
+    }>('/v1/auth/mfa/enroll', { method: 'POST' });
+    return {
+      factorId: body.factor_id,
+      secret: body.secret,
+      otpauthUri: body.otpauth_uri,
+      qrDataUri: body.qr_data_uri,
+    } satisfies MfaEnrollment;
+  },
+  async confirmMfaEnrollment(factorId, code) {
+    const body = await json<{ recovery_codes: string[] }>(
+      '/v1/auth/mfa/enroll/confirm',
+      {
+        method: 'POST',
+        body: JSON.stringify({ factor_id: factorId, code }),
+      },
+    );
+    return body.recovery_codes;
+  },
+  async disableMfa(password) {
+    const response = await request('/v1/auth/mfa', {
+      method: 'DELETE',
+      body: JSON.stringify({ password }),
+    });
+    if (!response.ok) throw new Error('No se pudo desactivar la verificación');
+  },
+  async stepUp(code) {
+    const response = await request('/v1/auth/step-up', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+    if (!response.ok) throw new Error('No se pudo verificar el código');
   },
   async logout() {
     await request('/v1/auth/logout', { method: 'POST' });
+  },
+  async verifyEmail(token) {
+    const response = await request('/v1/auth/email/verify', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    });
+    if (!response.ok) throw new Error('No se pudo verificar el correo');
+  },
+  async requestEmailVerification(email) {
+    await request('/v1/auth/email/verification', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
   },
   async requestPasswordReset(email) {
     await request('/v1/auth/password-reset/request', {

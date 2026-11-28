@@ -207,6 +207,67 @@ impl IdentityService {
         Ok(())
     }
 
+    /// Reads the preferred IANA time zone.
+    pub async fn timezone(&self, identity_id: Uuid) -> Result<String, IdentityError> {
+        let timezone: Option<String> =
+            sqlx::query_scalar("SELECT timezone FROM identities WHERE id = $1")
+                .bind(identity_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        timezone.ok_or(IdentityError::Profile("identity not found"))
+    }
+
+    /// Persists an IANA time zone after checking it against the tz database.
+    pub async fn set_timezone(
+        &self,
+        identity_id: Uuid,
+        timezone: &str,
+    ) -> Result<(), IdentityError> {
+        let timezone = timezone.trim();
+        if jiff::tz::TimeZone::get(timezone).is_err() {
+            return Err(IdentityError::Profile("invalid timezone"));
+        }
+        let updated =
+            sqlx::query("UPDATE identities SET timezone = $2, updated_at = now() WHERE id = $1")
+                .bind(identity_id)
+                .bind(timezone)
+                .execute(&self.pool)
+                .await?;
+        if updated.rows_affected() == 0 {
+            return Err(IdentityError::Profile("identity not found"));
+        }
+        Ok(())
+    }
+
+    /// Whether the identity receives security notices by email.
+    pub async fn security_notifications(&self, identity_id: Uuid) -> Result<bool, IdentityError> {
+        let enabled: Option<bool> =
+            sqlx::query_scalar("SELECT notify_security_email FROM identities WHERE id = $1")
+                .bind(identity_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        enabled.ok_or(IdentityError::Profile("identity not found"))
+    }
+
+    /// Enables or disables security notices.
+    pub async fn set_security_notifications(
+        &self,
+        identity_id: Uuid,
+        enabled: bool,
+    ) -> Result<(), IdentityError> {
+        let updated = sqlx::query(
+            "UPDATE identities SET notify_security_email = $2, updated_at = now() WHERE id = $1",
+        )
+        .bind(identity_id)
+        .bind(enabled)
+        .execute(&self.pool)
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Err(IdentityError::Profile("identity not found"));
+        }
+        Ok(())
+    }
+
     /// Consumes a verification token and activates the identity.
     pub async fn verify_email(&self, token: &str) -> Result<Uuid, IdentityError> {
         let token_hash = token::hash(token);
@@ -254,6 +315,61 @@ impl IdentityService {
 
         transaction.commit().await?;
         Ok(identity_id)
+    }
+
+    /// Reissues a verification token for an unverified primary email.
+    ///
+    /// Unknown or already verified addresses succeed without sending anything,
+    /// so callers can answer uniformly. A token is never reissued more than
+    /// once per minute.
+    pub async fn resend_verification(&self, email: &EmailAddress) -> Result<(), IdentityError> {
+        let normalized = email.normalized();
+        let row = sqlx::query(
+            "SELECT identity_id, email
+               FROM identity_emails
+              WHERE email_normalized = $1
+                AND verified_at IS NULL
+                AND is_primary",
+        )
+        .bind(normalized)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(());
+        };
+        let identity_id: Uuid = row.try_get("identity_id")?;
+        let recent: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM email_tokens
+                  WHERE identity_id = $1
+                    AND purpose = 'verify_email'
+                    AND used_at IS NULL
+                    AND created_at > now() - interval '60 seconds'
+             )",
+        )
+        .bind(identity_id)
+        .fetch_one(&self.pool)
+        .await?;
+        if recent {
+            return Ok(());
+        }
+        let plaintext = PlainToken::generate()?;
+        let token_hash = token::hash(plaintext.expose());
+        sqlx::query(
+            "INSERT INTO email_tokens
+                (id, identity_id, purpose, token_hash, email, expires_at)
+             VALUES ($1, $2, 'verify_email', $3, $4, now() + make_interval(hours => $5))",
+        )
+        .bind(Uuid::now_v7())
+        .bind(identity_id)
+        .bind(token_hash.as_slice())
+        .bind(normalized)
+        .bind(VERIFICATION_TTL_HOURS)
+        .execute(&self.pool)
+        .await?;
+        self.mailer
+            .send_verification(email.original(), plaintext.expose())?;
+        Ok(())
     }
 }
 

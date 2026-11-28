@@ -28,6 +28,7 @@ utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+data-encoding.workspace = true
 http-body-util = "0.1"
 tower.workspace = true
 

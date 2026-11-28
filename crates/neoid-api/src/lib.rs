@@ -3,10 +3,12 @@
 pub mod admin;
 pub mod auth;
 pub mod email_admin;
+pub mod email_verify;
 pub mod error;
 pub mod invitations;
 pub mod members;
 pub mod metrics;
+pub mod mfa;
 pub mod openapi;
 pub mod problem;
 pub mod request_id;

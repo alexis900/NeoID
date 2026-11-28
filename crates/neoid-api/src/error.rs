@@ -21,6 +21,9 @@ pub enum ApiError {
     /// The authenticated principal lacks permission.
     #[error("access denied")]
     Forbidden,
+    /// A recent second-factor step-up is required.
+    #[error("step-up required")]
+    StepUpRequired,
     /// The request body or parameters are invalid.
     #[error("{0}")]
     Validation(String),
@@ -40,7 +43,7 @@ impl ApiError {
         match self {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
-            Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::Forbidden | Self::StepUpRequired => StatusCode::FORBIDDEN,
             Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::TooMany(_) => StatusCode::TOO_MANY_REQUESTS,
@@ -54,6 +57,7 @@ impl ApiError {
             Self::NotFound => ("urn:neoid:not-found", "Not found"),
             Self::Unauthorized => ("urn:neoid:unauthorized", "Unauthorized"),
             Self::Forbidden => ("urn:neoid:forbidden", "Forbidden"),
+            Self::StepUpRequired => ("urn:neoid:step-up-required", "Step-up required"),
             Self::Validation(_) => ("urn:neoid:validation", "Invalid request"),
             Self::Conflict(_) => ("urn:neoid:conflict", "Conflict"),
             Self::TooMany(_) => ("urn:neoid:rate-limited", "Too many requests"),
@@ -63,6 +67,9 @@ impl ApiError {
         match self {
             Self::Validation(detail) | Self::Conflict(detail) => {
                 problem.with_detail(detail.clone())
+            }
+            Self::StepUpRequired => {
+                problem.with_detail("Verify a second factor again before repeating this operation.")
             }
             Self::NotFound | Self::Unauthorized | Self::Forbidden => problem,
             Self::TooMany(_) => problem.with_detail("Try again later."),
@@ -76,12 +83,21 @@ impl IntoResponse for ApiError {
         if let Self::Internal(error) = &self {
             tracing::error!(error = %error, "internal error");
         }
+        let retry_after = match &self {
+            Self::TooMany(seconds) => Some(*seconds),
+            _ => None,
+        };
         let problem = self.problem();
         let mut response = (self.status(), Json(problem)).into_response();
         response.headers_mut().insert(
             header::CONTENT_TYPE,
             header::HeaderValue::from_static("application/problem+json"),
         );
+        if let Some(seconds) = retry_after
+            && let Ok(value) = header::HeaderValue::from_str(&seconds.to_string())
+        {
+            response.headers_mut().insert(header::RETRY_AFTER, value);
+        }
         response
     }
 }
@@ -115,6 +131,19 @@ mod tests {
                 .into_response()
                 .status(),
             500
+        );
+    }
+
+    #[test]
+    fn rate_limits_advertise_retry_after() {
+        let response = ApiError::TooMany(42).into_response();
+        assert_eq!(response.status(), 429);
+        assert_eq!(
+            response
+                .headers()
+                .get(axum::http::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok()),
+            Some("42")
         );
     }
 

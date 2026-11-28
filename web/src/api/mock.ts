@@ -76,6 +76,12 @@ export const mockClient: ApiClient = {
   async setLocale() {
     return;
   },
+  async setTimezone() {
+    return;
+  },
+  async setSecurityNotifications() {
+    return;
+  },
   async changePassword() {
     return;
   },
@@ -92,12 +98,52 @@ export const mockClient: ApiClient = {
       isAdmin: true,
       theme: 'light' as const,
       locale: 'es',
+      timezone: 'Europe/Madrid',
+      notifySecurityEmail: true,
+      mfaEnabled: false,
+      amr: ['pwd'],
+      aal: 1,
+      stepUpFresh: false,
     };
   },
   async login() {
+    return { mfaRequired: false };
+  },
+  async verifyMfa() {
+    return;
+  },
+  async mfaStatus() {
+    return {
+      enabled: false,
+      factorId: null,
+      confirmedAt: null,
+      recoveryRemaining: 0,
+    };
+  },
+  async enrollMfa() {
+    return {
+      factorId: 'factor-demo',
+      secret: 'JBSWY3DPEHPK3PXP',
+      otpauthUri: 'otpauth://totp/NeoID:demo?secret=JBSWY3DPEHPK3PXP',
+      qrDataUri: '',
+    };
+  },
+  async confirmMfaEnrollment() {
+    return Array.from({ length: 10 }, (_, index) => `DEMOCODE-${index}`);
+  },
+  async disableMfa() {
+    return;
+  },
+  async stepUp() {
     return;
   },
   async logout() {
+    return;
+  },
+  async verifyEmail() {
+    return;
+  },
+  async requestEmailVerification() {
     return;
   },
   async requestPasswordReset() {

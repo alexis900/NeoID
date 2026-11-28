@@ -1,11 +1,16 @@
-//! Authentication, password credentials and sessions.
+//! Authentication, password credentials, MFA and sessions.
 
+pub mod mfa;
 pub mod password;
 pub mod service;
 pub mod session;
 pub mod throttle;
 
+pub use mfa::{Enrollment, MfaError, MfaService, MfaStatus};
 pub use password::{PasswordPolicy, hash as hash_password};
 pub use service::{AuthnError, AuthnService, Login};
-pub use session::{SessionConfig, SessionContext, SessionError, SessionService, SessionToken};
+pub use session::{
+    SessionConfig, SessionContext, SessionError, SessionInfo, SessionLimits, SessionService,
+    SessionToken,
+};
 pub use throttle::{Throttle, ThrottleConfig};
