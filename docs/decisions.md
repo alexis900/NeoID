@@ -12,7 +12,7 @@ Registro de decisiones abiertas y cerradas. Las decisiones de arquitectura con c
 | D4 | RLS como endurecimiento | Abierta | App-level en 0.x; RLS como puerta de 1.0 | 1.0 |
 | D5 | `sub` global o pairwise | Abierta | Global estable; revisar antes de 1.0 | 1.0 |
 | D6 | Email saliente | Abierta | SMTP con `lettre` + `askama`; sin SaaS obligatorio | M3 |
-| D7 | Store de sesiones y rate limit | Abierta | PostgreSQL; sin Redis | M3 |
+| D7 | Store de sesiones y rate limit | **Aceptada condicionada** | Sesiones en PostgreSQL; throttle en memoria en 0.x, PostgreSQL antes de escalar | 1.0 |
 | D8 | Estrategia de ramas | **Aceptada** | `main` + ramas cortas + tags; rama de fase `dev/mN` solo si el hito necesita integración | M1 |
 | D9 | Master key | Abierta | Fichero 0400 o Docker secret | M7 |
 | D10 | Idiomas de la consola | Abierta | Copy externalizada; primer locale `es` | M8 |
@@ -44,6 +44,10 @@ JWT firmado permite validación offline por las aplicaciones, que es el caso de 
 ## D4 — RLS
 
 El aislamiento se garantiza en aplicación con `TenantScope`, claves compuestas y tests. RLS exige fijar el tenant por transacción y complica el pool. Se evaluará antes de 1.0 con una medición de coste y una prueba de concepto.
+
+## D7 — Rate limit
+
+Las sesiones viven en PostgreSQL. El throttle de autenticación, MFA y recuperación está en memoria en 0.x porque el despliegue de referencia es un único proceso. Antes de escalar horizontalmente se mueve a PostgreSQL, con contadores atómicos por cuenta e IP. Ver [ADR-0013](adr/0013-throttle-in-memory.md).
 
 ## D13 — Licencia
 

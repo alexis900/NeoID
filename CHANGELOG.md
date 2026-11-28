@@ -15,6 +15,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - `audit_events` es append-only para `neoid_app`: la migración `0018` retira `UPDATE` y `DELETE`.
 - Invitaciones y membresías auditadas; máximo de 10 invitaciones por actor y organización en una hora.
 - Las organizaciones suspendidas o archivadas no se resuelven, no aparecen en el listado y no aceptan invitaciones.
+- El throttle en memoria se documenta como limitación de 0.x y el servidor avisa al arrancar; el traslado a PostgreSQL es requisito para escalar (ADR-0013).
 
 ## [0.4.0] - 2026-11-28
 
