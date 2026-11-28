@@ -1533,6 +1533,7 @@ dependencies = [
  "base64 0.22.1",
  "data-encoding",
  "http-body-util",
+ "jiff 1.0.3",
  "jsonwebtoken",
  "neoid-admin",
  "neoid-applications",

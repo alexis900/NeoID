@@ -55,6 +55,52 @@ pub enum AuditError {
     },
 }
 
+/// Filters for an audit query.
+#[derive(Debug, Clone, Default)]
+pub struct AuditFilter {
+    /// Organization scope. `None` is only valid for platform auditors.
+    pub organization_id: Option<Uuid>,
+    /// Actor identity.
+    pub actor_identity_id: Option<Uuid>,
+    /// Exact action.
+    pub action: Option<String>,
+    /// Exact resource.
+    pub resource: Option<String>,
+    /// Allowed or denied.
+    pub outcome: Option<Outcome>,
+    /// Inclusive lower bound, canonical RFC 3339.
+    pub from: Option<String>,
+    /// Inclusive upper bound, canonical RFC 3339.
+    pub to: Option<String>,
+    /// Return events with `id < before`.
+    pub before: Option<i64>,
+    /// Maximum rows, capped by the caller.
+    pub limit: i64,
+}
+
+/// One audit event returned by a query.
+#[derive(Debug, Clone)]
+pub struct AuditEvent {
+    /// Event id.
+    pub id: i64,
+    /// Canonical UTC timestamp.
+    pub occurred_at: String,
+    /// Actor identity.
+    pub actor_identity_id: Option<Uuid>,
+    /// Organization.
+    pub organization_id: Option<Uuid>,
+    /// Action.
+    pub action: String,
+    /// Resource.
+    pub resource: Option<String>,
+    /// Outcome.
+    pub outcome: Outcome,
+    /// Request id.
+    pub request_id: Option<String>,
+    /// Event metadata.
+    pub metadata: Value,
+}
+
 /// Appends events to `audit_events` and verifies their chain.
 #[derive(Clone)]
 pub struct AuditService {
@@ -170,6 +216,55 @@ impl AuditService {
         .await?;
         transaction.commit().await?;
         Ok(())
+    }
+
+    /// Lists events in descending id order.
+    pub async fn list(&self, filter: &AuditFilter) -> Result<Vec<AuditEvent>, AuditError> {
+        let rows = sqlx::query(
+            "SELECT id,
+                    to_char(occurred_at AT TIME ZONE 'UTC',
+                            'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS occurred_at,
+                    actor_identity_id, organization_id, action, resource, outcome,
+                    request_id, metadata
+               FROM audit_events
+              WHERE ($1::uuid IS NULL OR organization_id = $1)
+                AND ($2::uuid IS NULL OR actor_identity_id = $2)
+                AND ($3::text IS NULL OR action = $3)
+                AND ($4::text IS NULL OR resource = $4)
+                AND ($5::text IS NULL OR outcome = $5)
+                AND ($6::timestamptz IS NULL OR occurred_at >= $6::timestamptz)
+                AND ($7::timestamptz IS NULL OR occurred_at <= $7::timestamptz)
+                AND ($8::bigint IS NULL OR id < $8)
+              ORDER BY id DESC
+              LIMIT $9",
+        )
+        .bind(filter.organization_id)
+        .bind(filter.actor_identity_id)
+        .bind(filter.action.as_deref())
+        .bind(filter.resource.as_deref())
+        .bind(filter.outcome.map(Outcome::as_str))
+        .bind(filter.from.as_deref())
+        .bind(filter.to.as_deref())
+        .bind(filter.before)
+        .bind(filter.limit)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                let outcome = parse_outcome(&row.try_get::<String, _>("outcome")?)?;
+                Ok(AuditEvent {
+                    id: row.try_get("id")?,
+                    occurred_at: row.try_get("occurred_at")?,
+                    actor_identity_id: row.try_get("actor_identity_id")?,
+                    organization_id: row.try_get("organization_id")?,
+                    action: row.try_get("action")?,
+                    resource: row.try_get("resource")?,
+                    outcome,
+                    request_id: row.try_get("request_id")?,
+                    metadata: row.try_get("metadata")?,
+                })
+            })
+            .collect()
     }
 
     /// Backfills `prev_hash`/`hash` for legacy rows. Idempotent.

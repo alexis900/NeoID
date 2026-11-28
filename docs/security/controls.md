@@ -84,6 +84,7 @@ A escala multi-instancia, los contadores viven en PostgreSQL (`throttle_entries`
 - Toda acción sensible emite un evento con actor, organización, recurso, resultado y `request_id`.
 - `audit_events` es append-only; ni siquiera los administradores pueden modificarlo desde la aplicación.
 - La cadena SHA-256 se verifica con `neoid-server audit verify`; una manipulación, borrado o reordenación hace fallar el comando.
+- La consulta usa `org.audit.read` o `platform.audit.read`, con filtros, cursor y exportación JSONL/CSV limitada y auditada.
 
 ## Tokens OAuth
 | Token | Formato | TTL | Revocación |

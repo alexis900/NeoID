@@ -180,6 +180,29 @@ impl AuthorizationService {
         Ok((roles, groups))
     }
 
+    /// Whether the identity holds a platform permission through a platform role.
+    pub async fn has_platform_permission(
+        &self,
+        identity_id: Uuid,
+        permission: &str,
+    ) -> Result<bool, AuthzError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1
+                  FROM platform_role_assignments pra
+                  JOIN role_permissions rp ON rp.role_id = pra.role_id
+                  JOIN roles r ON r.id = pra.role_id
+                 WHERE pra.identity_id = $1
+                   AND rp.permission_key = $2
+                   AND r.organization_id IS NULL
+             )",
+        )
+        .bind(identity_id)
+        .bind(permission)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// Ensures the identity is an active member and holds the permission.
     pub async fn require(
         &self,

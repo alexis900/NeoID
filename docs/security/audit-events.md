@@ -87,6 +87,7 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `oidc.access_token.revoked` | allowed | identidad | organización | `jti` | high |
 | `oidc.refresh.revoked` | allowed | identidad | organización | familia de refresh | high |
 | `oidc.logout` | allowed | identidad | organización | sesión | high |
+| `audit.exported` | allowed | identidad | organización/— | formato | medium |
 
 ### Administración de plataforma
 
@@ -115,6 +116,5 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 
 - Rotación de secretos de cliente y deshabilitación de aplicaciones: pendientes de implementación; añadir sus eventos cuando exista la operación.
 - Rotación de claves de firma y master key: eventos definidos en #127.
-- Consulta, filtros y exportación: #126.
-- La cadena de integridad se implementó en #125; la consulta/exportación llega en #126.
+- La cadena de integridad se implementó en #125 y la consulta/exportación en #126.
 - La revisión de #129 valida que la cobertura siga siendo completa.

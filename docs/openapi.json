@@ -199,6 +199,42 @@
         }
       }
     },
+    "/v1/admin/audit": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Lists audit as a platform administrator.",
+        "operationId": "platform_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEventsResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {}
+        }
+      }
+    },
+    "/v1/admin/audit/export": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Exports audit as a platform administrator.",
+        "operationId": "platform_export",
+        "responses": {
+          "200": {},
+          "401": {},
+          "403": {}
+        }
+      }
+    },
     "/v1/admin/email": {
       "get": {
         "tags": [
@@ -1276,6 +1312,44 @@
         }
       }
     },
+    "/v1/organizations/{organization_id}/audit": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Lists the audit of the scoped organization.",
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEventsResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/v1/organizations/{organization_id}/audit/export": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "Exports the audit of the scoped organization.",
+        "operationId": "export",
+        "responses": {
+          "200": {},
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      }
+    },
     "/v1/organizations/{organization_id}/groups": {
       "get": {
         "tags": [
@@ -1977,6 +2051,94 @@
           "status": {
             "type": "string",
             "description": "Active or disabled."
+          }
+        }
+      },
+      "AuditEventResponse": {
+        "type": "object",
+        "description": "Audit event returned by the API.",
+        "required": [
+          "id",
+          "occurred_at",
+          "action",
+          "outcome",
+          "metadata"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "Action."
+          },
+          "actor_identity_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Actor identity."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Event id."
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Event metadata."
+          },
+          "occurred_at": {
+            "type": "string",
+            "description": "Canonical UTC timestamp."
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Organization."
+          },
+          "outcome": {
+            "type": "string",
+            "description": "`allowed` or `denied`."
+          },
+          "request_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Request id."
+          },
+          "resource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Resource."
+          }
+        }
+      },
+      "AuditEventsResponse": {
+        "type": "object",
+        "description": "Paginated audit response.",
+        "required": [
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEventResponse"
+            },
+            "description": "Events in descending id order."
+          },
+          "next_cursor": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Cursor for the next page, if any."
           }
         }
       },

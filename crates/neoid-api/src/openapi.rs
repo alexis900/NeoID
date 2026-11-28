@@ -94,7 +94,11 @@ use utoipa::OpenApi;
         crate::oidc::token,
         crate::oidc::userinfo,
         crate::oidc::revoke,
-        crate::oidc::logout
+        crate::oidc::logout,
+        crate::audit::list,
+        crate::audit::platform_list,
+        crate::audit::export,
+        crate::audit::platform_export
     ),
     components(schemas(
         crate::problem::ProblemDetails,
@@ -147,7 +151,9 @@ use utoipa::OpenApi;
         crate::applications::ClientResponse,
         crate::applications::NewClientRequest,
         crate::oidc::ConsentDecision,
-        crate::oidc::ConsentResponse
+        crate::oidc::ConsentResponse,
+        crate::audit::AuditEventResponse,
+        crate::audit::AuditEventsResponse
     )),
     tags(
         (name = "operations", description = "Liveness, readiness and metrics")
