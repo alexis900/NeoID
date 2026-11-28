@@ -119,6 +119,7 @@ pub async fn update_email(
         "discard" => EmailMode::Discard,
         _ => return Err(ApiError::Validation("invalid email mode".to_owned())),
     };
+    require_secure_transport(state.production(), mode, request.tls)?;
     let service = state
         .email_settings()
         .ok_or_else(|| ApiError::Internal(anyhow::anyhow!("email service unavailable")))?;
@@ -200,6 +201,16 @@ pub async fn test_email(
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn require_secure_transport(production: bool, mode: EmailMode, tls: bool) -> Result<(), ApiError> {
+    if production && mode == EmailMode::Smtp && !tls {
+        Err(ApiError::Validation(
+            "TLS is required for SMTP in production".to_owned(),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 fn response(settings: EmailSettings) -> EmailSettingsResponse {
     EmailSettingsResponse {
         mode: match settings.mode {
@@ -255,4 +266,18 @@ pub async fn disconnect_oauth(
         tracing::error!(%error, "cannot record email oauth2 disconnection");
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::require_secure_transport;
+    use neoid_core::config::EmailMode;
+
+    #[test]
+    fn production_requires_smtp_tls() {
+        assert!(require_secure_transport(true, EmailMode::Smtp, false).is_err());
+        assert!(require_secure_transport(true, EmailMode::Smtp, true).is_ok());
+        assert!(require_secure_transport(false, EmailMode::Smtp, false).is_ok());
+        assert!(require_secure_transport(true, EmailMode::Discard, false).is_ok());
+    }
 }

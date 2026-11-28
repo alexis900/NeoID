@@ -69,6 +69,7 @@ async fn serve() -> Result<()> {
     let state = AppState::with_mailer(pool, config.metrics.enabled, Arc::clone(&mailer))
         .with_email_service(email_settings, mailer)
         .with_cookie_secure(config.security.cookie_secure)
+        .with_production(config.environment.is_production())
         .with_trusted_proxies(config.security.trusted_proxies.clone())
         .with_issuer_origin(config.issuer.origin().ascii_serialization())
         .with_master_key(config.security.master_key.expose(), "NeoID")
@@ -160,16 +161,56 @@ async fn cleanup() -> Result<()> {
     telemetry::init();
     let config = load_config()?;
     let pool = db::connect(&config).await?;
-    let result = sqlx::query(
+    let email_tokens = purge(
+        &pool,
+        "old email tokens",
         "DELETE FROM email_tokens
           WHERE (used_at IS NOT NULL AND used_at < now() - interval '7 days')
              OR expires_at < now() - interval '7 days'",
     )
-    .execute(&pool)
-    .await
-    .context("cannot purge old email tokens")?;
-    tracing::info!(deleted = result.rows_affected(), "cleanup finished");
+    .await?;
+    let sessions = purge(
+        &pool,
+        "expired sessions",
+        "DELETE FROM sessions
+          WHERE absolute_expires_at < now()
+             OR idle_expires_at < now() - interval '7 days'
+             OR (revoked_at IS NOT NULL AND revoked_at < now() - interval '7 days')",
+    )
+    .await?;
+    let challenges = purge(
+        &pool,
+        "expired MFA challenges",
+        "DELETE FROM mfa_challenges
+          WHERE expires_at < now() - interval '1 day'
+             OR (consumed_at IS NOT NULL AND consumed_at < now() - interval '1 day')",
+    )
+    .await?;
+    let invitations = purge(
+        &pool,
+        "old invitations",
+        "DELETE FROM organization_invitations
+          WHERE expires_at < now() - interval '30 days'
+             OR (revoked_at IS NOT NULL AND revoked_at < now() - interval '30 days')
+             OR (accepted_at IS NOT NULL AND accepted_at < now() - interval '30 days')",
+    )
+    .await?;
+    tracing::info!(
+        email_tokens,
+        sessions,
+        challenges,
+        invitations,
+        "cleanup finished"
+    );
     Ok(())
+}
+
+async fn purge(pool: &sqlx::PgPool, label: &str, statement: &str) -> Result<u64> {
+    let result = sqlx::query(statement)
+        .execute(pool)
+        .await
+        .with_context(|| format!("cannot purge {label}"))?;
+    Ok(result.rows_affected())
 }
 
 async fn shutdown_signal() {

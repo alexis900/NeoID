@@ -83,7 +83,7 @@ cargo run -p neoid-server -- cleanup
 cargo run -p neoid-server -- serve
 ```
 
-- `cleanup` solo purga `email_tokens`; no asumas que limpia sesiones, challenges o auditoría.
+- `cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día) e invitaciones (30 días); no purga auditoría.
 - `deploy/db/init/01-roles.sh` solo se ejecuta al inicializar un volumen vacío. Para bases existentes, los cambios de roles o privilegios van en una migración.
 - En producción la configuración falla si el issuer no es HTTPS, `cookie_secure` es false o `master_key` tiene menos de 32 bytes.
 
@@ -119,6 +119,7 @@ docker compose ps
 
 - `scripts/dev-secrets.sh` deja `deploy/secrets/` en 0700 y los ficheros en 0644 porque Compose los monta y el contenedor corre como UID 65532. No los cambies a 0400 sin ajustar el montaje.
 - `deploy/secrets/` y `.env` están ignorados; nunca los commitees.
+- `NEOID_ADMIN_IDENTITIES` solo hace bootstrap: se persiste en `platform_admins`; para revocar usa `PUT /v1/admin/users/{id}/admin` con `is_admin=false`.
 - Caddy sirve `/app/*` desde `web/dist` y proxyfica `/v1/*` al servicio `neoid`; `/metrics` no se publica.
 
 ## Commits y PRs
