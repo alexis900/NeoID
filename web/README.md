@@ -32,7 +32,7 @@ pnpm test
 
 ### CI
 
-El job `web` necesita leer el submódulo privado. Actívalo con la variable de repositorio `NEOUI_SUBMODULE_CI=true` y un secreto `NEOUI_READ_TOKEN` con permiso de lectura sobre NeoUI. Sin ambos, el job se omite y la verificación se hace en local.
+El job `web` clona el submódulo público, instala con pnpm y ejecuta `pnpm build` y `pnpm test`.
 
 `pnpm test` renderiza la consola en jsdom y ejecuta axe (sin violaciones críticas ni serias) además de comprobar los estados de carga, error y vacío.
 
