@@ -14,7 +14,7 @@ src/
 ├── App.tsx                 # Providers globales y arranque
 ├── auth/                   # Login en dos pasos, verificación, invitaciones y Gate
 ├── layout/Shell.tsx        # Navegación, organizaciones y cabecera
-├── organizations/Members.tsx
+├── organizations/          # Miembros, invitaciones, grupos y roles
 ├── account/                # Preferencias, contraseña y MFA
 ├── admin/                  # Usuarios y configuración de plataforma
 └── api/                    # Contrato TypeScript, cliente HTTP y mock

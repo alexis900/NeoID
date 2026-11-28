@@ -6,9 +6,33 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-28
+
+### Added
+
+- Catálogo global de permisos de plataforma, organización y aplicaciones, y roles de sistema `owner`, `admin`, `member`, `platform_admin` y `platform_auditor`.
+- Migración `0016_authorization.sql` con permisos, roles, asignaciones, grupos y siembra automática para organizaciones existentes y nuevas.
+- Roles personalizados por organización, asignación directa a membresías y asignación mediante grupos.
+- Evaluación de permisos efectivos, middleware de autorización por endpoint y auditoría `access.denied`.
+- Endpoints de roles, grupos, asignaciones y `/me/permissions`, con contrato OpenAPI.
+- Protección del último owner en asignaciones y en la administración de usuarios.
+- Pantallas de grupos y roles en la consola, con matriz de permisos, miembros y asignación.
+- Prueba de concepto OIDC en `neoid-oidc`: código de un solo uso, PKCE S256, nonce, JWT RS256 `at+jwt`, discovery y JWKS.
+- ADR-0011 y ratificación de D2/D3; el arnés HTTP completo queda para M6.
+- Backfill `0017_backfill_membership_roles.sql` para vincular membresías existentes a sus roles.
+
 ### Security
 
 - El throttling de login MFA se aplica por cuenta e IP entre challenges; tras 10 fallos en 15 minutos `/v1/auth/mfa/verify` responde `429`.
+- Un actor no puede asignar ni crear roles con permisos que no posee.
+- Retirar el último owner activo de una organización se rechaza de forma transaccional.
+- Toda denegación de permiso audita actor, organización, permiso y request id.
+- Las consultas de roles, grupos y asignaciones están acotadas por organización; un recurso ajeno devuelve 404.
+
+### Changed
+
+- `MemberResponse` incluye `membership_id` para asignar roles desde la consola.
+- Versión 0.4.0 (M5 — Autorización).
 
 ## [0.3.0] - 2026-11-28
 

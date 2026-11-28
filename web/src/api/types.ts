@@ -12,10 +12,41 @@ export type Organization = {
 export type MemberStatus = 'active' | 'invited' | 'suspended';
 
 export type Member = {
-  id: string;
-  name: string;
+  membershipId: string;
+  identityId: string;
+  displayName: string;
   email: string;
   status: MemberStatus;
+};
+
+export type Role = {
+  id: string;
+  key: string;
+  name: string;
+  description: string;
+  isSystem: boolean;
+  permissions: string[];
+};
+
+export type Group = {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  memberCount: number;
+};
+
+export type GroupMember = {
+  membershipId: string;
+  identityId: string;
+  displayName: string;
+  email: string;
+};
+
+export type Permission = {
+  key: string;
+  description: string;
+  category: string;
 };
 
 export type Invitation = {
@@ -143,6 +174,39 @@ export interface ApiClient {
   listOrganizations(): Promise<Organization[]>;
   switchOrganization(organizationId: string): Promise<void>;
   listMembers(organizationId: string): Promise<Member[]>;
+  listRoles(organizationId: string): Promise<Role[]>;
+  createRole(
+    organizationId: string,
+    input: { key: string; name: string; description: string; permissions: string[] },
+  ): Promise<Role>;
+  updateRole(
+    organizationId: string,
+    roleId: string,
+    input: { name: string; description: string; permissions: string[] },
+  ): Promise<Role>;
+  deleteRole(organizationId: string, roleId: string): Promise<void>;
+  membershipRoles(organizationId: string, membershipId: string): Promise<Role[]>;
+  assignRole(organizationId: string, membershipId: string, roleId: string): Promise<void>;
+  unassignRole(organizationId: string, membershipId: string, roleId: string): Promise<void>;
+  listGroups(organizationId: string): Promise<Group[]>;
+  createGroup(
+    organizationId: string,
+    input: { slug: string; name: string; description: string },
+  ): Promise<Group>;
+  updateGroup(
+    organizationId: string,
+    groupId: string,
+    input: { name: string; description: string },
+  ): Promise<Group>;
+  deleteGroup(organizationId: string, groupId: string): Promise<void>;
+  groupMembers(organizationId: string, groupId: string): Promise<GroupMember[]>;
+  addGroupMember(organizationId: string, groupId: string, membershipId: string): Promise<void>;
+  removeGroupMember(organizationId: string, groupId: string, membershipId: string): Promise<void>;
+  groupRoles(organizationId: string, groupId: string): Promise<Role[]>;
+  assignGroupRole(organizationId: string, groupId: string, roleId: string): Promise<void>;
+  unassignGroupRole(organizationId: string, groupId: string, roleId: string): Promise<void>;
+  listPermissions(): Promise<Permission[]>;
+  myPermissions(organizationId: string): Promise<string[]>;
   listInvitations(organizationId: string): Promise<Invitation[]>;
   invite(organizationId: string, email: string): Promise<void>;
   revoke(organizationId: string, invitationId: string): Promise<void>;

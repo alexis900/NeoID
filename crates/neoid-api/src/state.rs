@@ -7,6 +7,7 @@ use sqlx::PgPool;
 
 use neoid_admin::AdminService;
 use neoid_authn::{AuthnService, SessionConfig, ThrottleConfig};
+use neoid_authz::AuthorizationService;
 use neoid_email::EmailSettingsService;
 use neoid_identity::mailer::Mailer;
 use neoid_identity::{DiscardingMailer, IdentityService};
@@ -24,6 +25,7 @@ pub struct AppState {
     memberships: MembershipService,
     organizations: OrganizationService,
     auth: AuthnService,
+    authz: AuthorizationService,
     cookie_secure: bool,
     trusted_proxies: Vec<String>,
     issuer_origin: Option<String>,
@@ -56,6 +58,7 @@ impl AppState {
             SessionConfig::default(),
             ThrottleConfig::default(),
         );
+        let authz = AuthorizationService::new(pool.clone());
         Self {
             pool,
             metrics: Arc::new(Metrics::default()),
@@ -63,6 +66,7 @@ impl AppState {
             memberships,
             organizations,
             auth,
+            authz,
             cookie_secure: false,
             trusted_proxies: Vec::new(),
             issuer_origin: None,
@@ -196,6 +200,12 @@ impl AppState {
     #[must_use]
     pub fn auth(&self) -> &AuthnService {
         &self.auth
+    }
+
+    /// Authorization, roles and groups.
+    #[must_use]
+    pub fn authz(&self) -> &AuthorizationService {
+        &self.authz
     }
 
     /// Enables TOTP storage and encryption with the instance master key.

@@ -69,6 +69,7 @@ pub fn router(state: AppState) -> Router {
             get(crate::settings::read_settings).put(crate::settings::update_settings),
         )
         .merge(auth_routes())
+        .merge(organization_authz_routes(state.clone()))
         .route(
             "/v1/organizations/{organization_id}/members",
             get(crate::members::list_members),
@@ -92,6 +93,110 @@ pub fn router(state: AppState) -> Router {
         .layer(CatchPanicLayer::new())
         .layer(SetRequestIdLayer::new(REQUEST_ID_HEADER, MakeRequestIdV7))
         .with_state(state)
+}
+
+fn guard(router: Router<AppState>, state: AppState, permission: &'static str) -> Router<AppState> {
+    router.route_layer(middleware::from_fn_with_state(
+        (state, permission),
+        crate::authz::authorize,
+    ))
+}
+
+fn organization_authz_routes(state: AppState) -> Router<AppState> {
+    let role_read = guard(
+        Router::new()
+            .route(
+                "/v1/organizations/{organization_id}/roles",
+                get(crate::authz::list_roles),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/roles/{role_id}",
+                get(crate::authz::get_role),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/members/{membership_id}/roles",
+                get(crate::authz::membership_roles),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/groups/{group_id}/roles",
+                get(crate::authz::group_roles),
+            ),
+        state.clone(),
+        "org.role.read",
+    );
+    let role_manage = guard(
+        Router::new()
+            .route(
+                "/v1/organizations/{organization_id}/roles",
+                post(crate::authz::create_role),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/roles/{role_id}",
+                axum::routing::put(crate::authz::update_role).delete(crate::authz::delete_role),
+            ),
+        state.clone(),
+        "org.role.manage",
+    );
+    let role_assign = guard(
+        Router::new()
+            .route(
+                "/v1/organizations/{organization_id}/members/{membership_id}/roles/{role_id}",
+                axum::routing::put(crate::authz::assign_role).delete(crate::authz::unassign_role),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/groups/{group_id}/roles/{role_id}",
+                axum::routing::put(crate::authz::assign_group_role)
+                    .delete(crate::authz::unassign_group_role),
+            ),
+        state.clone(),
+        "org.role.assign",
+    );
+    let group_read = guard(
+        Router::new()
+            .route(
+                "/v1/organizations/{organization_id}/groups",
+                get(crate::authz::list_groups),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/groups/{group_id}",
+                get(crate::authz::get_group),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/groups/{group_id}/members",
+                get(crate::authz::group_members),
+            ),
+        state.clone(),
+        "org.group.read",
+    );
+    let group_manage = guard(
+        Router::new()
+            .route(
+                "/v1/organizations/{organization_id}/groups",
+                post(crate::authz::create_group),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/groups/{group_id}",
+                axum::routing::put(crate::authz::update_group).delete(crate::authz::delete_group),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/groups/{group_id}/members/{membership_id}",
+                axum::routing::put(crate::authz::add_group_member)
+                    .delete(crate::authz::remove_group_member),
+            ),
+        state,
+        "org.group.manage",
+    );
+    Router::new()
+        .route("/v1/permissions", get(crate::authz::permissions))
+        .route(
+            "/v1/organizations/{organization_id}/me/permissions",
+            get(crate::authz::my_permissions),
+        )
+        .merge(role_read)
+        .merge(role_manage)
+        .merge(role_assign)
+        .merge(group_read)
+        .merge(group_manage)
 }
 
 fn auth_routes() -> Router<AppState> {

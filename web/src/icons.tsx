@@ -79,3 +79,22 @@ export function EditIcon({ size = 20 }: IconProps) {
     </svg>
   );
 }
+
+export function ShieldIcon({ size = 20 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <path d="M8 1.75 L13 3.75 L13 7.75 C13 10.75 10.9 12.9 8 14.25 C5.1 12.9 3 10.75 3 7.75 L3 3.75 Z" />
+      <path d="M5.75 8 L7.25 9.5 L10.5 6.25" />
+    </svg>
+  );
+}
+
+export function LayersIcon({ size = 20 }: IconProps) {
+  return (
+    <svg {...base(size)}>
+      <path d="M8 2 L14 5 L8 8 L2 5 Z" />
+      <path d="M2 8 L8 11 L14 8" />
+      <path d="M2 11 L8 14 L14 11" />
+    </svg>
+  );
+}

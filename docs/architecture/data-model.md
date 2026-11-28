@@ -113,6 +113,8 @@ La identidad no pertenece a ninguna organización. Es la cuenta única que se re
 
 `identity_id`, `role_id` (rol global), `granted_by`, `granted_at`.
 
+Los roles `owner`, `admin` y `member` se siembran por organización mediante trigger; la migración `0017` enlaza las membresías existentes. Los roles de plataforma viven con `organization_id = NULL`.
+
 ### Permisos iniciales
 
 ```text

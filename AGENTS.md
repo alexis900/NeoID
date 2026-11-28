@@ -6,7 +6,7 @@ Lee este documento antes de proponer o implementar cambios. La documentación de
 
 ## Estado actual
 
-**M4 completado (0.3.0).** Existen identidades globales, organizaciones, membresías, `TenantScope` auditado, autenticación Argon2id, sesiones con revocación y rotación, recuperación por email, throttle, MFA TOTP con recovery codes, step-up y consola con login en dos pasos.
+**M5 completado (0.4.0).** Existen identidades globales, organizaciones, membresías, `TenantScope` auditado, autenticación Argon2id, sesiones con revocación y rotación, recuperación por email, throttle, MFA TOTP con recovery codes, step-up, catálogo de permisos, roles, grupos y middleware de autorización, con consola de login, MFA, grupos y roles.
 
 ## Reglas permanentes
 

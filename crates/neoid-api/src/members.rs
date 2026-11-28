@@ -15,6 +15,8 @@ use crate::tenant::CurrentIdentity;
 /// Member row returned by the API.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct MemberResponse {
+    /// Membership identifier.
+    pub membership_id: Uuid,
     /// Identity identifier.
     pub identity_id: Uuid,
     /// Display name.
@@ -57,6 +59,7 @@ pub async fn list_members(
         members
             .into_iter()
             .map(|member| MemberResponse {
+                membership_id: member.id,
                 identity_id: member.identity_id,
                 display_name: member.display_name,
                 email: member.email,

@@ -109,6 +109,16 @@ fn request_id(headers: &axum::http::HeaderMap) -> Option<&str> {
         .and_then(|value| value.to_str().ok())
 }
 
+async fn protect_last_owner(state: &AppState, user_id: Uuid) -> ApiResult<()> {
+    match state.authz().is_last_owner(user_id).await {
+        Ok(true) => Err(ApiError::Conflict(
+            "the organization must keep an active owner".to_owned(),
+        )),
+        Ok(false) => Ok(()),
+        Err(error) => Err(crate::authz::authz_error(error)),
+    }
+}
+
 fn parse_user_id(parameters: &BTreeMap<String, String>) -> Result<Uuid, ApiError> {
     parameters
         .get("user_id")
@@ -230,6 +240,9 @@ pub async fn set_status(
     let status = UserStatus::parse(&request.status)
         .ok_or(AdminError::InvalidStatus)
         .map_err(admin_error)?;
+    if status != UserStatus::Active {
+        protect_last_owner(&state, user_id).await?;
+    }
     state
         .admin()
         .set_status(identity.0, user_id, status, request_id(&headers))
@@ -274,6 +287,7 @@ pub async fn remove_user(
 ) -> ApiResult<StatusCode> {
     require_admin(&state, identity).await?;
     let user_id = parse_user_id(&parameters)?;
+    protect_last_owner(&state, user_id).await?;
     state
         .admin()
         .remove(identity.0, user_id, request_id(&headers))
@@ -294,6 +308,7 @@ pub async fn move_user(
 ) -> ApiResult<StatusCode> {
     require_admin(&state, identity).await?;
     let user_id = parse_user_id(&parameters)?;
+    protect_last_owner(&state, user_id).await?;
     state
         .admin()
         .move_membership(

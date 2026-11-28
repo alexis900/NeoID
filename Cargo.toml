@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "xtask"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.90"
 publish = false
@@ -17,13 +17,17 @@ base64 = "0.22"
 jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundle-always"] }
 data-encoding = "2"
 hmac = "0.12"
+jsonwebtoken = "9"
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "rustls-tls", "hostname"] }
 qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
+rand = "0.8"
+rsa = "0.9"
 sha1 = "0.10"
 neoid-admin = { path = "crates/neoid-admin" }
 neoid-api = { path = "crates/neoid-api" }
 neoid-audit = { path = "crates/neoid-audit" }
 neoid-authn = { path = "crates/neoid-authn" }
+neoid-authz = { path = "crates/neoid-authz" }
 neoid-core = { path = "crates/neoid-core" }
 neoid-email = { path = "crates/neoid-email" }
 neoid-identity = { path = "crates/neoid-identity" }

@@ -73,6 +73,8 @@ impl MembershipStatus {
 /// A member as shown in the console.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
+    /// Membership identifier.
+    pub id: Uuid,
     /// Identity behind the membership.
     pub identity_id: Uuid,
     /// Display name from the identity.
@@ -441,7 +443,7 @@ impl MembershipService {
     /// Lists members of the scoped organization.
     pub async fn list_members(&self, scope: &TenantScope) -> Result<Vec<Member>, MembershipError> {
         let rows = sqlx::query(
-            "SELECT m.identity_id, i.display_name, e.email, m.status
+            "SELECT m.id, m.identity_id, i.display_name, e.email, m.status
                FROM memberships m
                JOIN identities i ON i.id = m.identity_id
                JOIN identity_emails e
@@ -457,6 +459,7 @@ impl MembershipService {
             .map(|row| {
                 let status: String = row.try_get("status")?;
                 Ok(Member {
+                    id: row.try_get("id")?,
                     identity_id: row.try_get("identity_id")?,
                     display_name: row.try_get("display_name")?,
                     email: row.try_get("email")?,

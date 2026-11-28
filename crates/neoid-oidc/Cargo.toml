@@ -6,5 +6,20 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[dependencies]
+base64.workspace = true
+jsonwebtoken.workspace = true
+neoid-authn.workspace = true
+neoid-core.workspace = true
+neoid-identity.workspace = true
+neoid-organizations.workspace = true
+rand.workspace = true
+rsa.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
 [lints]
 workspace = true

@@ -2,6 +2,7 @@
 
 pub mod admin;
 pub mod auth;
+pub mod authz;
 pub mod email_admin;
 pub mod email_verify;
 pub mod error;

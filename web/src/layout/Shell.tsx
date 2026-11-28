@@ -17,8 +17,10 @@ import {
   useToast,
 } from '@neoui/react';
 import { useI18n } from '../i18n.js';
-import { MoonIcon, SettingsIcon, SunIcon, UsersIcon } from '../icons.js';
+import { LayersIcon, MoonIcon, SettingsIcon, ShieldIcon, SunIcon, UsersIcon } from '../icons.js';
 import { MembersSection, InvitationsSection } from '../organizations/Members.js';
+import { GroupsSection } from '../organizations/Groups.js';
+import { RolesSection } from '../organizations/Roles.js';
 import { AccountSettings } from '../account/AccountSettings.js';
 import { AdminUsers } from '../admin/AdminUsers.js';
 import { AdminSettings } from '../admin/AdminSettings.js';
@@ -55,12 +57,15 @@ export function Shell({
       ? true
       : window.matchMedia('(min-width: 768px)').matches,
   );
-  const [view, setView] = useState<'members' | 'account' | 'users' | 'settings'>('members');
+  const [view, setView] = useState<
+    'members' | 'groups' | 'roles' | 'account' | 'users' | 'settings'
+  >('members');
   const { notify } = useToast();
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [members, setMembers] = useState<Member[] | null>(null);
   const [invitations, setInvitations] = useState<Invitation[] | null>(null);
+  const [permissions, setPermissions] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [email, setEmail] = useState('');
@@ -109,6 +114,10 @@ export function Shell({
         setInvitations(invitationList);
       })
       .catch(() => active && setError(t('No se pudieron cargar los miembros')));
+    client
+      .myPermissions(organization.id)
+      .then((permissionList) => active && setPermissions(permissionList))
+      .catch(() => active && setPermissions([]));
     return () => {
       active = false;
     };
@@ -243,6 +252,29 @@ export function Shell({
                 {t('Mi cuenta')}
               </SidebarItem>
             </SidebarGroup>
+            <SidebarGroup label={t('Organización')} collapsible defaultOpen={groupsOpenByDefault}>
+              <SidebarItem
+                active={view === 'members'}
+                icon={<UsersIcon size={18} />}
+                onClick={() => setView('members')}
+              >
+                {t('Miembros')}
+              </SidebarItem>
+              <SidebarItem
+                active={view === 'groups'}
+                icon={<LayersIcon size={18} />}
+                onClick={() => setView('groups')}
+              >
+                {t('Grupos')}
+              </SidebarItem>
+              <SidebarItem
+                active={view === 'roles'}
+                icon={<ShieldIcon size={18} />}
+                onClick={() => setView('roles')}
+              >
+                {t('Roles')}
+              </SidebarItem>
+            </SidebarGroup>
             <SidebarGroup label={t('Organizaciones')} collapsible defaultOpen={groupsOpenByDefault}>
               {organizations.map((item) => (
                 <SidebarItem
@@ -265,6 +297,20 @@ export function Shell({
             initialNotifySecurityEmail={notifySecurityEmail}
             onTheme={onTheme}
             onLocale={onLocale}
+          />
+        ) : view === 'groups' && organization ? (
+          <GroupsSection
+            client={client}
+            organizationId={organization.id}
+            permissions={permissions}
+            members={members ?? []}
+          />
+        ) : view === 'roles' && organization ? (
+          <RolesSection
+            client={client}
+            organizationId={organization.id}
+            permissions={permissions}
+            members={members ?? []}
           />
         ) : view === 'users' ? (
           <AdminUsers client={client} currentIdentityId={identityId} />
