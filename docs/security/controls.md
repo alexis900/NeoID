@@ -86,6 +86,12 @@ A escala multi-instancia, los contadores viven en PostgreSQL (`throttle_entries`
 - La cadena SHA-256 se verifica con `neoid-server audit verify`; una manipulación, borrado o reordenación hace fallar el comando.
 - La consulta usa `org.audit.read` o `platform.audit.read`, con filtros, cursor y exportación JSONL/CSV limitada y auditada.
 
+## Claves de firma
+
+- RS256 con `kid`; claves privadas cifradas con AES-256-GCM y la master key.
+- Rotación sin downtime con `keys rotate`, solapamiento JWKS de 1 día y verificación por `kid`.
+- Rotación de master key transaccional con `keys reencrypt` y rolling restart.
+
 ## Tokens OAuth
 | Token | Formato | TTL | Revocación |
 |---|---|---|---|

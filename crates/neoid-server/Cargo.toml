@@ -15,6 +15,7 @@ neoid-audit.workspace = true
 neoid-core.workspace = true
 neoid-email.workspace = true
 neoid-identity.workspace = true
+neoid-oidc.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true

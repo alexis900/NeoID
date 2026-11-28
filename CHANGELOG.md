@@ -8,6 +8,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Added
 
+- Rotación de claves de firma con solapamiento JWKS y rotación transaccional de la master key (`keys rotate`, `keys reencrypt`), con recarga en caliente.
 - Cadena de integridad SHA-256 en `audit_events`, relleno en `migrate`, comandos `audit verify`/`audit backfill` y trigger que exige hash.
 - Consulta de auditoría con filtros, cursor, exportación JSONL/CSV y permisos `org.audit.read`/`platform.audit.read`.
 - Taxonomía de eventos de auditoría en `docs/security/audit-events.md` y emisión de consentimiento, código y tokens OIDC.
@@ -114,6 +115,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Added
 
+- Rotación de claves de firma con solapamiento JWKS y rotación transaccional de la master key (`keys rotate`, `keys reencrypt`), con recarga en caliente.
 - Cadena de integridad SHA-256 en `audit_events`, relleno en `migrate`, comandos `audit verify`/`audit backfill` y trigger que exige hash.
 - Consulta de auditoría con filtros, cursor, exportación JSONL/CSV y permisos `org.audit.read`/`platform.audit.read`.
 - Taxonomía de eventos de auditoría en `docs/security/audit-events.md` y emisión de consentimiento, código y tokens OIDC.

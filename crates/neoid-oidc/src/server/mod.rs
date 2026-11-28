@@ -14,7 +14,8 @@ pub use claims::{
 };
 pub use error::ServerError;
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, RwLock};
 
 use jsonwebtoken::{Algorithm, Header, Validation};
 use neoid_applications::{ApplicationService, ClientType};
@@ -27,7 +28,7 @@ use subtle::ConstantTimeEq as _;
 use uuid::Uuid;
 
 use helpers::{build_redirect, code_challenge, is_standard, parse_scopes, unix_now};
-use keys::{SigningKey, load_or_create_key};
+use keys::{KeySet, SigningKey, load_keys};
 
 const CODE_TTL_MINUTES: i64 = 1;
 const REQUEST_TTL_MINUTES: i64 = 10;
@@ -40,7 +41,9 @@ pub struct OidcService {
     applications: ApplicationService,
     authz: AuthorizationService,
     audit: AuditService,
-    key: Arc<SigningKey>,
+    keys: Arc<RwLock<KeySet>>,
+    master_key: Arc<String>,
+    last_refresh: Arc<AtomicI64>,
 }
 
 impl OidcService {
@@ -52,15 +55,42 @@ impl OidcService {
         applications: ApplicationService,
         authz: AuthorizationService,
     ) -> Result<Self, ServerError> {
-        let key = load_or_create_key(&pool, master_key).await?;
+        let keys = load_keys(&pool, master_key).await?;
         Ok(Self {
             pool: pool.clone(),
             issuer: issuer.into().trim_end_matches('/').to_owned(),
             applications,
             authz,
             audit: AuditService::new(pool),
-            key: Arc::new(key),
+            keys: Arc::new(RwLock::new(keys)),
+            master_key: Arc::new(master_key.to_owned()),
+            last_refresh: Arc::new(AtomicI64::new(unix_now())),
         })
+    }
+
+    async fn refresh_keys(&self, force: bool) -> Result<(), ServerError> {
+        let now = unix_now();
+        if !force && now.saturating_sub(self.last_refresh.load(Ordering::Relaxed)) < 5 {
+            return Ok(());
+        }
+        let loaded = load_keys(&self.pool, &self.master_key).await?;
+        *self
+            .keys
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = loaded;
+        self.last_refresh.store(now, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Forces a key reload from PostgreSQL.
+    pub async fn reload_keys(&self) -> Result<(), ServerError> {
+        self.refresh_keys(true).await
+    }
+
+    /// Rotates signing keys and reloads the current key set.
+    pub async fn rotate_keys(&self) -> Result<(), ServerError> {
+        keys::rotate_keys(&self.pool, &self.master_key).await?;
+        self.reload_keys().await
     }
 
     /// Discovery document.
@@ -86,9 +116,13 @@ impl OidcService {
     }
 
     /// Public JWKS.
-    #[must_use]
-    pub fn jwks(&self) -> serde_json::Value {
-        serde_json::json!({ "keys": [self.key.public_jwk] })
+    pub async fn jwks(&self) -> serde_json::Value {
+        let _ = self.refresh_keys(false).await;
+        let keys = self
+            .keys
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        serde_json::json!({ "keys": keys.public })
     }
 
     pub(super) async fn identity_profile(
@@ -115,10 +149,26 @@ impl OidcService {
     }
 
     pub(super) fn sign<T: Serialize>(&self, claims: &T, typ: &str) -> Result<String, ServerError> {
+        let keys = self
+            .keys
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut header = Header::new(Algorithm::RS256);
-        header.kid = Some(self.key.kid.clone());
+        header.kid = Some(keys.current.kid.clone());
         header.typ = Some(typ.to_owned());
-        jsonwebtoken::encode(&header, claims, &self.key.encoding).map_err(|_| ServerError::Token)
+        jsonwebtoken::encode(&header, claims, &keys.current.encoding)
+            .map_err(|_| ServerError::Token)
+    }
+
+    pub(super) fn verification_key(&self, token: &str) -> Result<SigningKey, ServerError> {
+        let header = jsonwebtoken::decode_header(token).map_err(|_| ServerError::Token)?;
+        let keys = self
+            .keys
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        keys.verification_key(header.kid.as_deref())
+            .cloned()
+            .ok_or(ServerError::Token)
     }
 
     pub(super) async fn resolve_organization(
@@ -214,4 +264,18 @@ pub(super) enum OrganizationResolution {
         name: String,
     },
     Many(Vec<OrganizationChoice>),
+}
+
+/// Rotates signing keys without a running server.
+pub async fn rotate_signing_keys(pool: PgPool, master_key: &str) -> Result<(), ServerError> {
+    keys::rotate_keys(&pool, master_key).await
+}
+
+/// Re-encrypts stored signing keys with a new master key.
+pub async fn reencrypt_signing_keys(
+    pool: PgPool,
+    old_master_key: &str,
+    new_master_key: &str,
+) -> Result<u64, ServerError> {
+    keys::reencrypt_keys(&pool, old_master_key, new_master_key).await
 }

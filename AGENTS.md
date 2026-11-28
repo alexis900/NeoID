@@ -81,6 +81,8 @@ cargo run -q -p neoid-server -- openapi > docs/openapi.json
 cargo run -p neoid-server -- migrate
 cargo run -p neoid-server -- cleanup
 cargo run -p neoid-server -- audit verify
+cargo run -p neoid-server -- keys rotate
+cargo run -p neoid-server -- keys reencrypt
 cargo run -p neoid-server -- serve
 ```
 

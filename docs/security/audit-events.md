@@ -87,6 +87,8 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `oidc.access_token.revoked` | allowed | identidad | organización | `jti` | high |
 | `oidc.refresh.revoked` | allowed | identidad | organización | familia de refresh | high |
 | `oidc.logout` | allowed | identidad | organización | sesión | high |
+| `oidc.keys.rotated` | allowed | — | — | claves de firma | critical |
+| `oidc.master_key.rotated` | allowed | — | — | claves de firma | critical |
 | `audit.exported` | allowed | identidad | organización/— | formato | medium |
 
 ### Administración de plataforma

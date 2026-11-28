@@ -18,8 +18,9 @@ Cada ADR registra una decisión con su contexto, alternativas y consecuencias. U
 | [0012](0012-apache-2.0-license.md) | Licencia Apache-2.0 | Aceptado |
 | [0013](0013-throttle-in-memory.md) | Throttle en memoria hasta 1.0 | Sustituido por 0016 |
 | [0014](0014-csp-style-inline.md) | CSP con `style-src 'unsafe-inline'` | Aceptado |
-| [0015](0015-audit-hash-chain.md) | Cadena de hashes de auditoría en M7 | Aceptado |
+| [0015](0015-audit-hash-chain.md) | Cadena de hashes de auditoría en M7 | Implementado |
 | [0016](0016-persistent-throttle.md) | Throttle persistente en PostgreSQL | Aceptado |
+| [0017](0017-key-rotation.md) | Rotación de claves de firma y master key | Aceptado |
 
 ## Convención
 
