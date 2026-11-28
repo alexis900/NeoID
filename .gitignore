@@ -52,3 +52,6 @@ pnpm-debug.log*
 npm-debug.log*
 
 # SQLx: .sqlx/ SÍ se versiona (consultas offline para CI)
+
+# Graphify local knowledge graph
+graphify-out/
