@@ -272,22 +272,16 @@ impl AuditService {
     /// This runs with the migration role, not the application role, because
     /// `audit_events` is append-only for `neoid_app`.
     pub async fn backfill_chain(&self) -> Result<u64, AuditError> {
-        let total: i64 = sqlx::query_scalar("SELECT count(*) FROM audit_events")
-            .fetch_one(&self.pool)
-            .await?;
-        if total == 0 {
+        let (total, nulls): (i64, i64) = sqlx::query_as(
+            "SELECT count(*), count(*) FILTER (WHERE hash IS NULL) FROM audit_events",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        if total == 0 || nulls == 0 {
             self.ensure_hash_not_null().await?;
             return Ok(0);
         }
-        let hashed: i64 =
-            sqlx::query_scalar("SELECT count(*) FROM audit_events WHERE hash IS NOT NULL")
-                .fetch_one(&self.pool)
-                .await?;
-        if hashed == total {
-            self.ensure_hash_not_null().await?;
-            return Ok(0);
-        }
-        if hashed > 0 {
+        if nulls < total {
             return Err(AuditError::MixedChain);
         }
 
