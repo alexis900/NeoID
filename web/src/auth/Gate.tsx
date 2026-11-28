@@ -6,6 +6,20 @@ import { InvitationAccept } from './InvitationAccept.js';
 import { Shell } from '../layout/Shell.js';
 import type { ApiClient, AuthSession, Branding } from '../api/types.js';
 
+function hashParam(name: string): string | null {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash.replace(/^#/, '');
+  if (!hash) return null;
+  return new URLSearchParams(hash).get(name);
+}
+
+function clearFragment() {
+  if (typeof window === 'undefined') return;
+  const url = new URL(window.location.href);
+  url.hash = '';
+  window.history.replaceState({}, '', url);
+}
+
 export function Gate({
   client,
   branding,
@@ -22,40 +36,24 @@ export function Gate({
   theme: 'light' | 'dark' | 'system';
 }) {
   const [session, setSession] = useState<AuthSession | null | undefined>(undefined);
-  const [inviteToken] = useState(() =>
-    typeof window === 'undefined'
-      ? null
-      : new URLSearchParams(window.location.search).get('invite'),
-  );
-  const [verifyToken, setVerifyToken] = useState(() =>
-    typeof window === 'undefined'
-      ? null
-      : new URLSearchParams(window.location.search).get('verify'),
-  );
-  const [resetToken, setResetToken] = useState(() =>
-    typeof window === 'undefined'
-      ? null
-      : new URLSearchParams(window.location.search).get('reset'),
-  );
+  const [inviteToken] = useState(() => hashParam('invite'));
+  const [verifyToken, setVerifyToken] = useState(() => hashParam('verify'));
+  const [resetToken, setResetToken] = useState(() => hashParam('reset'));
   const [verification, setVerification] = useState<'pending' | 'done' | 'error'>(
     'pending',
   );
   const verificationStarted = useRef(false);
 
   useEffect(() => {
-    if (!inviteToken || typeof window === 'undefined') return;
-    const url = new URL(window.location.href);
-    url.searchParams.delete('invite');
-    window.history.replaceState({}, '', url);
+    if (!inviteToken) return;
+    clearFragment();
   }, [inviteToken]);
 
   useEffect(() => {
-    if (!verifyToken || typeof window === 'undefined') return;
+    if (!verifyToken) return;
     if (verificationStarted.current) return;
     verificationStarted.current = true;
-    const url = new URL(window.location.href);
-    url.searchParams.delete('verify');
-    window.history.replaceState({}, '', url);
+    clearFragment();
     client
       .verifyEmail(verifyToken)
       .then(() => setVerification('done'))
@@ -63,10 +61,8 @@ export function Gate({
   }, [client, verifyToken]);
 
   useEffect(() => {
-    if (!resetToken || typeof window === 'undefined') return;
-    const url = new URL(window.location.href);
-    url.searchParams.delete('reset');
-    window.history.replaceState({}, '', url);
+    if (!resetToken) return;
+    clearFragment();
   }, [resetToken]);
 
   useEffect(() => {
