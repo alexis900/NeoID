@@ -127,6 +127,22 @@ async fn fixture() -> Fixture {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn catalog_matches_the_database() {
+    let fixture = fixture().await;
+    let rows: Vec<String> = sqlx::query_scalar("SELECT key FROM permissions")
+        .fetch_all(&fixture.pool)
+        .await
+        .expect("permissions");
+    let database: BTreeSet<String> = rows.into_iter().collect();
+    let code: BTreeSet<String> = neoid_authz::PERMISSIONS
+        .iter()
+        .map(|permission| permission.key.to_owned())
+        .collect();
+    assert_eq!(database, code);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn system_roles_match_the_catalog() {
     let fixture = fixture().await;
     let roles = fixture.authz.list_roles(fixture.org).await.expect("roles");
