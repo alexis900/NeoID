@@ -22,6 +22,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM gcr.io/distroless/cc-debian12:nonroot
 
 COPY --from=builder /usr/local/bin/neoid-server /usr/local/bin/neoid-server
+COPY LICENSE /licenses/LICENSE
 
 ENV NEOID_CONFIG=/etc/neoid/neoid.toml
 

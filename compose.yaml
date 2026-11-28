@@ -154,6 +154,7 @@ services:
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./web/dist:/srv:ro
+      - ./LICENSE:/srv/LICENSE:ro
       - caddy-data:/data
       - caddy-config:/config
     networks:

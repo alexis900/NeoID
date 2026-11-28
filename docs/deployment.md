@@ -42,6 +42,8 @@ curl -k https://localhost/healthz
 curl -k https://localhost/readyz
 ```
 
+La imagen incluye `LICENSE` en `/licenses/LICENSE` y el proxy sirve una copia en `/app/LICENSE`.
+
 `-k` es necesario con `localhost` o una IP porque Caddy usa su CA interna. Con un dominio público el certificado es válido y no hace falta.
 
 ## Dominio y TLS

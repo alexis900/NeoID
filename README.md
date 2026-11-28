@@ -70,4 +70,6 @@ GitHub Issues es la fuente de verdad de planificación. Cada tarea se desarrolla
 
 ## Licencia
 
-Pendiente de decisión (D13). El repositorio es privado por ahora.
+Apache License 2.0. Consulta [LICENSE](LICENSE).
+
+El código de este repositorio se distribuye bajo Apache-2.0. Las dependencias de terceros conservan sus licencias. NeoUI se consume como submódulo y también se distribuye bajo Apache-2.0 desde la versión 0.1.7.
