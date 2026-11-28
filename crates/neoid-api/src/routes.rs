@@ -50,6 +50,8 @@ pub fn router(state: AppState) -> Router {
             post(crate::invitations::accept_invitation),
         )
         .route("/v1/branding", get(crate::settings::branding))
+        .route("/v1/admin/audit", get(crate::audit::platform_list))
+        .route("/v1/admin/audit/export", get(crate::audit::platform_export))
         .route(
             "/v1/admin/users",
             get(crate::admin::list_users).post(crate::admin::create_user),
@@ -84,6 +86,7 @@ pub fn router(state: AppState) -> Router {
         )
         .merge(auth_routes())
         .merge(application_routes(state.clone()))
+        .merge(audit_routes(state.clone()))
         .merge(members_routes(state.clone()))
         .merge(organization_authz_routes(state.clone()))
         .fallback(not_found)
@@ -104,6 +107,22 @@ fn guard(router: Router<AppState>, state: AppState, permission: &'static str) ->
         (state, permission),
         crate::authz::authorize,
     ))
+}
+
+fn audit_routes(state: AppState) -> Router<AppState> {
+    guard(
+        Router::new()
+            .route(
+                "/v1/organizations/{organization_id}/audit",
+                get(crate::audit::list),
+            )
+            .route(
+                "/v1/organizations/{organization_id}/audit/export",
+                get(crate::audit::export),
+            ),
+        state,
+        "org.audit.read",
+    )
 }
 
 fn application_routes(state: AppState) -> Router<AppState> {

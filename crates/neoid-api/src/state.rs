@@ -193,6 +193,12 @@ impl AppState {
         &self.identities
     }
 
+    /// Appends and queries the audit trail.
+    #[must_use]
+    pub fn audit(&self) -> neoid_audit::AuditService {
+        neoid_audit::AuditService::new(self.pool.clone())
+    }
+
     /// Administration service.
     #[must_use]
     pub fn admin(&self) -> &AdminService {
