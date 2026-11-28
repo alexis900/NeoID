@@ -2,20 +2,20 @@
 
 NeoID es el sistema de identidad y acceso del ecosistema Neo: identidades globales, organizaciones, autenticación, autorización y federación OpenID Connect / OAuth 2.0.
 
-Lee este documento antes de proponer o implementar cambios. La documentación de arquitectura es el contrato; el código deberá cumplirla o actualizarla mediante un ADR.
+Lee este documento antes de proponer o implementar cambios. La arquitectura documentada es el contrato; si el código la cambia, actualiza el documento o añade un ADR. Guías operativas: [development](docs/development.md) y [deployment](docs/deployment.md).
 
 ## Estado actual
 
-**M5 completado (0.4.0).** Existen identidades globales, organizaciones, membresías, `TenantScope` auditado, autenticación Argon2id, sesiones con revocación y rotación, recuperación por email, throttle, MFA TOTP con recovery codes, step-up, catálogo de permisos, roles, grupos y middleware de autorización, con consola de login, MFA, grupos y roles.
+**M5 completado (0.4.0).** Existen identidades globales, organizaciones, membresías, `TenantScope` auditado, autenticación Argon2id, sesiones con revocación y rotación, recuperación por email, throttle, MFA TOTP con recovery codes, step-up, catálogo de permisos, roles, grupos y middleware de autorización, con consola de login, MFA, grupos y roles. M6 (OIDC/OAuth) es el siguiente hito.
 
 ## Reglas permanentes
 
 1. **Issue primero.** No se implementa nada sin una issue con objetivo y criterios de aceptación verificables. GitHub Issues es la fuente de verdad de planificación.
 2. **Rama por tarea.** Cada feature, fix, refactor, auditoría o cambio de arquitectura usa su propia rama (`feat/`, `fix/`, `refactor/`, `docs/`, `audit/`). No se trabaja directamente sobre `main`.
-   - **Rama de fase opcional.** Si un hito necesita integrar varios PRs antes de estar publicable, se puede abrir una rama de desarrollo por fase (`dev/mN`, por ejemplo `dev/m1`). Nace de `main`, solo recibe PRs ya verificados, mantiene `main` siempre desplegable y se integra de vuelta con un PR de cierre al alcanzar la puerta de salida del hito.
-   - Las ramas de fase son efímeras: se eliminan tras el PR de cierre y no sustituyen a las ramas por tarea. Si el hito cabe en PRs independientes contra `main`, no se crea.
+   - **Rama de fase opcional.** Si un hito necesita integrar varios PRs antes de estar publicable, se puede abrir una rama de desarrollo por fase (`dev/mN`). Nace de `main`, solo recibe PRs ya verificados, mantiene `main` desplegable y se integra con un PR de cierre.
+   - Las ramas de fase son efímeras: se eliminan tras el PR de cierre y no sustituyen a las ramas por tarea.
 3. **Criterios de aceptación = Definition of Done.** Una issue no se cierra con criterios sin cumplir. Si algo queda pendiente, se deja abierta y se reporta.
-4. **Aislamiento multi-organización.** Toda operación de tenant exige `TenantScope` derivado de la sesión. El `organization_id` nunca se acepta desde el cuerpo de la petición. Toda consulta nueva necesita un test cross-tenant que demuestre denegación.
+4. **Aislamiento multi-organización.** Toda operación de tenant exige `TenantScope` derivado de la sesión. El `organization_id` nunca se acepta desde el cuerpo. Toda consulta nueva necesita un test cross-tenant que demuestre denegación.
 5. **Autorización en backend.** La UI puede ocultar, pero nunca decide. Cada endpoint declara el permiso que exige y tiene test de matriz rol × permiso.
 6. **Sin criptografía ni protocolos propietarios.** Argon2id, JOSE y los flujos estándar se implementan con librerías mantenidas. No se escriben primitivas criptográficas.
 7. **Fronteras de módulos.** Se respeta la dirección de dependencias de [modules.md](docs/architecture/modules.md). Un módulo no escribe tablas de otro. La violación rompe CI.
@@ -23,36 +23,59 @@ Lee este documento antes de proponer o implementar cambios. La documentación de
 9. **Exclusiones de alcance.** No se introduce LDAP, Kerberos, Active Directory, KDC, Group Policy, Netlogon ni servicios de directorio externos. Ver [scope.md](docs/scope.md).
 10. **Migraciones forward-only.** Numeradas, inmutables una vez publicadas. Los cambios destructivos usan expand/contract en releases distintas.
 11. **Versionado semántico.** `0.0.x` interno, `0.x.0` funcional, `1.0.0` estable. Ver [ADR-0005](docs/adr/0005-versioning-and-release.md).
-12. **Documentación viva.** Todo cambio de API pública, modelo de datos, seguridad o despliegue actualiza su documento o añade un ADR. El CHANGELOG se actualiza en el mismo PR.
-13. **Secretos fuera del repositorio.** Nunca se commitean claves, tokens, contraseñas ni ficheros `.env` reales. Los logs no contienen secretos ni PII innecesaria.
-14. **Idioma.** Documentación y textos de producto en español. Identificadores, nombres de tablas, columnas, permisos y código en inglés. La UI recibe todas las cadenas desde la aplicación, nunca desde NeoUI.
+12. **Documentación viva.** Todo cambio de API pública, modelo de datos, seguridad o despliegue actualiza su documento o añade un ADR. El CHANGELOG se actualiza en el mismo PR, en `[Unreleased]` (Keep a Changelog).
+13. **Secretos fuera del repositorio.** Nunca se commitean claves, tokens, contraseñas ni `.env` reales. Los logs no contienen secretos ni PII innecesaria.
+14. **Idioma.** Documentación y textos de producto en español. Identificadores, tablas, columnas, permisos y código en inglés. La UI recibe las cadenas desde la aplicación, nunca desde NeoUI.
 
-## Mapa del repositorio
+## Mapa y límites
 
-```text
-crates/            Monolito modular (ver docs/architecture/modules.md)
-migrations/        SQL forward-only
-web/               Consola React + TypeScript
-deploy/            Docker, Compose, systemd, instalación Linux
-xtask/             Automatización del repositorio (check-arch)
-docs/              Arquitectura, seguridad, operación, ADRs
-```
+- `crates/`: monolito modular. `neoid-server` es el composition root; `neoid-api/src/routes.rs` cablea rutas y middleware; cada crate de dominio posee sus tablas y servicios.
+- `docs/architecture/modules.toml` es la allowlist de dependencias internas. Una arista nueva exige actualizarla; `cargo xtask check-arch` falla si no.
+- `migrations/`: SQL forward-only y numerado. `sqlx::migrate!` las embebe en el binario: tras añadir o editar una migración, recompila. El servidor no migra solo.
+- `web/`: React 19 + TypeScript + Vite. `web/vendor/neoui` es un submódulo (actualmente 0.1.7); inicialízalo con `git submodule update --init --recursive`.
+- `deploy/`: Docker, Compose, Caddy y secretos. No hay unidades systemd en el repositorio.
+- `xtask/`: `cargo xtask check-arch` (alias en `.cargo/config.toml`).
+- `docs/`: arquitectura, seguridad, operación y ADRs. `docs/openapi.json` se genera y se versiona.
 
-## Comandos
+## Verificación
 
-La toolchain está fijada en `rust-toolchain.toml` (Rust 1.90). Desde la raíz:
+Toolchain fijada en `rust-toolchain.toml` (Rust 1.90, edition 2024). Orden de CI, desde la raíz:
 
 ```bash
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace
+cargo test --workspace --all-features
 cargo xtask check-arch
 cargo deny check
 ```
 
-`cargo xtask check-arch` compara `docs/architecture/modules.toml` con `cargo metadata`: falla ante una arista no declarada, un crate ausente o un ciclo.
+- `cargo test` omite los tests `#[ignore]`. La mayoría de integración necesita PostgreSQL 17 migrado y `TEST_DATABASE_URL`:
 
-Con PostgreSQL en marcha y un `neoid.toml` válido:
+```bash
+TEST_DATABASE_URL=postgres://neoid:neoid@localhost:5432/neoid \
+  cargo test -p neoid-identity -p neoid-organizations -p neoid-api -p neoid-authn -p neoid-email -- --ignored
+```
+
+- `neoid-authz` también tiene tests de BD ignorados y el job `database` de CI no los ejecuta. Añádelos al tocar autorización:
+
+```bash
+TEST_DATABASE_URL=... cargo test -p neoid-authz -- --ignored
+```
+
+- Si cambias rutas, DTOs u OpenAPI, regenera el contrato; CI falla por drift y no conviene editar `docs/openapi.json` a mano:
+
+```bash
+cargo run -q -p neoid-server -- openapi > docs/openapi.json
+```
+
+- `cargo deny check` y `cargo audit` se ejecutan en CI. Si no están instalados: `cargo install cargo-deny cargo-audit`. `cargo audit` ignora `RUSTSEC-2023-0071` y `RUSTSEC-2026-0459` (ver CI).
+- Los lints del workspace prohíben `unsafe` y marcan `missing_docs`; `-D warnings` convierte los avisos en fallo.
+
+## Base de datos y ejecución
+
+- Configuración local: copia `neoid.toml.example` a `neoid.toml` (ignorado). No uses `deploy/neoid.toml` para desarrollo: es producción.
+- Cada `NEOID_*` admite un `_FILE` para secretos (Docker secrets).
+- Migración explícita e idempotente (advisory lock); el servidor no migra al arrancar:
 
 ```bash
 cargo run -p neoid-server -- migrate
@@ -60,65 +83,60 @@ cargo run -p neoid-server -- cleanup
 cargo run -p neoid-server -- serve
 ```
 
-Despliegue local con imagen y proxy:
+- `cleanup` solo purga `email_tokens`; no asumas que limpia sesiones, challenges o auditoría.
+- `deploy/db/init/01-roles.sh` solo se ejecuta al inicializar un volumen vacío. Para bases existentes, los cambios de roles o privilegios van en una migración.
+- En producción la configuración falla si el issuer no es HTTPS, `cookie_secure` es false o `master_key` tiene menos de 32 bytes.
+
+## Consola web
+
+- Node 24 y pnpm 11.25.0.
 
 ```bash
+git submodule update --init --recursive
+pnpm --dir web install --frozen-lockfile
+pnpm --dir web test
+```
+
+- `pnpm --dir web test` usa `node --test` y axe, no vitest.
+- Para el despliegue bajo Caddy en `/app/`, usa el cliente HTTP real y el prefijo correcto:
+
+```bash
+VITE_API_MODE=http VITE_BASE=/app/ pnpm --dir web build
+```
+
+- Sin `VITE_API_MODE=http` se bundlea `src/api/mock.ts`; sin `VITE_BASE=/app/` los assets apuntan a `/` y `/app/` queda en blanco. El job `web` de CI compila sin esos flags, así que un CI verde no valida el bundle de despliegue.
+- `web/dist/` está ignorado y `compose.yaml` lo monta en Caddy: si no existe, `/app/` sirve vacío.
+- El job `web` de CI solo corre si `NEOUI_SUBMODULE_CI=true`; necesita `NEOUI_READ_TOKEN` para clonar el submódulo.
+
+## Despliegue
+
+```bash
+VITE_API_MODE=http VITE_BASE=/app/ pnpm --dir web build
 ./scripts/dev-secrets.sh
 docker compose up -d --build
 docker compose ps
 ```
 
-La guía completa está en [docs/development.md](docs/development.md) y [docs/deployment.md](docs/deployment.md).
+- `scripts/dev-secrets.sh` deja `deploy/secrets/` en 0700 y los ficheros en 0644 porque Compose los monta y el contenedor corre como UID 65532. No los cambies a 0400 sin ajustar el montaje.
+- `deploy/secrets/` y `.env` están ignorados; nunca los commitees.
+- Caddy sirve `/app/*` desde `web/dist` y proxyfica `/v1/*` al servicio `neoid`; `/metrics` no se publica.
 
-Consola web (NeoUI fijado por submódulo al tag `0.1.0`):
+## Commits y PRs
 
-```bash
-pnpm --dir web install --frozen-lockfile
-pnpm --dir web build
-pnpm --dir web test
-```
-
-La consola usa la API real con cookies; el adaptador en memoria solo sirve para pruebas visuales y no decide autorización. No se documentan comandos que no funcionen.
-
-## Commits
-
-Formato [Conventional Commits](https://www.conventionalcommits.org/es/v1.0.0/):
-
-```text
-<tipo>(<ámbito>): <descripción>
-```
-
+- Remoto `github.com/alexis900/NeoID`; autenticación con `gh` por HTTPS.
+- Formato [Conventional Commits](https://www.conventionalcommits.org/es/v1.0.0/). `scripts/check-commit-messages.sh` se ejecuta en cada PR: exige tipo, scope opcional y descripción en minúscula; el asunto no puede superar 100 caracteres (apunta a ~72).
 - **Tipos:** `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, `ci`, `chore`, `security`, `revert`.
-- **Ámbitos:** `core`, `identity`, `orgs`, `groups`, `authn`, `authz`, `apps`, `oidc`, `audit`, `api`, `server`, `web`, `neoui`, `deploy`, `docs`.
-- Descripción en imperativo, minúscula y sin punto final; máximo 72 caracteres.
-- Cuerpo opcional: explica **qué** y **por qué**, no el cómo línea a línea.
-- Footer: `Refs #123`; `Closes #123` solo si se cumplen todos los criterios de aceptación; `BREAKING CHANGE:` cuando rompa compatibilidad.
-- Un commit, un cambio coherente. No se mezclan refactors con features ni formato con lógica.
-
-Ejemplos:
-
-```text
-feat(authn): add session revocation endpoint
-fix(oidc): reject reused authorization codes
-docs(adr): record multi-tenancy decision
-refactor(core): extract tenant scope newtype
-security(authn): equalize login timing for unknown users
-```
-
-La validación automática del mensaje se añadirá en M1 junto con la CI.
-
-## Antes de abrir un PR
-
-- [ ] La issue existe y está enlazada.
-- [ ] Tests añadidos o actualizados, incluido el caso cross-tenant si toca datos de organización.
-- [ ] Migración acompañada de test desde base vacía.
-- [ ] Auditoría emitida para acciones sensibles.
-- [ ] OpenAPI actualizado si cambia la API.
-- [ ] Documentación o ADR actualizado.
-- [ ] Sin secretos, tokens ni PII en código o logs.
-- [ ] CHANGELOG actualizado.
-- [ ] CI verde y criterios de aceptación marcados.
+- **Ámbitos:** el crate o área tocada (`core`, `identity`, `orgs`, `groups`, `authn`, `authz`, `apps`, `oidc`, `audit`, `api`, `server`, `web`, `neoui`, `deploy`, `docs`, `email`, `settings`, `admin`).
+- `Refs #123`; `Closes #123` solo si se cumplen todos los criterios. `BREAKING CHANGE:` cuando rompa compatibilidad.
+- Un commit, un cambio coherente; no mezcles refactors con features ni formato con lógica.
+- Checklist del PR en `.github/PULL_REQUEST_TEMPLATE.md`: issue, tests, cross-tenant, migración desde base vacía, auditoría, OpenAPI, docs/ADR, CHANGELOG, ausencia de secretos/PII y CI verde.
+- Licencia Apache-2.0 (D13, [ADR-0012](docs/adr/0012-apache-2.0-license.md)); el código de este repositorio se distribuye bajo ese término. NeoUI también es Apache-2.0 desde 0.1.7.
 
 ## Seguridad
 
-El contrato de parámetros está en [controls.md](docs/security/controls.md) y el perfil de protocolo en [oidc-profile.md](docs/security/oidc-profile.md). Ante una duda de seguridad, se abre una issue `kind/security` antes de implementar.
+- Contrato: `docs/security/controls.md`; perfil OIDC: `docs/security/oidc-profile.md`; modelo de amenazas: `docs/security/threat-model.md`.
+- `TenantScope` se deriva de la sesión y del path; el `organization_id` nunca viene del cuerpo. Toda consulta de tenant necesita un test cross-tenant.
+- Las rutas de tenant se cablean en `crates/neoid-api/src/routes.rs` y se protegen con `guard(...)`; una ruta nueva sin guard es un fallo de autorización.
+- Las operaciones sensibles exigen step-up de ≤5 min; no basta con `require_admin`.
+- La auditoría es append-only por contrato (`AC-07`); no añadas código que actualice o borre `audit_events`.
+- Ante una duda de seguridad, abre una issue `kind/security` antes de implementar. No documentes comandos que no hayas verificado.
