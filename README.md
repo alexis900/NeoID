@@ -68,8 +68,11 @@ El detalle está en [ADR-0005](docs/adr/0005-versioning-and-release.md).
 
 GitHub Issues es la fuente de verdad de planificación. Cada tarea se desarrolla en una rama propia, referencia su issue y cumple todos sus criterios de aceptación antes de cerrarse. Consulta [AGENTS.md](AGENTS.md).
 
-## Licencia
+## Seguridad
 
+Para reportar una vulnerabilidad, consulta [SECURITY.md](SECURITY.md). No abras una issue pública.
+
+## Licencia
 Apache License 2.0. Consulta [LICENSE](LICENSE).
 
 El código de este repositorio se distribuye bajo Apache-2.0. Las dependencias de terceros conservan sus licencias. NeoUI se consume como submódulo y también se distribuye bajo Apache-2.0 desde la versión 0.1.7.
