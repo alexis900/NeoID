@@ -3,14 +3,23 @@
 //! `TEST_DATABASE_URL=... cargo test -p neoid-api --test audit_chain -- --ignored`
 
 use neoid_audit::{AuditError, AuditService};
-use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use sqlx::{PgPool, Postgres, Transaction};
+
+async fn serialize_tests(pool: &PgPool) -> Transaction<'_, Postgres> {
+    let mut transaction = pool.begin().await.expect("test lock transaction");
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('neoid.audit.tests', 0))")
+        .execute(&mut *transaction)
+        .await
+        .expect("test lock");
+    transaction
+}
 
 async fn pool() -> PgPool {
     let url = std::env::var("TEST_DATABASE_URL")
         .expect("TEST_DATABASE_URL must point to a migrated PostgreSQL database");
     PgPoolOptions::new()
-        .max_connections(2)
+        .max_connections(4)
         .connect(&url)
         .await
         .expect("connect")
@@ -20,6 +29,7 @@ async fn pool() -> PgPool {
 #[ignore = "requires PostgreSQL"]
 async fn detects_tampering_and_restores_the_tail() {
     let pool = pool().await;
+    let _guard = serialize_tests(&pool).await;
     let audit = AuditService::new(pool.clone());
     let before = audit.verify_chain().await.expect("initial chain");
     assert_eq!(audit.backfill_chain().await.expect("idempotent"), 0);
@@ -44,7 +54,7 @@ async fn detects_tampering_and_restores_the_tail() {
 
     sqlx::query("UPDATE audit_events SET action = 'tampered' WHERE id = $1")
         .bind(id)
-        .execute(&pool)
+        .execute(&mut *connection)
         .await
         .expect("tamper");
     let error = audit
@@ -58,7 +68,7 @@ async fn detects_tampering_and_restores_the_tail() {
 
     sqlx::query("UPDATE audit_events SET action = 'test.chain.append' WHERE id = $1")
         .bind(id)
-        .execute(&pool)
+        .execute(&mut *connection)
         .await
         .expect("restore");
     let after = audit.verify_chain().await.expect("restored chain");
@@ -74,6 +84,7 @@ async fn detects_tampering_and_restores_the_tail() {
 #[ignore = "requires PostgreSQL"]
 async fn concurrent_appends_preserve_the_chain() {
     let pool = pool().await;
+    let _guard = serialize_tests(&pool).await;
     let audit = AuditService::new(pool.clone());
     let before = audit.verify_chain().await.expect("initial chain");
 
@@ -108,6 +119,7 @@ async fn concurrent_appends_preserve_the_chain() {
 #[ignore = "requires PostgreSQL"]
 async fn deleting_an_identity_keeps_the_chain_verifiable() {
     let pool = pool().await;
+    let _guard = serialize_tests(&pool).await;
     let audit = AuditService::new(pool.clone());
     let identity = uuid::Uuid::now_v7();
     sqlx::query(
