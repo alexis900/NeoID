@@ -12,8 +12,9 @@ use axum::http::{Request, Response, StatusCode, header};
 use data_encoding::BASE32_NOPAD;
 use http_body_util::BodyExt as _;
 use neoid_api::{AppState, router};
-use neoid_authn::hash_password;
 use neoid_authn::mfa::{TOTP_DIGITS, TOTP_PERIOD, code_at, time_step, unix_now};
+use neoid_authn::{OperatorContext, hash_password};
+use neoid_core::MasterKeyRing;
 use neoid_identity::{DiscardingMailer, EmailAddress, IdentityService, Registration};
 use serde_json::Value;
 use sqlx::PgPool;
@@ -36,6 +37,17 @@ async fn pool() -> PgPool {
 
 async fn fixture() -> (PgPool, Router, String, Uuid) {
     fixture_with_admin_mfa(false).await
+}
+
+fn app_for(pool: &PgPool, required: bool) -> Router {
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_master_key("test-master-key-for-api-mfa", "NeoID")
+        .with_admin_mfa_required(required)
+        .with_csrf(false);
+    router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))))
 }
 
 async fn fixture_with_admin_mfa(required: bool) -> (PgPool, Router, String, Uuid) {
@@ -63,16 +75,13 @@ async fn fixture_with_admin_mfa(required: bool) -> (PgPool, Router, String, Uuid
         .execute(&pool)
         .await
         .expect("credentials");
+    sqlx::query("INSERT INTO platform_admins (identity_id) VALUES ($1)")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("platform admin");
 
-    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
-        .with_master_key("test-master-key-for-api-mfa", "NeoID")
-        .with_admin_identities(vec![identity_id])
-        .with_admin_mfa_required(required)
-        .with_csrf(false);
-    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
-        [127, 0, 0, 1],
-        4000,
-    )))));
+    let app = app_for(&pool, required);
     (pool, app, email.normalized().to_owned(), identity_id)
 }
 
@@ -197,6 +206,142 @@ async fn platform_admins_must_enroll_mfa_before_using_admin_endpoints() {
     assert_eq!(
         get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
         StatusCode::OK
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn platform_admin_policy_applies_to_sessions_created_before_it() {
+    let (pool, app, email, _identity) = fixture_with_admin_mfa(false).await;
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
+
+    let strict = app_for(&pool, true);
+    assert_eq!(
+        get(&strict, "/v1/admin/users", Some(&cookie))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let session = get(&strict, "/v1/auth/session", Some(&cookie)).await;
+    assert_eq!(session.status(), StatusCode::OK);
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["mfa_enrollment_required"], true);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn revoking_platform_admin_takes_effect_without_restart() {
+    let (pool, app, email, identity_id) = fixture_with_admin_mfa(false).await;
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
+
+    sqlx::query("DELETE FROM platform_admins WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("revoke");
+
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let session = get(&app, "/v1/auth/session", Some(&cookie)).await;
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["is_admin"], false);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn reset_invalidates_admin_sessions_and_requires_enrollment() {
+    let (pool, app, email, identity_id) = fixture_with_admin_mfa(true).await;
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+
+    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&cookie), "{}").await;
+    assert_eq!(enroll.status(), StatusCode::OK);
+    let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
+    let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
+    let secret = enroll["secret"].as_str().expect("secret").to_owned();
+    let confirm = post_json(
+        &app,
+        "/v1/auth/mfa/enroll/confirm",
+        Some(&cookie),
+        &format!(
+            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            code_for(&secret, 0)
+        ),
+    )
+    .await;
+    assert_eq!(confirm.status(), StatusCode::OK);
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
+
+    let context = OperatorContext {
+        host: "test-host",
+        environment: "test",
+        reason: "regression test",
+        request_id: "00000000-0000-0000-0000-000000000001",
+    };
+    neoid_authn::reset_mfa_for_operator(
+        pool.clone(),
+        MasterKeyRing::single(1, "test-master-key-for-api-mfa"),
+        identity_id,
+        &context,
+    )
+    .await
+    .expect("reset");
+
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let fresh = cookie_of(&login);
+    let session = get(&app, "/v1/auth/session", Some(&fresh)).await;
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["mfa_enrollment_required"], true);
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&fresh)).await.status(),
+        StatusCode::FORBIDDEN
     );
 }
 
@@ -539,9 +684,11 @@ async fn required_mfa_login_only_allows_enrollment() {
     let body: Value = serde_json::from_str(&body_of(login).await).expect("json");
     assert_eq!(body["mfa_enrollment_required"], true);
 
+    // A restricted session may inspect and revoke its own sessions; only
+    // tenant and administrative resources stay blocked.
     assert_eq!(
         get(&app, "/v1/auth/sessions", Some(&cookie)).await.status(),
-        StatusCode::FORBIDDEN
+        StatusCode::OK
     );
     for path in [
         format!("/v1/organizations/{organization}/members"),
@@ -758,4 +905,87 @@ async fn administrator_can_reset_another_users_mfa() {
         .execute(&pool)
         .await
         .expect("cleanup");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn non_admin_is_unaffected_by_the_platform_admin_policy() {
+    let (pool, app, _admin_email, _admin_id) = fixture_with_admin_mfa(true).await;
+    let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
+    let email =
+        EmailAddress::parse(&format!("plain-{}@example.com", Uuid::now_v7())).expect("email");
+    let identity_id = identities
+        .register(Registration::new(email.clone()))
+        .await
+        .expect("identity");
+    sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("verify");
+    sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("activate");
+    sqlx::query("INSERT INTO password_credentials (identity_id, password_hash) VALUES ($1, $2)")
+        .bind(identity_id)
+        .bind(hash_password(PASSWORD).expect("hash"))
+        .execute(&pool)
+        .await
+        .expect("credentials");
+
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(
+            r#"{{"email":"{}","password":"{PASSWORD}"}}"#,
+            email.normalized()
+        ),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+    let session = get(&app, "/v1/auth/session", Some(&cookie)).await;
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["mfa_enrollment_required"], false);
+    assert_eq!(session["mfa_verification_required"], false);
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn bootstrap_does_not_restore_a_revoked_platform_admin() {
+    let (pool, _app, _email, identity_id) = fixture_with_admin_mfa(false).await;
+    let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
+    let other_email =
+        EmailAddress::parse(&format!("other-admin-{}@example.com", Uuid::now_v7())).expect("email");
+    let other = identities
+        .register(Registration::new(other_email))
+        .await
+        .expect("identity");
+    sqlx::query("INSERT INTO platform_admins (identity_id) VALUES ($1)")
+        .bind(other)
+        .execute(&pool)
+        .await
+        .expect("other admin");
+    sqlx::query("DELETE FROM platform_admins WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("revoke");
+
+    let admin = neoid_admin::AdminService::new(pool.clone());
+    admin
+        .ensure_admins(&[identity_id])
+        .await
+        .expect("bootstrap");
+    assert!(
+        !admin.is_platform_admin(identity_id).await.expect("status"),
+        "bootstrap must not reinsert a revoked administrator while another admin exists"
+    );
 }

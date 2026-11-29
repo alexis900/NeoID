@@ -1,6 +1,5 @@
 //! Shared axum application state.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use sqlx::PgPool;
@@ -44,7 +43,6 @@ pub struct AppState {
     identities: IdentityService,
     mailer: Arc<dyn Mailer>,
     email_settings: Option<EmailSettingsService>,
-    admins: HashSet<uuid::Uuid>,
 }
 
 impl AppState {
@@ -91,7 +89,6 @@ impl AppState {
             identities,
             mailer,
             email_settings: None,
-            admins: HashSet::new(),
         }
     }
 
@@ -268,13 +265,6 @@ impl AppState {
         &self.settings
     }
 
-    /// Registers platform administrators.
-    #[must_use]
-    pub fn with_admin_identities(mut self, identities: Vec<uuid::Uuid>) -> Self {
-        self.admins = identities.into_iter().collect();
-        self
-    }
-
     /// Whether an identity is a platform administrator.
     pub async fn is_admin(&self, identity: uuid::Uuid) -> bool {
         self.admin_status(identity).await.unwrap_or(false)
@@ -286,9 +276,6 @@ impl AppState {
         &self,
         identity: uuid::Uuid,
     ) -> Result<bool, neoid_admin::AdminError> {
-        if self.admins.contains(&identity) {
-            return Ok(true);
-        }
         self.admin.is_platform_admin(identity).await
     }
 

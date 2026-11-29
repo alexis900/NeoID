@@ -50,6 +50,17 @@ pub enum Login {
     },
 }
 
+/// What the global platform-administrator policy demands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminMfaRequirement {
+    /// Not an administrator, or an administrator with a valid second factor.
+    None,
+    /// Administrator without a confirmed factor.
+    Enrollment,
+    /// Administrator with a factor but a session below `aal = 2`.
+    Verification,
+}
+
 /// What the active tenant demands from this session's authentication level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MfaRequirement {
@@ -60,6 +71,58 @@ pub enum MfaRequirement {
     /// The tenant requires a second factor the identity has but this session
     /// has not presented.
     Verification,
+}
+
+/// Single policy decision for platform administrators.
+///
+/// It reads the small `platform_admins` policy table and the MFA factor store
+/// owned by this crate, so every endpoint that resolves a session or issues an
+/// OIDC token can use the same rule instead of reimplementing it.
+pub async fn admin_mfa_requirement(
+    pool: &PgPool,
+    identity_id: Uuid,
+    aal: i16,
+) -> Result<AdminMfaRequirement, AuthnError> {
+    let admin: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM platform_admins WHERE identity_id = $1
+         )",
+    )
+    .bind(identity_id)
+    .fetch_one(pool)
+    .await?;
+    if !admin {
+        return Ok(AdminMfaRequirement::None);
+    }
+    let active: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM identities WHERE id = $1 AND status = 'active'
+         )",
+    )
+    .bind(identity_id)
+    .fetch_one(pool)
+    .await?;
+    if !active {
+        return Err(AuthnError::Inactive);
+    }
+    let enabled: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM totp_factors
+              WHERE identity_id = $1
+                AND confirmed_at IS NOT NULL
+                AND disabled_at IS NULL
+         )",
+    )
+    .bind(identity_id)
+    .fetch_one(pool)
+    .await?;
+    Ok(if !enabled {
+        AdminMfaRequirement::Enrollment
+    } else if aal < 2 {
+        AdminMfaRequirement::Verification
+    } else {
+        AdminMfaRequirement::None
+    })
 }
 
 /// Authentication failures.
@@ -1174,6 +1237,22 @@ impl AuthnService {
     }
 }
 
+/// Traceable context supplied by the break-glass CLI.
+///
+/// The operator identity is deliberately not accepted as a free-form value: the
+/// CLI has no authenticated principal, and recording a spoofable UUID would be
+/// worse than recording `operator = "cli"`.
+pub struct OperatorContext<'a> {
+    /// Host or execution environment where the command ran.
+    pub host: &'a str,
+    /// Deployment environment (development, production, ...).
+    pub environment: &'a str,
+    /// Human-provided reason for the operation.
+    pub reason: &'a str,
+    /// Correlation id for logs and audit.
+    pub request_id: &'a str,
+}
+
 /// Break-glass MFA reset invoked from the operator CLI.
 ///
 /// This path is intentionally separate from [`AuthnService::reset_mfa`]: it has
@@ -1185,7 +1264,7 @@ pub async fn reset_mfa_for_operator(
     pool: PgPool,
     ring: MasterKeyRing,
     identity_id: Uuid,
-    request_id: Option<&str>,
+    context: &OperatorContext<'_>,
 ) -> Result<u64, AuthnError> {
     let mfa = MfaService::new(pool.clone(), ring);
     let sessions = SessionService::new(pool.clone(), SessionConfig::default());
@@ -1222,9 +1301,15 @@ pub async fn reset_mfa_for_operator(
             None,
             "admin.user.mfa.reset",
             Some(&resource),
-            request_id,
+            Some(context.request_id),
             &serde_json::json!({
                 "operator": "cli",
+                "operator_identity_id": null,
+                "host": context.host,
+                "environment": context.environment,
+                "reason": context.reason,
+                "operation_id": context.request_id,
+                "result": "completed",
                 "user_id": identity_id,
                 "mfa_was_enabled": was_enabled,
                 "revoked_sessions": revoked,

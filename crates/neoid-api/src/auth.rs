@@ -487,7 +487,14 @@ pub async fn switch_organization(
     Json(request): Json<SwitchRequest>,
 ) -> ApiResult<Response> {
     let token = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
-    let session = state.auth().session(&token).await.map_err(auth_error)?;
+    let mut session = state.auth().session(&token).await.map_err(auth_error)?;
+    match crate::tenant::enforce_admin_mfa(&state, &mut session).await? {
+        neoid_authn::AdminMfaRequirement::None => {}
+        neoid_authn::AdminMfaRequirement::Enrollment => return Err(ApiError::Forbidden),
+        neoid_authn::AdminMfaRequirement::Verification => {
+            return Err(ApiError::StepUpRequired);
+        }
+    }
     crate::tenant::ensure_enrollment_complete(&session)?;
     let request_id = headers
         .get(crate::request_id::REQUEST_ID_HEADER)

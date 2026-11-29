@@ -193,7 +193,8 @@ pub async fn step_up(
     Json(request): Json<StepUpRequest>,
 ) -> ApiResult<Response> {
     let token = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
-    let session = state.auth().session(&token).await.map_err(auth_error)?;
+    let mut session = state.auth().session(&token).await.map_err(auth_error)?;
+    let _ = crate::tenant::enforce_admin_mfa(&state, &mut session).await?;
     crate::tenant::ensure_enrollment_complete(&session)?;
     let code = non_empty(&request.code)?;
     let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());

@@ -282,6 +282,61 @@ async fn switching_into_an_mfa_tenant_returns_a_restricted_session() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn platform_admin_switch_requires_mfa_even_for_a_plain_tenant() {
+    let (pool, app, email, identity_id) = fixture().await;
+    let first = create_organization(&pool, false).await;
+    let second = create_organization(&pool, false).await;
+    join(&pool, first, identity_id).await;
+    join(&pool, second, identity_id).await;
+    sqlx::query("INSERT INTO platform_admins (identity_id) VALUES ($1)")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("admin");
+    let cookie = login_cookie(&app, &email).await;
+
+    let denied = post(
+        &app,
+        "/v1/auth/organization",
+        Some(&cookie),
+        &format!(r#"{{"organization_id":"{second}"}}"#),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+    let (secret, _) = enroll_from_another_session(&app, &email).await;
+    let step_up = post(
+        &app,
+        "/v1/auth/organization",
+        Some(&cookie),
+        &format!(r#"{{"organization_id":"{second}"}}"#),
+    )
+    .await;
+    assert_eq!(step_up.status(), StatusCode::FORBIDDEN);
+    let body: Value = serde_json::from_str(&body_of(step_up).await).expect("problem");
+    assert_eq!(body["type"], "urn:neoid:step-up-required");
+
+    let elevated = post(
+        &app,
+        "/v1/auth/step-up",
+        Some(&cookie),
+        &format!(r#"{{"code":"{}"}}"#, code_for(&secret, 1)),
+    )
+    .await;
+    assert_eq!(elevated.status(), StatusCode::NO_CONTENT);
+    let elevated = cookie_of(&elevated);
+    let allowed = post(
+        &app,
+        "/v1/auth/organization",
+        Some(&elevated),
+        &format!(r#"{{"organization_id":"{second}"}}"#),
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn switching_with_factor_and_aal1_requires_step_up() {
     let (pool, app, email, identity_id) = fixture().await;
     let plain = create_organization(&pool, false).await;

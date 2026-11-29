@@ -8,8 +8,8 @@ use std::time::Duration;
 use data_encoding::BASE32_NOPAD;
 use neoid_authn::mfa::{TOTP_DIGITS, TOTP_PERIOD, code_at, time_step, unix_now};
 use neoid_authn::{
-    AuthnError, AuthnService, Login, MfaError, MfaService, SessionConfig, SessionContext,
-    ThrottleConfig, hash_password,
+    AuthnError, AuthnService, Login, MfaError, MfaService, OperatorContext, SessionConfig,
+    SessionContext, ThrottleConfig, hash_password,
 };
 use neoid_core::MasterKeyRing;
 use neoid_identity::{DiscardingMailer, EmailAddress, IdentityService, Registration};
@@ -769,11 +769,17 @@ async fn operator_cli_reset_disables_mfa_and_audits_without_actor() {
     let (_, secret, _) = enroll(&fixture).await;
     let token = session_after_enrollment(&fixture, &secret).await;
 
+    let context = OperatorContext {
+        host: "test-host",
+        environment: "test",
+        reason: "regression test",
+        request_id: "00000000-0000-0000-0000-000000000002",
+    };
     let revoked = neoid_authn::reset_mfa_for_operator(
         fixture.pool.clone(),
         MasterKeyRing::single(1, "test-master-key-for-mfa-tests"),
         fixture.identity_id,
-        None,
+        &context,
     )
     .await
     .expect("operator reset");
@@ -797,6 +803,12 @@ async fn operator_cli_reset_disables_mfa_and_audits_without_actor() {
               WHERE action = 'admin.user.mfa.reset'
                 AND actor_identity_id IS NULL
                 AND metadata->>'operator' = 'cli'
+                AND metadata->>'operator_identity_id' IS NULL
+                AND metadata->>'host' = 'test-host'
+                AND metadata->>'environment' = 'test'
+                AND metadata->>'reason' = 'regression test'
+                AND metadata->>'operation_id' = '00000000-0000-0000-0000-000000000002'
+                AND metadata->>'result' = 'completed'
                 AND metadata->>'user_id' = $1
          )",
     )
@@ -811,11 +823,17 @@ async fn operator_cli_reset_disables_mfa_and_audits_without_actor() {
 #[ignore = "requires PostgreSQL"]
 async fn operator_cli_reset_rejects_an_unknown_identity() {
     let fixture = fixture().await;
+    let context = OperatorContext {
+        host: "test-host",
+        environment: "test",
+        reason: "regression test",
+        request_id: "00000000-0000-0000-0000-000000000003",
+    };
     let result = neoid_authn::reset_mfa_for_operator(
         fixture.pool.clone(),
         MasterKeyRing::single(1, "test-master-key-for-mfa-tests"),
         Uuid::now_v7(),
-        None,
+        &context,
     )
     .await;
     assert!(matches!(result, Err(AuthnError::NotFound)));

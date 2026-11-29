@@ -250,7 +250,6 @@ async fn serve() -> Result<()> {
         .with_trusted_proxies(config.security.trusted_proxies.clone())
         .with_issuer_origin(config.issuer.origin().ascii_serialization())
         .with_key_ring(ring.clone(), "NeoID")
-        .with_admin_identities(config.admin.identity_ids.clone())
         .with_oidc_configured(config.issuer.as_ref(), ring)
         .await
         .context("cannot initialize the OIDC signing key")?;
@@ -260,15 +259,6 @@ async fn serve() -> Result<()> {
         .ensure_admins(&config.admin.identity_ids)
         .await
         .context("cannot persist platform administrators")?;
-    let mut administrators = config.admin.identity_ids.clone();
-    administrators.extend(
-        state
-            .admin()
-            .list_admins()
-            .await
-            .context("cannot load platform administrators")?,
-    );
-    let state = state.with_admin_identities(administrators);
     let app = router(state);
 
     let listener = tokio::net::TcpListener::bind(config.listen)
@@ -314,17 +304,63 @@ async fn admin_command() -> Result<()> {
                 .context("admin reset-mfa requires an identity UUID")?;
             let identity_id =
                 sqlx::types::Uuid::parse_str(&value).context("the identity UUID is invalid")?;
+            let mut reason = "operator break-glass".to_owned();
+            let mut request_id = sqlx::types::Uuid::now_v7().to_string();
+            let mut args = std::env::args().skip(4);
+            while let Some(argument) = args.next() {
+                match argument.as_str() {
+                    "--reason" => {
+                        reason = args.next().context("--reason requires a value")?;
+                    }
+                    "--request-id" => {
+                        let value = args.next().context("--request-id requires a UUID")?;
+                        sqlx::types::Uuid::parse_str(&value)
+                            .context("--request-id must be a UUID")?;
+                        request_id = value;
+                    }
+                    other => anyhow::bail!(
+                        "unknown argument {other:?}; expected --reason or --request-id"
+                    ),
+                }
+            }
+            let reason = reason.trim();
+            if reason.is_empty() || reason.chars().count() > 500 {
+                anyhow::bail!("--reason must contain between 1 and 500 characters");
+            }
             let config = load_config()?;
+            let environment = format!("{:?}", config.environment);
+            let host = operator_host();
             let pool = db::connect(&config).await?;
             let ring = config.security.key_ring();
-            let revoked = neoid_authn::reset_mfa_for_operator(pool, ring, identity_id, None)
+            let context = neoid_authn::OperatorContext {
+                host: &host,
+                environment: &environment,
+                reason,
+                request_id: &request_id,
+            };
+            let revoked = neoid_authn::reset_mfa_for_operator(pool, ring, identity_id, &context)
                 .await
                 .context("cannot reset MFA for the identity")?;
-            println!("mfa reset for {identity_id}; revoked sessions: {revoked}");
+            println!(
+                "mfa reset for {identity_id}; revoked sessions: {revoked}; operation: {request_id}"
+            );
             Ok(())
         }
         other => anyhow::bail!("unknown admin action {other:?}; expected reset-mfa"),
     }
+}
+
+fn operator_host() -> String {
+    std::env::var("HOSTNAME")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            std::fs::read_to_string("/etc/hostname")
+                .ok()
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_else(|| "unknown".to_owned())
 }
 
 async fn keys_command() -> Result<()> {

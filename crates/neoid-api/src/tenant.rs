@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use axum::extract::{FromRequestParts, Path};
 use axum::http::request::Parts;
-use neoid_authn::{MfaRequirement, SessionContext};
+use neoid_authn::{AdminMfaRequirement, MfaRequirement, SessionContext};
 use uuid::Uuid;
 
 use crate::error::ApiError;
@@ -66,7 +66,7 @@ async fn session_from_parts(
         .session(&token)
         .await
         .map_err(crate::auth::auth_error)?;
-    enforce_admin_mfa(state, &mut session).await?;
+    let _ = enforce_admin_mfa(state, &mut session).await?;
     ensure_enrollment(parts.uri.path(), &session)?;
     Ok(session)
 }
@@ -80,30 +80,28 @@ async fn session_from_parts(
 pub(crate) async fn enforce_admin_mfa(
     state: &AppState,
     session: &mut SessionContext,
-) -> Result<(), ApiError> {
+) -> Result<AdminMfaRequirement, ApiError> {
     if !state.admin_mfa_required() {
-        return Ok(());
+        return Ok(AdminMfaRequirement::None);
     }
-    let admin = state
-        .admin_status(session.identity_id)
-        .await
-        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
-    if !admin {
-        return Ok(());
+    let requirement =
+        neoid_authn::admin_mfa_requirement(state.pool(), session.identity_id, session.aal)
+            .await
+            .map_err(crate::auth::auth_error)?;
+    match requirement {
+        AdminMfaRequirement::None => {}
+        AdminMfaRequirement::Enrollment => {
+            session.mfa_enrollment_required = true;
+            session.mfa_verification_required = false;
+        }
+        AdminMfaRequirement::Verification => {
+            // The factor exists now; a stale enrollment flag must not hide the
+            // step-up path.
+            session.mfa_enrollment_required = false;
+            session.mfa_verification_required = true;
+        }
     }
-    let enabled = state
-        .auth()
-        .mfa_status(session.identity_id)
-        .await
-        .map_err(crate::auth::auth_error)?
-        .enabled;
-    if !enabled {
-        session.mfa_enrollment_required = true;
-        session.mfa_verification_required = false;
-    } else if session.aal < 2 {
-        session.mfa_verification_required = true;
-    }
-    Ok(())
+    Ok(requirement)
 }
 
 /// Single decision point for the MFA restrictions.
@@ -170,7 +168,8 @@ fn enrollment_path(path: &str) -> bool {
             | "/v1/auth/mfa"
             | "/v1/auth/mfa/enroll"
             | "/v1/auth/mfa/enroll/confirm"
-    )
+    ) || path == "/v1/auth/sessions"
+        || path.starts_with("/v1/auth/sessions/")
 }
 
 /// Paths that a session with a pending step-up may still use. Tenant switching

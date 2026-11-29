@@ -109,7 +109,7 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `admin.user.update` | allowed | admin | — | identidad | high |
 | `admin.user.delete` | allowed | admin | — | identidad | critical |
 | `admin.membership.move` | allowed | admin | origen/destino | identidad | critical |
-| `admin.user.mfa.reset` | allowed | admin / cli | — | id de usuario; metadata `user_id`, `mfa_was_enabled`, `revoked_sessions`; `operator=cli` cuando no hay actor autenticado | critical |
+| `admin.user.mfa.reset` | allowed | admin / cli | — | id de usuario; metadata `user_id`, `mfa_was_enabled`, `revoked_sessions`; en CLI `operator=cli`, `operator_identity_id=null`, `host`, `environment`, `reason`, `operation_id`, `result` | critical |
 | `admin.email.update` | allowed | admin | — | configuración SMTP | high |
 
 ## Reglas de emisión

@@ -12,7 +12,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Migración `0022_master_key_versions.sql` con `key_version` en `signing_keys`, `totp_factors` y `email_settings`, y restricciones de integridad de los pares ciphertext/nonce.
 - Migración `0023_crypto_format_versions.sql` con `crypto_version`, formato v2 con HKDF-SHA-256 y AAD ligado a fila, y sesiones de inscripción obligatoria de MFA.
 - La política `mfa_required` de una organización obliga a inscribir un factor; la sesión intermedia solo permite inscripción, sesión y logout.
-- MFA obligatorio para `platform_admin`: sin factor la sesión solo permite inscripción/logout; con factor y `aal=1`, step-up. Break-glass `neoid-server admin reset-mfa <identity-id>` auditado.
+- MFA obligatorio para `platform_admin`: sin factor la sesión solo permite inscripción/logout; con factor y `aal=1`, step-up. La puerta se aplica a OIDC (authorize, canje, refresh y UserInfo), cambio de organización y guard de permisos. Break-glass `neoid-server admin reset-mfa <identity-id> --reason ...` auditado con host, entorno, motivo, `operation_id` y resultado.
 - `cleanup` purga factores TOTP desactivados y claves de firma retiradas con más de 30 días.
 - Endpoint `POST /v1/auth/mfa/recovery-codes` para regenerar los códigos de recuperación con un step-up fresco; el step-up se consume en la misma transacción y los códigos anteriores dejan de valer.
 - La política `mfa_required` se evalúa contra la organización de cada operación de tenant y contra la organización indicada en OIDC, no solo al iniciar sesión.
@@ -26,6 +26,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - `keys reencrypt` recifra los tres almacenes cifrados y es idempotente y reanudable; `keys verify` es la puerta para retirar la clave anterior.
 - `NEOID_MASTER_KEY_NEW[_FILE]` se elimina: la rotación usa `NEOID_MASTER_KEY`, `NEOID_MASTER_KEY_VERSION` y `NEOID_MASTER_KEY_PREVIOUS` en la misma configuración que el servidor.
 - La documentación de rotación (ADR-0017, ADR-0018, controles, despliegue y perfil OIDC) refleja el alcance real y el runbook.
+- `NEOID_ADMIN_IDENTITIES` solo siembra `platform_admins` cuando la tabla está vacía; después la tabla es la fuente de verdad y la revocación por API es efectiva sin reiniciar.
+- Las familias de refresh persisten `auth_time`, `amr` y `aal`; el refresh usa la evidencia actual de la sesión y revoca familia y sesión si la política de admin deja de cumplirse.
+- Las sesiones restringidas por MFA pueden listar y revocar sus propias sesiones; el resto de recursos sigue bloqueado.
 
 ### Fixed
 

@@ -291,8 +291,20 @@ impl AdminService {
         )
     }
 
-    /// Persists environment-configured administrators so they survive restarts.
+    /// Seeds environment-configured administrators on the first bootstrap.
+    ///
+    /// `platform_admins` is the source of truth once it has any row. The
+    /// environment variable is not re-applied on every restart, so a runtime
+    /// revocation via [`Self::set_admin`] is not silently undone. Removing
+    /// every administrator is the documented break-glass path that allows the
+    /// seed to run again.
     pub async fn ensure_admins(&self, identities: &[Uuid]) -> Result<(), AdminError> {
+        let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_admins")
+            .fetch_one(&self.pool)
+            .await?;
+        if existing > 0 {
+            return Ok(());
+        }
         for identity in identities {
             sqlx::query(
                 "INSERT INTO platform_admins (identity_id)

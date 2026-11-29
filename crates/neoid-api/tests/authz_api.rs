@@ -120,9 +120,15 @@ async fn fixture() -> Fixture {
     let member_membership = membership(&pool, org, member_id).await;
     grant(&pool, org, owner_membership, "owner").await;
     grant(&pool, org, member_membership, "member").await;
+    for identity in [owner_id, member_id] {
+        sqlx::query("INSERT INTO platform_admins (identity_id) VALUES ($1)")
+            .bind(identity)
+            .execute(&pool)
+            .await
+            .expect("platform admin");
+    }
 
     let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
-        .with_admin_identities(vec![owner_id, member_id])
         .with_admin_mfa_required(false)
         .with_csrf(false);
     let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((

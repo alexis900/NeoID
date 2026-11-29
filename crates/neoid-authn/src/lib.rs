@@ -11,7 +11,10 @@ pub use mfa::{
     reencrypt_totp_secrets_for_identity, verify_totp_secrets, verify_totp_secrets_for_identity,
 };
 pub use password::{PasswordPolicy, hash as hash_password};
-pub use service::{AuthnError, AuthnService, Login, MfaRequirement, reset_mfa_for_operator};
+pub use service::{
+    AdminMfaRequirement, AuthnError, AuthnService, Login, MfaRequirement, OperatorContext,
+    admin_mfa_requirement, reset_mfa_for_operator,
+};
 pub use session::{
     SessionConfig, SessionContext, SessionError, SessionInfo, SessionLimits, SessionService,
     SessionToken,

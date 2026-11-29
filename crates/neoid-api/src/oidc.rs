@@ -176,9 +176,12 @@ pub async fn authorize(
     let Some(token) = session_token(&headers, state.cookie_secure()) else {
         return login_redirect(&uri);
     };
-    let Ok(session) = state.auth().session(&token).await else {
+    let Ok(mut session) = state.auth().session(&token).await else {
         return login_redirect(&uri);
     };
+    if let Err(error) = crate::tenant::enforce_admin_mfa(&state, &mut session).await {
+        return error.into_response();
+    }
     if crate::tenant::ensure_enrollment(uri.path(), &session).is_err() {
         return ApiError::Forbidden.into_response();
     }

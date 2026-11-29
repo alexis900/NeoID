@@ -185,9 +185,12 @@ pub(crate) async fn authorize(
     let Some(token) = session_token(request.headers(), state.cookie_secure()) else {
         return ApiError::Unauthorized.into_response();
     };
-    let Ok(session) = state.auth().session(&token).await else {
+    let Ok(mut session) = state.auth().session(&token).await else {
         return ApiError::Unauthorized.into_response();
     };
+    if let Err(error) = crate::tenant::enforce_admin_mfa(&state, &mut session).await {
+        return error.into_response();
+    }
     if let Err(error) = crate::tenant::ensure_enrollment(request.uri().path(), &session) {
         return error.into_response();
     }
