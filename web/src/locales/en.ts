@@ -179,6 +179,17 @@ export const en: Record<string, string> = {
   'Verificar': 'Verify',
   'Introduce el código de tu aplicación autenticadora.':
     'Enter the code from your authenticator app.',
+  'Tu organización exige un segundo factor. Configúralo para continuar.':
+    'Your organization requires a second factor. Set it up to continue.',
+  'Configurar segundo factor': 'Set up second factor',
+  'Segundo factor obligatorio': 'Second factor required',
+  'Restablecer segundo factor': 'Reset second factor',
+  'Segundo factor restablecido': 'Second factor reset',
+  'No se pudo restablecer el segundo factor': 'Could not reset the second factor',
+  'Código de 6 dígitos.': '6-digit code.',
+  'Código QR para configurar el segundo factor': 'QR code to set up the second factor',
+  'No se pudo iniciar la inscripción. Inténtalo de nuevo.':
+    'Could not start enrollment. Try again.',
   'El código no es válido o ha caducado.': 'The code is invalid or has expired.',
   'Verificación en dos pasos': 'Two-step verification',
   'Cargando verificación': 'Loading two-step verification',

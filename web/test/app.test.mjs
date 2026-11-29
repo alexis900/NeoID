@@ -99,6 +99,19 @@ describe('login', () => {
     assert.match(html, /Contraseña/);
     assert.match(html, /He olvidado mi contraseña/);
   });
+
+  it('renders the organization-required MFA enrollment state', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(LoginScreen, {
+        client: mockClient,
+        branding: { productName: 'NeoID', logoUrl: null },
+        enrollmentRequired: true,
+        onAuthenticated() {},
+      }),
+    );
+    assert.match(html, /Segundo factor obligatorio/);
+    assert.match(html, /Configurar segundo factor/);
+  });
 });
 
 describe('mfa settings', () => {

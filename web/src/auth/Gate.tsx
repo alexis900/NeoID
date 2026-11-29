@@ -148,6 +148,19 @@ export function Gate({
       />
     );
   }
+  if (session.mfaEnrollmentRequired) {
+    return (
+      <LoginScreen
+        client={client}
+        branding={branding}
+        enrollmentRequired
+        onTheme={onTheme}
+        onAuthenticated={() => {
+          client.currentSession().then(setSession).catch(() => setSession(null));
+        }}
+      />
+    );
+  }
   if (inviteToken) {
     return <InvitationAccept client={client} token={inviteToken} />;
   }

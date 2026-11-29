@@ -183,6 +183,12 @@ export const httpClient: ApiClient = {
     const response = await request(`/v1/admin/users/${userId}`, { method: 'DELETE' });
     if (!response.ok) throw new Error('No se pudo eliminar');
   },
+  async resetUserMfa(userId) {
+    const response = await request(`/v1/admin/users/${userId}/mfa`, {
+      method: 'DELETE',
+    });
+    if (!response.ok) throw new Error('No se pudo restablecer el segundo factor');
+  },
   async moveUser(userId, fromOrganizationId, toOrganizationId) {
     const response = await request(`/v1/admin/users/${userId}/move`, {
       method: 'POST',
@@ -259,6 +265,7 @@ export const httpClient: ApiClient = {
       amr: string[];
       aal: number;
       step_up_fresh: boolean;
+      mfa_enrollment_required: boolean;
     };
     return {
       identityId: body.identity_id,
@@ -272,6 +279,7 @@ export const httpClient: ApiClient = {
       amr: body.amr,
       aal: body.aal,
       stepUpFresh: body.step_up_fresh,
+      mfaEnrollmentRequired: body.mfa_enrollment_required,
     } satisfies AuthSession;
   },
   async login(email, password) {
@@ -281,12 +289,17 @@ export const httpClient: ApiClient = {
     });
     if (response.status === 204) return { mfaRequired: false } satisfies LoginResult;
     if (response.ok) {
-      const body = (await response.json()) as { mfa_required: boolean; challenge?: string };
+      const body = (await response.json()) as {
+        mfa_required: boolean;
+        mfa_enrollment_required?: boolean;
+        challenge?: string;
+      };
       if (body.mfa_required && !body.challenge) {
         throw new Error('Respuesta de autenticación incompleta');
       }
       return {
         mfaRequired: body.mfa_required,
+        mfaEnrollmentRequired: body.mfa_enrollment_required ?? false,
         challenge: body.challenge,
       } satisfies LoginResult;
     }
