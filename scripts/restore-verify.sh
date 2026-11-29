@@ -15,8 +15,39 @@ fi
 
 dump="${1:-}"
 if [[ -z "$dump" || ! -s "$dump" ]]; then
-    echo "usage: NEOID_RESTORE_ALLOW=1 $0 <dump>" >&2
+    echo "usage: NEOID_RESTORE_ALLOW=1 $0 <dump|dump.age>" >&2
     exit 2
+fi
+if [[ ! -s "$dump.sha256" ]]; then
+    echo "missing checksum: $dump.sha256" >&2
+    exit 2
+fi
+expected="$(awk '{print $1}' "$dump.sha256")"
+actual="$(sha256sum "$dump" | awk '{print $1}')"
+if [[ "$expected" != "$actual" ]]; then
+    echo "checksum mismatch for $dump" >&2
+    exit 2
+fi
+
+plain="$dump"
+cleanup() {
+    rm -f "${plain_tmp:-}"
+    rm -f "${url_file:-}"
+}
+trap cleanup EXIT
+if [[ "$dump" == *.age ]]; then
+    if ! command -v age >/dev/null 2>&1; then
+        echo "age is required to restore an encrypted backup" >&2
+        exit 2
+    fi
+    identity="${BACKUP_AGE_IDENTITY:-$HOME/.config/age/keys.txt}"
+    if [[ ! -s "$identity" ]]; then
+        echo "missing age identity: set BACKUP_AGE_IDENTITY" >&2
+        exit 2
+    fi
+    plain_tmp="$(mktemp)"
+    age -d -i "$identity" -o "$plain_tmp" "$dump"
+    plain="$plain_tmp"
 fi
 
 scratch="neoid_restore_check"
@@ -27,7 +58,7 @@ docker compose exec -T db psql -U neoid_bootstrap -d postgres \
 docker compose exec -T db createdb -U neoid_bootstrap "$scratch"
 
 echo "restoring $dump"
-docker compose exec -T db pg_restore -U neoid_bootstrap -d "$scratch" --no-owner <"$dump"
+docker compose exec -T db pg_restore -U neoid_bootstrap -d "$scratch" --no-owner <"$plain"
 
 echo "row counts"
 docker compose exec -T db psql -U neoid_bootstrap -d "$scratch" -c \
@@ -37,8 +68,14 @@ docker compose exec -T db psql -U neoid_bootstrap -d "$scratch" -c \
 
 if [[ "${NEOID_RESTORE_VERIFY:-0}" == "1" ]]; then
     echo "verifying encrypted rows with the current master key"
-    scratch_url="postgres://neoid_app:$(cat deploy/secrets/app_password)@db:5432/$scratch?sslmode=verify-full&sslrootcert=/certs/ca.crt"
-    docker compose run --rm -e NEOID_DATABASE_URL="$scratch_url" migrate keys verify
+    url_file="$(mktemp)"
+    chmod 600 "$url_file"
+    printf 'postgres://neoid_app:%s@db:5432/%s?sslmode=verify-full&sslrootcert=/certs/ca.crt' \
+        "$(cat deploy/secrets/app_password)" "$scratch" >"$url_file"
+    docker compose run --rm -T \
+        -v "$url_file:/run/neoid-db-url:ro" \
+        -e NEOID_DATABASE_URL_FILE=/run/neoid-db-url \
+        migrate keys verify
 fi
 
 echo "dropping $scratch"
