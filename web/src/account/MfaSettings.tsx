@@ -9,6 +9,7 @@ import {
   useToast,
 } from '@neoui/react';
 import { useI18n } from '../i18n.js';
+import { RecoveryCodesPanel } from '../RecoveryCodes.js';
 import type { ApiClient, MfaEnrollment, MfaStatus } from '../api/types.js';
 
 /** TOTP status, enrollment, recovery codes and disablement. */
@@ -29,6 +30,8 @@ export function MfaSettings({
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [disablePassword, setDisablePassword] = useState('');
   const [verificationCode, setVerificationCode] = useState('');
+  const [regenerateOpen, setRegenerateOpen] = useState(false);
+  const [regenerateCode, setRegenerateCode] = useState('');
   const [pending, setPending] = useState(false);
 
   async function startEnrollment() {
@@ -49,13 +52,24 @@ export function MfaSettings({
     setError(null);
     try {
       const codes = await client.confirmMfaEnrollment(enrollment.factorId, enrollCode.trim());
-      setRecoveryCodes(codes);
       setEnrollment(null);
       setEnrollCode('');
-      onStatusChange(await client.mfaStatus());
+      if (codes.length === 0 || codes.some((code) => code.trim() === '')) {
+        setError(
+          t('La activación se completó, pero no se pudieron mostrar los códigos de recuperación.'),
+        );
+      } else {
+        setRecoveryCodes(codes);
+      }
+      try {
+        onStatusChange(await client.mfaStatus());
+      } catch {
+        // The factor is already active; a status refresh failure must not hide
+        // the one-time recovery codes.
+      }
       notify({ title: t('Verificación en dos pasos activada'), tone: 'success' });
     } catch {
-      setError(t('El código no es válido. Inténtalo de nuevo.'));
+      setError(t('Código no válido. Revisa el código de tu aplicación autenticadora.'));
     } finally {
       setPending(false);
     }
@@ -78,13 +92,31 @@ export function MfaSettings({
     }
   }
 
-  async function copyRecoveryCodes() {
-    if (!recoveryCodes) return;
+  async function regenerateRecoveryCodes() {
+    setPending(true);
+    setError(null);
     try {
-      await navigator.clipboard.writeText(recoveryCodes.join('\n'));
-      notify({ title: t('Códigos copiados'), tone: 'success' });
+      await client.stepUp(regenerateCode.trim());
+      const codes = await client.regenerateRecoveryCodes();
+      setRegenerateOpen(false);
+      setRegenerateCode('');
+      if (codes.length === 0 || codes.some((code) => code.trim() === '')) {
+        setError(t('La activación se completó, pero no se pudieron mostrar los códigos de recuperación.'));
+      } else {
+        setRecoveryCodes(codes);
+      }
+      try {
+        onStatusChange(await client.mfaStatus());
+      } catch {
+        // Keep the one-time codes visible even if the status refresh fails.
+      }
+      notify({ title: t('Códigos regenerados'), tone: 'success' });
     } catch {
-      notify({ title: t('No se pudieron copiar los códigos'), tone: 'error' });
+      setError(
+        t('No se pudieron regenerar los códigos. Revisa el código e inténtalo de nuevo.'),
+      );
+    } finally {
+      setPending(false);
     }
   }
 
@@ -127,6 +159,16 @@ export function MfaSettings({
               onChange={(event) => setDisablePassword(event.currentTarget.value)}
             />
             <Button
+              variant="secondary"
+              onClick={() => {
+                setRegenerateCode('');
+                setError(null);
+                setRegenerateOpen(true);
+              }}
+            >
+              {t('Regenerar códigos de recuperación')}
+            </Button>
+            <Button
               variant="danger"
               loading={pending}
               loadingLabel={t('Desactivando')}
@@ -144,6 +186,13 @@ export function MfaSettings({
               {t('Activar verificación en dos pasos')}
             </Button>
           </Stack>
+        ) : null}
+        {recoveryCodes ? (
+          <RecoveryCodesPanel
+            codes={recoveryCodes}
+            confirmLabel={t('He guardado los códigos')}
+            onConfirm={() => setRecoveryCodes(null)}
+          />
         ) : null}
       </Stack>
 
@@ -194,34 +243,41 @@ export function MfaSettings({
       </Dialog>
 
       <Dialog
-        open={recoveryCodes !== null}
-        title={t('Códigos de recuperación')}
+        open={regenerateOpen}
+        title={t('Regenerar códigos de recuperación')}
         closeLabel={t('Cerrar')}
-        onClose={() => setRecoveryCodes(null)}
+        onClose={() => setRegenerateOpen(false)}
         footer={
           <>
-            <Button variant="secondary" onClick={copyRecoveryCodes}>
-              {t('Copiar')}
+            <Button variant="secondary" onClick={() => setRegenerateOpen(false)}>
+              {t('Cancelar')}
             </Button>
-            <Button onClick={() => setRecoveryCodes(null)}>
-              {t('He guardado los códigos')}
+            <Button loading={pending} loadingLabel={t('Verificando')} onClick={regenerateRecoveryCodes}>
+              {t('Regenerar')}
             </Button>
           </>
         }
       >
         <Stack gap={3}>
           <Alert tone="warning" title={t('Guárdalos ahora')}>
-            {t('No se volverán a mostrar. Cada código sirve una sola vez.')}
+            {t('Se invalidarán los códigos anteriores.')}
           </Alert>
-          <ul>
-            {recoveryCodes?.map((code) => (
-              <li key={code}>
-                <code>{code}</code>
-              </li>
-            ))}
-          </ul>
+          {error ? (
+            <Alert tone="error" title={t('Error')}>
+              {error}
+            </Alert>
+          ) : null}
+          <TextField
+            label={t('Código de verificación')}
+            hint={t('Código actual o uno de tus códigos de recuperación.')}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            value={regenerateCode}
+            onChange={(event) => setRegenerateCode(event.currentTarget.value)}
+          />
         </Stack>
       </Dialog>
+
     </>
   );
 }

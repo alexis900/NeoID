@@ -3,7 +3,8 @@ import { Alert, Button, IconButton, Stack, TextField } from '@neoui/react';
 import { Brand } from '../Brand.js';
 import { useI18n } from '../i18n.js';
 import { MoonIcon, SunIcon } from '../icons.js';
-import type { ApiClient, Branding } from '../api/types.js';
+import { RecoveryCodesPanel } from '../RecoveryCodes.js';
+import type { ApiClient, Branding, MfaEnrollment } from '../api/types.js';
 
 export function LoginScreen({
   client,
@@ -11,12 +12,14 @@ export function LoginScreen({
   onAuthenticated,
   onTheme,
   initialResetToken,
+  enrollmentRequired: initialEnrollmentRequired = false,
 }: {
   client: ApiClient;
   branding: Branding;
   onAuthenticated: () => void;
   onTheme: (theme: 'light' | 'dark' | 'system') => void;
   initialResetToken?: string | null;
+  enrollmentRequired?: boolean;
 }) {
   const { t } = useI18n();
   const [mode, setMode] = useState<'login' | 'reset'>(
@@ -27,6 +30,13 @@ export function LoginScreen({
   const [token, setToken] = useState(initialResetToken ?? '');
   const [challenge, setChallenge] = useState<string | null>(null);
   const [mfaCode, setMfaCode] = useState('');
+  const [enrollmentRequired, setEnrollmentRequired] = useState(
+    initialEnrollmentRequired,
+  );
+  const [enrollment, setEnrollment] = useState<MfaEnrollment | null>(null);
+  const [enrollCode, setEnrollCode] = useState('');
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [codesMissing, setCodesMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -37,12 +47,30 @@ export function LoginScreen({
     setNotice(null);
     try {
       if (mode === 'login') {
-        if (challenge) {
+        if (enrollment) {
+          const codes = await client.confirmMfaEnrollment(
+            enrollment.factorId,
+            enrollCode.trim(),
+          );
+          setEnrollment(null);
+          setEnrollCode('');
+          if (codes.length === 0 || codes.some((code) => code.trim() === '')) {
+            setCodesMissing(true);
+          } else {
+            setRecoveryCodes(codes);
+          }
+        } else if (challenge) {
           await client.verifyMfa(challenge, mfaCode.trim());
           onAuthenticated();
         } else {
           const result = await client.login(email.trim(), password);
-          if (result.mfaRequired && result.challenge) {
+          if (result.mfaEnrollmentRequired) {
+            setEnrollmentRequired(true);
+            setPassword('');
+            setNotice(
+              t('Tu organización exige un segundo factor. Configúralo para continuar.'),
+            );
+          } else if (result.mfaRequired && result.challenge) {
             setChallenge(result.challenge);
             setPassword('');
             setNotice(t('Introduce el código de tu aplicación autenticadora.'));
@@ -60,11 +88,33 @@ export function LoginScreen({
         setMode('login');
       }
     } catch {
-      setError(
-        challenge
-          ? t('El código no es válido o ha caducado.')
-          : t('No se pudo completar la operación. Revisa los datos e inténtalo de nuevo.'),
-      );
+      if (enrollment) {
+        const status = await client.mfaStatus().catch(() => null);
+        if (status?.enabled) {
+          setEnrollment(null);
+          setCodesMissing(true);
+        } else {
+          setError(t('Código no válido. Revisa el código de tu aplicación autenticadora.'));
+        }
+      } else {
+        setError(
+          challenge
+            ? t('El código no es válido o ha caducado.')
+            : t('No se pudo completar la operación. Revisa los datos e inténtalo de nuevo.'),
+        );
+      }
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function startEnrollment() {
+    setPending(true);
+    setError(null);
+    try {
+      setEnrollment(await client.enrollMfa());
+    } catch {
+      setError(t('No se pudo iniciar la inscripción. Inténtalo de nuevo.'));
     } finally {
       setPending(false);
     }
@@ -117,7 +167,60 @@ export function LoginScreen({
       {error ? <Alert tone="error" title={t('Error')}>{error}</Alert> : null}
       {notice ? <Alert tone="success" title={t('Hecho')}>{notice}</Alert> : null}
       <Stack gap={4}>
-        {challenge ? (
+        {recoveryCodes ? (
+          <RecoveryCodesPanel
+            codes={recoveryCodes}
+            confirmLabel={t('He guardado los códigos')}
+            onConfirm={() => {
+              setRecoveryCodes(null);
+              onAuthenticated();
+            }}
+          />
+        ) : codesMissing ? (
+          <>
+            <Alert tone="warning" title={t('Segundo factor obligatorio')}>
+              {t('La activación se completó, pero no se pudieron mostrar los códigos de recuperación.')}
+            </Alert>
+            <p>
+              {t('No se volverán a mostrar. Si pierdes el dispositivo, un administrador debe restablecer tu segundo factor.')}
+            </p>
+            <Button onClick={onAuthenticated}>{t('Continuar sin códigos')}</Button>
+          </>
+        ) : (
+          <>
+        {enrollmentRequired ? (
+          enrollment ? (
+            <>
+              <Alert tone="info" title={t('Segundo factor obligatorio')}>
+                {t('Escanea el código QR con tu aplicación autenticadora.')}
+              </Alert>
+              {enrollment.qrDataUri ? (
+                <img
+                  src={enrollment.qrDataUri}
+                  alt={t('Código QR para configurar el segundo factor')}
+                  width={192}
+                  height={192}
+                />
+              ) : null}
+              <p>
+                {t('O introduce este secreto:')} <code>{enrollment.secret}</code>
+              </p>
+              <TextField
+                label={t('Código de verificación')}
+                hint={t('Código de 6 dígitos.')}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                required
+                value={enrollCode}
+                onChange={(event) => setEnrollCode(event.currentTarget.value)}
+              />
+            </>
+          ) : (
+            <Alert tone="info" title={t('Segundo factor obligatorio')}>
+              {t('Tu organización exige un segundo factor. Configúralo para continuar.')}
+            </Alert>
+          )
+        ) : challenge ? (
           <TextField
             label={t('Código de verificación')}
             hint={t('Código de 6 dígitos o uno de tus códigos de recuperación.')}
@@ -153,8 +256,20 @@ export function LoginScreen({
             />
           </>
         )}
-        <Button loading={pending} loadingLabel={t('Enviando')} onClick={submit}>
-          {challenge ? t('Verificar') : mode === 'login' ? t('Entrar') : t('Continuar')}
+        <Button
+          loading={pending}
+          loadingLabel={t('Enviando')}
+          onClick={enrollmentRequired && !enrollment ? startEnrollment : submit}
+        >
+          {enrollmentRequired
+            ? enrollment
+              ? t('Verificar')
+              : t('Configurar segundo factor')
+            : challenge
+              ? t('Verificar')
+              : mode === 'login'
+                ? t('Entrar')
+                : t('Continuar')}
         </Button>
         {challenge ? (
           <Button
@@ -168,16 +283,28 @@ export function LoginScreen({
           >
             {t('Volver al inicio de sesión')}
           </Button>
+        ) : enrollmentRequired ? (
+          <Button
+            variant="tertiary"
+            onClick={async () => {
+              await client.logout();
+              onAuthenticated();
+            }}
+          >
+            {t('Cerrar sesión')}
+          </Button>
         ) : (
           <Button variant="tertiary" onClick={() => setMode(mode === 'login' ? 'reset' : 'login')}>
             {mode === 'login' ? t('He olvidado mi contraseña') : t('Volver al inicio de sesión')}
           </Button>
         )}
-        {mode === 'login' && !challenge ? (
+        {mode === 'login' && !challenge && !enrollmentRequired ? (
           <Button variant="tertiary" onClick={resendVerification}>
             {t('Reenviar verificación de correo')}
           </Button>
         ) : null}
+          </>
+        )}
       </Stack>
     </main>
   );

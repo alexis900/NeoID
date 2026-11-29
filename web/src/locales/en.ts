@@ -179,6 +179,30 @@ export const en: Record<string, string> = {
   'Verificar': 'Verify',
   'Introduce el código de tu aplicación autenticadora.':
     'Enter the code from your authenticator app.',
+  'Tu organización exige un segundo factor. Configúralo para continuar.':
+    'Your organization requires a second factor. Set it up to continue.',
+  'Configurar segundo factor': 'Set up second factor',
+  'Segundo factor obligatorio': 'Second factor required',
+  'Restablecer segundo factor': 'Reset second factor',
+  'Copiar códigos': 'Copy codes',
+  'Descargar códigos': 'Download codes',
+  'Códigos descargados': 'Codes downloaded',
+  'No se pudieron descargar los códigos': 'Could not download the codes',
+  'No se pudo copiar automáticamente. Selecciona los códigos y cópialos manualmente.':
+    'Automatic copy failed. Select the codes and copy them manually.',
+  'Código no válido. Revisa el código de tu aplicación autenticadora.':
+    'Invalid code. Check the code in your authenticator app.',
+  'La activación se completó, pero no se pudieron mostrar los códigos de recuperación.':
+    'Enrollment completed, but the recovery codes could not be shown.',
+  'No se volverán a mostrar. Si pierdes el dispositivo, un administrador debe restablecer tu segundo factor.':
+    'They will not be shown again. If you lose the device, an administrator must reset your second factor.',
+  'Continuar sin códigos': 'Continue without codes',
+  'Segundo factor restablecido': 'Second factor reset',
+  'No se pudo restablecer el segundo factor': 'Could not reset the second factor',
+  'Código de 6 dígitos.': '6-digit code.',
+  'Código QR para configurar el segundo factor': 'QR code to set up the second factor',
+  'No se pudo iniciar la inscripción. Inténtalo de nuevo.':
+    'Could not start enrollment. Try again.',
   'El código no es válido o ha caducado.': 'The code is invalid or has expired.',
   'Verificación en dos pasos': 'Two-step verification',
   'Cargando verificación': 'Loading two-step verification',
@@ -361,4 +385,13 @@ export const en: Record<string, string> = {
   'No se pudo retirar el rol': 'Could not remove the role',
   'No se pudo asignar el rol al grupo': 'Could not assign the role to the group',
   'No se pudo retirar el rol al grupo': 'Could not remove the role from the group',
+  'No se volverán a mostrar. Si los pierdes, puedes generar unos nuevos desde tu cuenta.': 'They will not be shown again. If you lose them, you can generate new ones from your account.',
+  'Verifica tu identidad': 'Verify your identity',
+  'La organización activa exige un segundo factor. Introduce el código de tu aplicación autenticadora.': 'The active organization requires a second factor. Enter the code from your authenticator app.',
+  'Regenerar códigos de recuperación': 'Regenerate recovery codes',
+  'Se invalidarán los códigos anteriores.': 'The previous codes will stop working.',
+  'No se pudieron regenerar los códigos. Revisa el código e inténtalo de nuevo.': 'Could not regenerate the codes. Check the code and try again.',
+  'Códigos regenerados': 'Codes regenerated',
+  'Regenerar': 'Regenerate',
+  'Si los pierdes, puedes generar unos nuevos desde tu cuenta.': 'If you lose them, you can generate new ones from your account.',
 };

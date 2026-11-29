@@ -14,6 +14,8 @@ let App;
 let LoginScreen;
 let MembersSection;
 let MfaSettings;
+let MfaVerificationScreen;
+let shouldContinueAfterAuth;
 let GroupsSection;
 let RolesSection;
 let ApplicationsSection;
@@ -33,6 +35,8 @@ before(async () => {
   ({ LoginScreen } = await server.ssrLoadModule('./src/auth/LoginScreen.tsx'));
   ({ MembersSection } = await server.ssrLoadModule('./src/organizations/Members.tsx'));
   ({ MfaSettings } = await server.ssrLoadModule('./src/account/MfaSettings.tsx'));
+  ({ MfaVerificationScreen } = await server.ssrLoadModule('./src/auth/MfaVerificationScreen.tsx'));
+  ({ shouldContinueAfterAuth } = await server.ssrLoadModule('./src/auth/Gate.tsx'));
   ({ GroupsSection } = await server.ssrLoadModule('./src/organizations/Groups.tsx'));
   ({ RolesSection } = await server.ssrLoadModule('./src/organizations/Roles.tsx'));
   ({ ApplicationsSection } = await server.ssrLoadModule('./src/organizations/Applications.tsx'));
@@ -99,6 +103,20 @@ describe('login', () => {
     assert.match(html, /Contraseña/);
     assert.match(html, /He olvidado mi contraseña/);
   });
+
+  it('renders the organization-required MFA enrollment state', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(LoginScreen, {
+        client: mockClient,
+        branding: { productName: 'NeoID', logoUrl: null },
+        enrollmentRequired: true,
+        onAuthenticated() {},
+      }),
+    );
+    assert.match(html, /Segundo factor obligatorio/);
+    assert.match(html, /Configurar segundo factor/);
+    assert.match(html, /Cerrar sesión/);
+  });
 });
 
 describe('mfa settings', () => {
@@ -133,7 +151,35 @@ describe('mfa settings', () => {
       ),
     );
     assert.match(enabled, /Códigos de recuperación disponibles/);
+    assert.match(enabled, /Regenerar códigos de recuperación/);
     assert.match(enabled, /Desactivar verificación en dos pasos/);
+  });
+});
+
+describe('OIDC continue redirect', () => {
+  it('waits until enrollment and verification are complete', () => {
+    const base = { mfaEnrollmentRequired: false, mfaVerificationRequired: false };
+    assert.equal(shouldContinueAfterAuth(base), true);
+    assert.equal(shouldContinueAfterAuth({ ...base, mfaEnrollmentRequired: true }), false);
+    assert.equal(shouldContinueAfterAuth({ ...base, mfaVerificationRequired: true }), false);
+    assert.equal(shouldContinueAfterAuth(null), false);
+  });
+});
+
+describe('tenant MFA verification', () => {
+  it('prompts for a second factor before entering the tenant', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(MfaVerificationScreen, {
+        client: mockClient,
+        branding: { productName: 'NeoID', logoUrl: null },
+        onVerified() {},
+        onLogout() {},
+      }),
+    );
+    assert.match(html, /Verifica tu identidad/);
+    assert.match(html, /La organización activa exige un segundo factor/);
+    assert.match(html, /Código de verificación/);
+    assert.match(html, /Cerrar sesión/);
   });
 });
 

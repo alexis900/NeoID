@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LoadingState } from '@neoui/react';
 import { LoginScreen } from './LoginScreen.js';
+import { MfaVerificationScreen } from './MfaVerificationScreen.js';
 import { VerificationScreen } from './VerificationScreen.js';
 import { InvitationAccept } from './InvitationAccept.js';
 import { ConsentScreen } from './ConsentScreen.js';
@@ -24,6 +25,20 @@ function searchParam(name: string): string | null {
 function safeContinue(value: string | null): string | null {
   if (!value || !value.startsWith('/') || value.startsWith('//')) return null;
   return value;
+}
+
+/**
+ * Whether the console may hand control back to an OIDC client. Enrollment and
+ * verification must finish first, or the browser loops back to a denied request.
+ */
+export function shouldContinueAfterAuth(
+  session: Pick<
+    AuthSession,
+    'mfaEnrollmentRequired' | 'mfaVerificationRequired'
+  > | null | undefined,
+): boolean {
+  if (!session) return false;
+  return !session.mfaEnrollmentRequired && !session.mfaVerificationRequired;
 }
 
 function clearFragment() {
@@ -66,7 +81,8 @@ export function Gate({
   const verificationStarted = useRef(false);
 
   useEffect(() => {
-    if (!session || !continueUrl || consentId || organizationRequired) return;
+    if (!continueUrl || consentId || organizationRequired) return;
+    if (!shouldContinueAfterAuth(session)) return;
     window.location.assign(continueUrl);
   }, [session, continueUrl, consentId, organizationRequired]);
 
@@ -90,6 +106,19 @@ export function Gate({
     if (!resetToken) return;
     clearFragment();
   }, [resetToken]);
+
+  function refreshSession() {
+    client
+      .currentSession()
+      .then((result) => {
+        setSession(result);
+        if (result) {
+          onTheme(result.theme);
+          onLocale(result.locale.startsWith('en') ? 'en' : 'es');
+        }
+      })
+      .catch(() => setSession(null));
+  }
 
   useEffect(() => {
     let active = true;
@@ -148,6 +177,32 @@ export function Gate({
       />
     );
   }
+  if (session.mfaEnrollmentRequired) {
+    return (
+      <LoginScreen
+        client={client}
+        branding={branding}
+        enrollmentRequired
+        onTheme={onTheme}
+        onAuthenticated={() => {
+          client.currentSession().then(setSession).catch(() => setSession(null));
+        }}
+      />
+    );
+  }
+  if (session.mfaVerificationRequired) {
+    return (
+      <MfaVerificationScreen
+        client={client}
+        branding={branding}
+        onVerified={refreshSession}
+        onLogout={async () => {
+          await client.logout();
+          setSession(null);
+        }}
+      />
+    );
+  }
   if (inviteToken) {
     return <InvitationAccept client={client} token={inviteToken} />;
   }
@@ -176,6 +231,7 @@ export function Gate({
       notifySecurityEmail={session.notifySecurityEmail}
       mfaEnabled={session.mfaEnabled}
       stepUpFresh={session.stepUpFresh}
+      onSessionChange={refreshSession}
     />
   );
 }

@@ -100,6 +100,21 @@ export function AdminUsers({
     });
   }
 
+  function resetMfa(user: AdminUser) {
+    void runStepUp(async () => {
+      try {
+        await client.resetUserMfa(user.id);
+        const list = await load();
+        setDetails((current) =>
+          current ? (list.find((item) => item.id === current.id) ?? null) : null,
+        );
+        notify({ title: t('Segundo factor restablecido'), tone: 'success' });
+      } catch {
+        notify({ title: t('No se pudo restablecer el segundo factor'), tone: 'error' });
+      }
+    });
+  }
+
   function saveProfile() {
     const current = editing;
     if (!current) return;
@@ -407,6 +422,14 @@ export function AdminUsers({
               </Button>
               <Button size="sm" variant="tertiary" onClick={() => setMoving(details)}>
                 {t('Mover')}
+              </Button>
+              <Button
+                size="sm"
+                variant="tertiary"
+                disabled={!details.mfaEnabled || details.id === currentIdentityId}
+                onClick={() => resetMfa(details)}
+              >
+                {t('Restablecer segundo factor')}
               </Button>
               <Button
                 size="sm"

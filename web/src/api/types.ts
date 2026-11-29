@@ -93,10 +93,13 @@ export type AuthSession = {
   amr: string[];
   aal: number;
   stepUpFresh: boolean;
+  mfaEnrollmentRequired: boolean;
+  mfaVerificationRequired: boolean;
 };
 
 export type LoginResult = {
   mfaRequired: boolean;
+  mfaEnrollmentRequired?: boolean;
   challenge?: string;
 };
 
@@ -174,6 +177,7 @@ export interface ApiClient {
     isAdmin: boolean;
   }): Promise<void>;
   removeUser(userId: string): Promise<void>;
+  resetUserMfa(userId: string): Promise<void>;
   moveUser(userId: string, fromOrganizationId: string, toOrganizationId: string): Promise<void>;
   getEmailSettings(): Promise<EmailSettings>;
   updateEmailSettings(settings: EmailSettings, password: string): Promise<void>;
@@ -193,6 +197,7 @@ export interface ApiClient {
   confirmMfaEnrollment(factorId: string, code: string): Promise<string[]>;
   disableMfa(password: string): Promise<void>;
   stepUp(code: string): Promise<void>;
+  regenerateRecoveryCodes(): Promise<string[]>;
   logout(): Promise<void>;
   verifyEmail(token: string): Promise<void>;
   requestEmailVerification(email: string): Promise<void>;

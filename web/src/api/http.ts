@@ -49,6 +49,23 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
+/** The server requires a fresh second factor before repeating the operation. */
+export class StepUpRequiredError extends Error {
+  constructor() {
+    super('step-up required');
+    this.name = 'StepUpRequiredError';
+  }
+}
+
+async function problemType(response: Response): Promise<string | null> {
+  try {
+    const body = (await response.clone().json()) as { type?: unknown };
+    return typeof body.type === 'string' ? body.type : null;
+  } catch {
+    return null;
+  }
+}
+
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await request(path, init);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -183,6 +200,12 @@ export const httpClient: ApiClient = {
     const response = await request(`/v1/admin/users/${userId}`, { method: 'DELETE' });
     if (!response.ok) throw new Error('No se pudo eliminar');
   },
+  async resetUserMfa(userId) {
+    const response = await request(`/v1/admin/users/${userId}/mfa`, {
+      method: 'DELETE',
+    });
+    if (!response.ok) throw new Error('No se pudo restablecer el segundo factor');
+  },
   async moveUser(userId, fromOrganizationId, toOrganizationId) {
     const response = await request(`/v1/admin/users/${userId}/move`, {
       method: 'POST',
@@ -259,6 +282,8 @@ export const httpClient: ApiClient = {
       amr: string[];
       aal: number;
       step_up_fresh: boolean;
+      mfa_enrollment_required: boolean;
+      mfa_verification_required?: boolean;
     };
     return {
       identityId: body.identity_id,
@@ -272,6 +297,8 @@ export const httpClient: ApiClient = {
       amr: body.amr,
       aal: body.aal,
       stepUpFresh: body.step_up_fresh,
+      mfaEnrollmentRequired: body.mfa_enrollment_required,
+      mfaVerificationRequired: body.mfa_verification_required ?? false,
     } satisfies AuthSession;
   },
   async login(email, password) {
@@ -281,12 +308,17 @@ export const httpClient: ApiClient = {
     });
     if (response.status === 204) return { mfaRequired: false } satisfies LoginResult;
     if (response.ok) {
-      const body = (await response.json()) as { mfa_required: boolean; challenge?: string };
+      const body = (await response.json()) as {
+        mfa_required: boolean;
+        mfa_enrollment_required?: boolean;
+        challenge?: string;
+      };
       if (body.mfa_required && !body.challenge) {
         throw new Error('Respuesta de autenticación incompleta');
       }
       return {
         mfaRequired: body.mfa_required,
+        mfaEnrollmentRequired: body.mfa_enrollment_required ?? false,
         challenge: body.challenge,
       } satisfies LoginResult;
     }
@@ -351,6 +383,17 @@ export const httpClient: ApiClient = {
     });
     if (!response.ok) throw new Error('No se pudo verificar el código');
   },
+  async regenerateRecoveryCodes() {
+    const response = await request('/v1/auth/mfa/recovery-codes', { method: 'POST' });
+    if (!response.ok) {
+      if ((await problemType(response)) === 'urn:neoid:step-up-required') {
+        throw new StepUpRequiredError();
+      }
+      throw new Error('No se pudieron regenerar los códigos');
+    }
+    const body = (await response.json()) as { recovery_codes: string[] };
+    return body.recovery_codes;
+  },
   async logout() {
     await request('/v1/auth/logout', { method: 'POST' });
   },
@@ -395,7 +438,12 @@ export const httpClient: ApiClient = {
       method: 'POST',
       body: JSON.stringify({ organization_id: organizationId }),
     });
-    if (!response.ok) throw new Error('No se pudo cambiar de organización');
+    if (!response.ok) {
+      if ((await problemType(response)) === 'urn:neoid:step-up-required') {
+        throw new StepUpRequiredError();
+      }
+      throw new Error('No se pudo cambiar de organización');
+    }
   },
   async listMembers(organizationId) {
     const body = await json<Array<Record<string, unknown>>>(

@@ -67,6 +67,9 @@ export const mockClient: ApiClient = {
   async removeUser() {
     return;
   },
+  async resetUserMfa() {
+    return;
+  },
   async moveUser() {
     return;
   },
@@ -104,10 +107,12 @@ export const mockClient: ApiClient = {
       amr: ['pwd'],
       aal: 1,
       stepUpFresh: false,
+      mfaEnrollmentRequired: false,
+      mfaVerificationRequired: false,
     };
   },
   async login() {
-    return { mfaRequired: false };
+    return { mfaRequired: false, mfaEnrollmentRequired: false };
   },
   async verifyMfa() {
     return;
@@ -136,6 +141,9 @@ export const mockClient: ApiClient = {
   },
   async stepUp() {
     return;
+  },
+  async regenerateRecoveryCodes() {
+    return Array.from({ length: 10 }, (_, index) => `DEMOCODE-${index}`);
   },
   async logout() {
     return;
