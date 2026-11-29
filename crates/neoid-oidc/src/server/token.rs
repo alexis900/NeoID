@@ -56,6 +56,7 @@ impl OidcService {
         })
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn exchange_code(
         &self,
         request: &TokenRequest,
@@ -106,7 +107,7 @@ impl OidcService {
         let identity_id: Uuid = row.try_get("identity_id")?;
         let session: Option<(i16, Vec<String>, i64)> = sqlx::query_as(
             "SELECT s.aal, s.amr,
-                    EXTRACT(EPOCH FROM COALESCE(s.step_up_at, s.created_at))::bigint
+                    EXTRACT(EPOCH FROM s.last_authenticated_at)::bigint
                FROM sessions s
                JOIN identities i ON i.id = s.identity_id
               WHERE s.id = $1
@@ -139,6 +140,35 @@ impl OidcService {
             .await;
         if matches!(result, Err(ServerError::AccessDenied)) {
             self.revoke_session(session_id, "mfa policy").await?;
+        }
+        if result.is_ok() {
+            // A revocation may have committed while the code was being
+            // exchanged. Do not hand out tokens for a session that is no
+            // longer alive; the code is already consumed.
+            let alive: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM sessions s
+                      JOIN identities i ON i.id = s.identity_id
+                     WHERE s.id = $1
+                       AND s.revoked_at IS NULL
+                       AND s.absolute_expires_at > now()
+                       AND i.status = 'active'
+                 )",
+            )
+            .bind(session_id)
+            .fetch_one(&self.pool)
+            .await?;
+            if !alive {
+                sqlx::query(
+                    "UPDATE refresh_token_families
+                        SET revoked_at = now(), revoke_reason = 'session revoked'
+                      WHERE session_id = $1 AND revoked_at IS NULL",
+                )
+                .bind(session_id)
+                .execute(&self.pool)
+                .await?;
+                return Err(ServerError::InvalidGrant);
+            }
         }
         result
     }
@@ -198,7 +228,7 @@ impl OidcService {
         }
         let session: Option<(i16, Vec<String>, i64)> = sqlx::query_as(
             "SELECT s.aal, s.amr,
-                    EXTRACT(EPOCH FROM COALESCE(s.step_up_at, s.created_at))::bigint
+                    EXTRACT(EPOCH FROM s.last_authenticated_at)::bigint
                FROM sessions s
                JOIN identities i ON i.id = s.identity_id
               WHERE s.id = $1

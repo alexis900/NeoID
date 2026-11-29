@@ -771,6 +771,7 @@ impl AuthnService {
                 SET mfa_enrollment_required = false,
                     aal = GREATEST(aal, 2),
                     step_up_at = now(),
+                    last_authenticated_at = now(),
                     amr = CASE WHEN 'totp' = ANY(amr)
                                THEN amr ELSE array_append(amr, 'totp') END
               WHERE id = $2 AND identity_id = $1 AND revoked_at IS NULL",

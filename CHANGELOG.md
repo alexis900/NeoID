@@ -12,6 +12,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Migración `0022_master_key_versions.sql` con `key_version` en `signing_keys`, `totp_factors` y `email_settings`, y restricciones de integridad de los pares ciphertext/nonce.
 - Migración `0023_crypto_format_versions.sql` con `crypto_version`, formato v2 con HKDF-SHA-256 y AAD ligado a fila, y sesiones de inscripción obligatoria de MFA.
 - Migración `0025_platform_admin_bootstrap.sql` con el marcador de siembra única de `NEOID_ADMIN_IDENTITIES`.
+- Migración `0026_session_auth_time.sql` con `last_authenticated_at`, independiente del consumo del step-up, para `auth_time` OIDC.
 - La política `mfa_required` de una organización obliga a inscribir un factor; la sesión intermedia solo permite inscripción, sesión y logout.
 - MFA obligatorio para `platform_admin`: sin factor la sesión solo permite inscripción/logout; con factor y `aal=1`, step-up. La puerta se aplica a OIDC (authorize, canje, refresh y UserInfo), cambio de organización y guard de permisos. Break-glass `neoid-server admin reset-mfa <identity-id> --reason ...` auditado con host, entorno, motivo, `operation_id` y resultado.
 - `cleanup` purga factores TOTP desactivados y claves de firma retiradas con más de 30 días.

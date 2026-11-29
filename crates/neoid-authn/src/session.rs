@@ -240,7 +240,7 @@ impl SessionService {
         let hash = token::hash(token);
         let row = sqlx::query(
             "SELECT s.id, s.identity_id, s.organization_id, s.amr, s.aal,
-                    EXTRACT(EPOCH FROM COALESCE(s.step_up_at, s.created_at))::bigint AS auth_time,
+                    EXTRACT(EPOCH FROM s.last_authenticated_at)::bigint AS auth_time,
                     s.mfa_enrollment_required,
                     (s.step_up_at IS NOT NULL
                      AND s.step_up_at > now() - make_interval(secs => $2))
@@ -303,6 +303,7 @@ impl SessionService {
         let updated = sqlx::query(
             "UPDATE sessions
                 SET step_up_at = now(),
+                    last_authenticated_at = now(),
                     aal = GREATEST(aal, 2),
                     amr = CASE WHEN $3 = ANY(amr)
                                THEN amr ELSE array_append(amr, $3) END,

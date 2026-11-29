@@ -1780,12 +1780,12 @@ async fn authorization_code_uses_session_auth_time() {
     let auth_time: i64 = sqlx::query_scalar(
         "INSERT INTO sessions
             (id, identity_id, organization_id, token_hash, amr, aal,
-             created_at, step_up_at, idle_expires_at, absolute_expires_at,
-             idle_seconds, absolute_seconds)
+             created_at, step_up_at, last_authenticated_at,
+             idle_expires_at, absolute_expires_at, idle_seconds, absolute_seconds)
          VALUES ($1, $2, $3, $4, ARRAY['pwd', 'totp'], 2,
-                 now() - interval '10 minutes', now() - interval '2 minutes',
+                 now() - interval '10 minutes', NULL, now() - interval '2 minutes',
                  now() + interval '1 hour', now() + interval '2 hours', 3600, 7200)
-         RETURNING EXTRACT(EPOCH FROM step_up_at)::bigint",
+         RETURNING EXTRACT(EPOCH FROM last_authenticated_at)::bigint",
     )
     .bind(Uuid::now_v7())
     .bind(identity_id)
