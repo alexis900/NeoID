@@ -363,6 +363,49 @@ impl MfaService {
         Ok(codes)
     }
 
+    /// Replaces the recovery codes inside a caller's transaction.
+    ///
+    /// The factor row is locked, so two concurrent regenerations serialize and
+    /// only one set is valid. The caller must have verified a fresh step-up
+    /// before calling this.
+    pub(crate) async fn regenerate_recovery_codes_in(
+        &self,
+        transaction: &mut sqlx::PgConnection,
+        identity_id: Uuid,
+    ) -> Result<Vec<String>, MfaError> {
+        let factor = sqlx::query(
+            "SELECT id FROM totp_factors
+              WHERE identity_id = $1
+                AND confirmed_at IS NOT NULL
+                AND disabled_at IS NULL
+              FOR UPDATE",
+        )
+        .bind(identity_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if factor.is_none() {
+            return Err(MfaError::NotEnabled);
+        }
+        let codes = generate_recovery_codes()?;
+        sqlx::query("DELETE FROM recovery_codes WHERE identity_id = $1")
+            .bind(identity_id)
+            .execute(&mut *transaction)
+            .await?;
+        for code in &codes {
+            let hash = code_hash(code);
+            sqlx::query(
+                "INSERT INTO recovery_codes (id, identity_id, code_hash)
+                 VALUES ($1, $2, $3)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(identity_id)
+            .bind(hash.as_slice())
+            .execute(&mut *transaction)
+            .await?;
+        }
+        Ok(codes)
+    }
+
     /// Creates a short-lived login challenge after a valid password.
     pub async fn create_challenge(
         &self,

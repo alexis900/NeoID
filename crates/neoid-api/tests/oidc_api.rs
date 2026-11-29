@@ -1004,3 +1004,101 @@ struct IdClaims {
     aud: String,
     nonce: Option<String>,
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn authorize_denies_a_password_only_session_for_an_mfa_organization() {
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let organizations = OrganizationService::new(pool.clone());
+    let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
+    let applications = ApplicationService::new(pool.clone());
+    let authz = AuthorizationService::new(pool.clone());
+
+    let organization = organizations
+        .create(NewOrganization {
+            slug: Slug::parse(&format!("mfa-org-{}", Uuid::now_v7().simple())).expect("slug"),
+            name: "Protected".to_owned(),
+            policy: OrganizationPolicy {
+                mfa_required: true,
+                ..OrganizationPolicy::default()
+            },
+        })
+        .await
+        .expect("organization");
+    let email =
+        EmailAddress::parse(&format!("oidc-mfa-{}@example.com", Uuid::now_v7())).expect("email");
+    let identity_id = identities
+        .register(Registration::new(email))
+        .await
+        .expect("identity");
+    sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("verify");
+    sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("activate");
+    let membership_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO memberships (id, organization_id, identity_id, status, joined_at)
+         VALUES ($1, $2, $3, 'active', now())",
+    )
+    .bind(membership_id)
+    .bind(organization.id)
+    .bind(identity_id)
+    .execute(&pool)
+    .await
+    .expect("membership");
+    sqlx::query(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+         SELECT $1, $2, id FROM roles WHERE organization_id = $1 AND key = 'owner'",
+    )
+    .bind(organization.id)
+    .bind(membership_id)
+    .execute(&pool)
+    .await
+    .expect("owner role");
+
+    let app_config = create_app(
+        &applications,
+        &authz,
+        organization.id,
+        identity_id,
+        membership_id,
+        "mfa",
+    )
+    .await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session(&pool, identity_id, organization.id).await;
+
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        "openid profile",
+        &organization.slug.to_string(),
+        "verifier-123456789012345678901234567890",
+    )
+    .await;
+    assert_eq!(call.response.status(), StatusCode::FORBIDDEN);
+    let _ = (&call.state, &call.nonce, app_config.permission);
+}

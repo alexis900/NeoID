@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use axum::extract::{FromRequestParts, Path};
 use axum::http::request::Parts;
-use neoid_authn::SessionContext;
+use neoid_authn::{MfaRequirement, SessionContext};
 use uuid::Uuid;
 
 use crate::error::ApiError;
@@ -25,9 +25,8 @@ impl FromRequestParts<AppState> for CurrentIdentity {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        if let Some(identity) = parts.extensions.get::<Self>().copied() {
-            return Ok(identity);
-        }
+        // Always resolve the session: an extension injected by a test or a
+        // future middleware must not bypass the enrollment gate.
         let session = CurrentSession::from_request_parts(parts, state).await?;
         Ok(Self(session.identity_id))
     }
@@ -66,19 +65,30 @@ async fn session_from_parts(
         .auth()
         .session(&token)
         .await
-        .map_err(|_| ApiError::Unauthorized)?;
+        .map_err(crate::auth::auth_error)?;
     ensure_enrollment(parts.uri.path(), &session)?;
     Ok(session)
 }
 
-/// Single decision point for the MFA enrollment restriction.
+/// Single decision point for the MFA restrictions.
 ///
-/// A password-only session created because an organization requires MFA may
-/// only finish enrollment, read its own session and log out. Every extractor
-/// and middleware that resolves a session must call this function.
+/// A session may be in one of two restricted states:
+///
+/// - `mfa_enrollment_required`: created (or moved) into a tenant that demands
+///   a second factor the identity does not have yet. Only enrollment, session
+///   inspection and logout are allowed.
+/// - `mfa_verification_required`: the active tenant demands a second factor the
+///   identity has, but this session has not presented it. Only step-up, session
+///   inspection, tenant switching and logout are allowed.
+///
+/// Every extractor and middleware that resolves a session must call this
+/// function.
 pub(crate) fn ensure_enrollment(path: &str, session: &SessionContext) -> Result<(), ApiError> {
     if session.mfa_enrollment_required && !enrollment_path(path) {
         return Err(ApiError::Forbidden);
+    }
+    if session.mfa_verification_required && !verification_path(path) {
+        return Err(ApiError::StepUpRequired);
     }
     Ok(())
 }
@@ -92,6 +102,30 @@ pub(crate) fn ensure_enrollment_complete(session: &SessionContext) -> Result<(),
     Ok(())
 }
 
+/// Enforces the MFA policy of the organization a request is operating on.
+///
+/// Tenant routes select the organization from the path, not from the session,
+/// so the session's active-organization policy is not enough. This function is
+/// called by `TenantScope` and the permission middleware, which makes every
+/// tenant operation re-evaluate the destination policy even when the session
+/// was created before the membership or the policy existed.
+pub(crate) async fn enforce_tenant_mfa(
+    state: &AppState,
+    session: &SessionContext,
+    organization_id: Uuid,
+) -> Result<(), ApiError> {
+    match state
+        .auth()
+        .tenant_mfa_requirement(session.identity_id, session.aal, organization_id)
+        .await
+        .map_err(crate::auth::auth_error)?
+    {
+        MfaRequirement::None => Ok(()),
+        MfaRequirement::Enrollment => Err(ApiError::Forbidden),
+        MfaRequirement::Verification => Err(ApiError::StepUpRequired),
+    }
+}
+
 fn enrollment_path(path: &str) -> bool {
     matches!(
         path,
@@ -103,6 +137,13 @@ fn enrollment_path(path: &str) -> bool {
     )
 }
 
+/// Paths that a session with a pending step-up may still use. Tenant switching
+/// is included so the user can leave the tenant without verifying, and it never
+/// grants access to the tenant itself.
+fn verification_path(path: &str) -> bool {
+    enrollment_path(path) || matches!(path, "/v1/auth/step-up" | "/v1/auth/organization")
+}
+
 impl FromRequestParts<AppState> for neoid_organizations::TenantScope {
     type Rejection = ApiError;
 
@@ -110,13 +151,8 @@ impl FromRequestParts<AppState> for neoid_organizations::TenantScope {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let identity = if let Some(identity) = parts.extensions.get::<CurrentIdentity>().copied() {
-            identity
-        } else {
-            let session = session_from_parts(parts, state).await?;
-            CurrentIdentity(session.identity_id)
-        };
-
+        let session = session_from_parts(parts, state).await?;
+        let identity = CurrentIdentity(session.identity_id);
         let Path(parameters) = Path::<BTreeMap<String, String>>::from_request_parts(parts, state)
             .await
             .map_err(|_| ApiError::NotFound)?;
@@ -131,14 +167,16 @@ impl FromRequestParts<AppState> for neoid_organizations::TenantScope {
             .get(REQUEST_ID_HEADER)
             .and_then(|value| value.to_str().ok());
 
-        state
+        let scope = state
             .memberships()
             .resolve_tenant(identity.0, organization_id, request_id)
             .await
             .map_err(|error| match error {
                 neoid_organizations::MembershipError::NotAMember => ApiError::NotFound,
                 other => ApiError::Internal(anyhow::Error::new(other)),
-            })
+            })?;
+        enforce_tenant_mfa(state, &session, organization_id).await?;
+        Ok(scope)
     }
 }
 
@@ -156,6 +194,14 @@ mod tests {
             aal: 1,
             step_up_fresh: false,
             mfa_enrollment_required: required,
+            mfa_verification_required: false,
+        }
+    }
+
+    fn verifying_session() -> SessionContext {
+        SessionContext {
+            mfa_verification_required: true,
+            ..session(false)
         }
     }
 
@@ -192,5 +238,34 @@ mod tests {
         let normal = session(false);
         assert!(ensure_enrollment("/v1/organizations/x/members", &normal).is_ok());
         assert!(ensure_enrollment_complete(&normal).is_ok());
+    }
+
+    #[test]
+    fn pending_verification_only_reaches_step_up_and_session_endpoints() {
+        let pending = verifying_session();
+        for path in [
+            "/v1/auth/session",
+            "/v1/auth/logout",
+            "/v1/auth/mfa",
+            "/v1/auth/step-up",
+            "/v1/auth/organization",
+        ] {
+            assert!(ensure_enrollment(path, &pending).is_ok(), "{path}");
+        }
+        for path in [
+            "/v1/organizations/00000000-0000-0000-0000-000000000000/members",
+            "/v1/organizations/00000000-0000-0000-0000-000000000000/applications",
+            "/v1/admin/audit",
+            "/oauth2/authorize",
+        ] {
+            assert!(
+                matches!(
+                    ensure_enrollment(path, &pending),
+                    Err(crate::error::ApiError::StepUpRequired)
+                ),
+                "{path}"
+            );
+        }
+        assert!(ensure_enrollment_complete(&pending).is_ok());
     }
 }

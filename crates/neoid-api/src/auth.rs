@@ -159,6 +159,8 @@ pub struct SessionResponse {
     pub step_up_fresh: bool,
     /// Whether the session only allows enrolling the required second factor.
     pub mfa_enrollment_required: bool,
+    /// Whether the active tenant requires verifying an existing second factor.
+    pub mfa_verification_required: bool,
 }
 
 /// Live session summary for the owner.
@@ -316,6 +318,7 @@ pub async fn current(
         aal: session.aal,
         step_up_fresh: session.step_up_fresh,
         mfa_enrollment_required: session.mfa_enrollment_required,
+        mfa_verification_required: session.mfa_verification_required,
     }))
 }
 

@@ -182,6 +182,28 @@ pub async fn authorize(
     if crate::tenant::ensure_enrollment(uri.path(), &session).is_err() {
         return ApiError::Forbidden.into_response();
     }
+    // The OIDC flow can name an organization explicitly; otherwise it uses the
+    // active one. Re-evaluate the destination policy in both cases, because the
+    // session may predate the membership or the policy.
+    let policy_organization = match query.neoid_organization.as_deref() {
+        Some(slug) => match neoid_organizations::Slug::parse(slug) {
+            Ok(slug) => state
+                .organizations()
+                .find_by_slug(&slug)
+                .await
+                .ok()
+                .flatten()
+                .map(|organization| organization.id),
+            Err(_) => None,
+        },
+        None => session.organization_id,
+    };
+    if let Some(organization_id) = policy_organization
+        && let Err(error) =
+            crate::tenant::enforce_tenant_mfa(&state, &session, organization_id).await
+    {
+        return error.into_response();
+    }
     let input = query.input();
     match oidc.authorize(&input, &session).await {
         Ok(AuthorizeOutcome::Redirect(target)) => Redirect::to(&target).into_response(),

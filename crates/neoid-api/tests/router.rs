@@ -1,13 +1,11 @@
 //! Router behavior that does not require a live database.
 
 use axum::body::Body;
-use axum::extract::Extension;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
-use neoid_api::{AppState, CurrentIdentity, router};
+use neoid_api::{AppState, router};
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
-use uuid::Uuid;
 
 fn state(metrics_enabled: bool) -> AppState {
     let pool = PgPoolOptions::new()
@@ -191,9 +189,10 @@ async fn readiness_fails_when_the_database_is_unreachable() {
 }
 
 #[tokio::test]
-async fn email_admin_endpoints_require_a_platform_admin() {
-    let app = router(state_without_database()).layer(Extension(CurrentIdentity(Uuid::now_v7())));
+async fn email_admin_endpoints_require_a_session() {
+    let app = router(state_without_database());
 
+    // Without a cookie the request never reaches the platform-admin check.
     let response = app
         .clone()
         .oneshot(
@@ -203,7 +202,7 @@ async fn email_admin_endpoints_require_a_platform_admin() {
         )
         .await
         .expect("response");
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
     // Mutations require a full session because they also demand step-up.
     let requests = [

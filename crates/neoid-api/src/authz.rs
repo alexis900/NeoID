@@ -191,6 +191,9 @@ pub(crate) async fn authorize(
     if let Err(error) = crate::tenant::ensure_enrollment(request.uri().path(), &session) {
         return error.into_response();
     }
+    if let Err(error) = crate::tenant::enforce_tenant_mfa(&state, &session, organization_id).await {
+        return error.into_response();
+    }
     let request_id = request
         .headers()
         .get(REQUEST_ID_HEADER)

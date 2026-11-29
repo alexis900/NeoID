@@ -9,6 +9,7 @@ use neoid_identity::mailer::{DiscardingMailer, Mailer, MailerError};
 use neoid_identity::token::{self, PlainToken};
 use neoid_organizations::{
     EffectivePolicy, MembershipError, MembershipService, OrganizationError, OrganizationService,
+    OrganizationStatus,
 };
 use sqlx::{PgPool, Row as _};
 use uuid::Uuid;
@@ -46,6 +47,18 @@ pub enum Login {
         /// Identity that must enroll.
         identity_id: Uuid,
     },
+}
+
+/// What the active tenant demands from this session's authentication level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MfaRequirement {
+    /// The tenant does not require a second factor, or the session is above it.
+    None,
+    /// The tenant requires a second factor and the identity has none.
+    Enrollment,
+    /// The tenant requires a second factor the identity has but this session
+    /// has not presented.
+    Verification,
 }
 
 /// Authentication failures.
@@ -362,6 +375,14 @@ impl AuthnService {
             }
         };
         let limits = self.session_limits(verified.identity_id).await?;
+        let status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM identities WHERE id = $1")
+                .bind(verified.identity_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        if status.as_deref() != Some("active") {
+            return Err(AuthnError::Inactive);
+        }
         let token = self
             .sessions
             .create_authenticated(
@@ -414,9 +435,7 @@ impl AuthnService {
                 return Err(error.into());
             }
         };
-        self.sessions
-            .record_step_up(session.session_id, method)
-            .await?;
+        let rotated = self.sessions.elevate_and_rotate(token, method).await?;
         self.audit_allowed(
             session.identity_id,
             "auth.mfa.verified",
@@ -424,7 +443,7 @@ impl AuthnService {
             None,
         )
         .await;
-        Ok(self.sessions.rotate(token).await?)
+        Ok(rotated)
     }
 
     /// Rejects a sensitive operation without a recent step-up when MFA is on.
@@ -804,12 +823,91 @@ impl AuthnService {
         Ok(revoked)
     }
 
-    /// Validates a session token.
+    /// Computes what a tenant requires from an identity and assurance level.
+    ///
+    /// This is the single policy decision used by login, tenant switching and
+    /// every tenant-scoped request, so a client cannot pick a different rule by
+    /// choosing a different entry point.
+    pub async fn tenant_mfa_requirement(
+        &self,
+        identity_id: Uuid,
+        aal: i16,
+        organization_id: Uuid,
+    ) -> Result<MfaRequirement, AuthnError> {
+        let organization = self
+            .organizations
+            .find_by_id(organization_id)
+            .await?
+            .ok_or(AuthnError::InvalidCredentials)?;
+        if organization.status != OrganizationStatus::Active {
+            return Err(AuthnError::InvalidCredentials);
+        }
+        self.mfa_requirement_for(&organization, identity_id, aal)
+            .await
+    }
+
+    async fn mfa_requirement_for(
+        &self,
+        organization: &neoid_organizations::Organization,
+        identity_id: Uuid,
+        aal: i16,
+    ) -> Result<MfaRequirement, AuthnError> {
+        if !organization.policy.mfa_required {
+            return Ok(MfaRequirement::None);
+        }
+        let has_factor = match &self.mfa {
+            Some(mfa) => mfa.has_active_factor(identity_id).await?,
+            None => false,
+        };
+        Ok(if !has_factor {
+            MfaRequirement::Enrollment
+        } else if aal < 2 {
+            MfaRequirement::Verification
+        } else {
+            MfaRequirement::None
+        })
+    }
+
+    /// Validates a session token and derives the active tenant's policy.
+    ///
+    /// This is the single place where a stored session becomes an effective
+    /// one. If the active organization requires a second factor:
+    ///
+    /// - an identity without a confirmed factor gets an enrollment-restricted
+    ///   session, even if the policy was enabled after the session was created;
+    /// - an identity with a factor but a session below `aal = 2` gets
+    ///   `mfa_verification_required`, so the gate only allows completing the
+    ///   step-up or leaving the tenant.
+    ///
+    /// A missing or inactive organization fails closed instead of keeping a
+    /// stale tenant selected.
     pub async fn session(&self, token: &str) -> Result<crate::session::SessionContext, AuthnError> {
-        Ok(self.sessions.validate(token).await?)
+        let mut context = self.sessions.validate(token).await?;
+        if let Some(organization_id) = context.organization_id {
+            match self
+                .tenant_mfa_requirement(context.identity_id, context.aal, organization_id)
+                .await?
+            {
+                MfaRequirement::None => {}
+                MfaRequirement::Enrollment => context.mfa_enrollment_required = true,
+                MfaRequirement::Verification => context.mfa_verification_required = true,
+            }
+        }
+        Ok(context)
     }
 
     /// Changes the active organization and rotates the token.
+    ///
+    /// The destination policy is evaluated before the rotation, in the domain
+    /// layer:
+    ///
+    /// - a tenant that does not require MFA keeps the current assurance;
+    /// - a tenant that requires MFA and an identity without a factor rotates
+    ///   into a restricted enrollment session;
+    /// - a tenant that requires MFA and an identity with a factor but
+    ///   `aal < 2` refuses the switch with `StepUpRequired` and leaves the
+    ///   previous tenant selected, so an unverified session never carries the
+    ///   new tenant.
     pub async fn switch_organization(
         &self,
         token: &str,
@@ -818,21 +916,96 @@ impl AuthnService {
     ) -> Result<SessionToken, AuthnError> {
         let session = self.sessions.validate(token).await?;
         self.membership
-            .resolve_tenant(session.identity_id, organization_id, request_id)
+            .switch_organization(session.identity_id, organization_id, request_id)
             .await?;
         let organization = self
             .organizations
             .find_by_id(organization_id)
             .await?
             .ok_or(AuthnError::InvalidCredentials)?;
+        if organization.status != OrganizationStatus::Active {
+            return Err(AuthnError::Tenant(MembershipError::NotAMember));
+        }
         let limits = SessionLimits {
             idle_seconds: organization.policy.session_idle_seconds,
             absolute_seconds: organization.policy.session_absolute_seconds,
         };
-        Ok(self
+        let mfa_enrollment_required = match self
+            .mfa_requirement_for(&organization, session.identity_id, session.aal)
+            .await?
+        {
+            MfaRequirement::None => false,
+            MfaRequirement::Enrollment => true,
+            MfaRequirement::Verification => return Err(AuthnError::StepUpRequired),
+        };
+        let rotated = self
             .sessions
-            .rotate_with_organization(token, organization_id, limits)
-            .await?)
+            .rotate_with_organization(token, organization_id, limits, mfa_enrollment_required)
+            .await?;
+        let resource = organization_id.to_string();
+        self.audit_allowed(
+            session.identity_id,
+            "tenant.switched",
+            Some(&resource),
+            request_id,
+        )
+        .await;
+        if mfa_enrollment_required {
+            self.audit_allowed(
+                session.identity_id,
+                "auth.mfa.enrollment_required",
+                Some(&resource),
+                request_id,
+            )
+            .await;
+        }
+        Ok(rotated)
+    }
+
+    /// Replaces the recovery codes after a fresh step-up.
+    ///
+    /// The step-up is consumed inside the same transaction that replaces the
+    /// codes, so a double submission or a concurrent request cannot reuse the
+    /// elevation. Old codes stop working as soon as this commits.
+    pub async fn regenerate_recovery_codes(
+        &self,
+        session: &SessionContext,
+        request_id: Option<&str>,
+    ) -> Result<Vec<String>, AuthnError> {
+        self.require_step_up(session).await?;
+        let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
+        let mut transaction = self.pool.begin().await?;
+        if !self
+            .sessions
+            .consume_step_up_in(&mut transaction, session.session_id)
+            .await?
+        {
+            return Err(AuthnError::StepUpRequired);
+        }
+        let codes = mfa
+            .regenerate_recovery_codes_in(&mut transaction, session.identity_id)
+            .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(session.identity_id),
+                None,
+                "auth.mfa.recovery_codes.regenerated",
+                Some("totp"),
+                request_id,
+                &serde_json::json!({ "count": codes.len() }),
+            )
+            .await?;
+        transaction.commit().await?;
+        self.send_security_notice(
+            session.identity_id,
+            "Códigos de recuperación regenerados",
+            "Se han generado códigos de recuperación nuevos y los anteriores ya no funcionan.\n\n\
+             Guárdalos en un lugar seguro. Si no has sido tú, cambia tu contraseña.\n"
+                .to_owned(),
+        )
+        .await;
+        Ok(codes)
     }
 
     /// Requests a password reset. Always succeeds to avoid enumeration.
