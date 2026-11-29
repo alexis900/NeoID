@@ -35,6 +35,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Fixed
 
+- La suspensión, baja o movimiento de un owner comprueba y muta bajo el lock de la organización, contando owners con identidad activa; dos operaciones concurrentes no pueden dejar cero owners.
 - La creación de aplicaciones rechaza slugs reservados (`platform`, `org`, `neoid`, `openid`, `profile`, `email`, `offline_access`) y claves de permiso preexistentes, y no concede al `owner` claves de otro namespace.
 - El canje de código, el refresh y UserInfo exigen que la sesión no haya superado `idle_expires_at`; el refresh no desliza el idle. Una sesión inactiva deja de emitir tokens aunque su refresh siga vigente.
 - Rotar la master key ya no deja inaccesibles los secretos TOTP ni las credenciales SMTP/OAuth2.

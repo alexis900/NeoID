@@ -3,7 +3,7 @@
 use neoid_audit::AuditService;
 use neoid_authn::{PasswordPolicy, SessionConfig, SessionService, hash_password};
 use neoid_identity::EmailAddress;
-use sqlx::{PgPool, Row as _};
+use sqlx::{PgConnection, PgPool, Row as _};
 use uuid::Uuid;
 
 /// Identity lifecycle as managed by an administrator.
@@ -121,6 +121,9 @@ pub enum AdminError {
     /// The identity already belongs to the target organization.
     #[error("identity already belongs to the target organization")]
     AlreadyMember,
+    /// The organization would lose its last active owner.
+    #[error("the organization must keep an active owner")]
+    LastOwner,
     /// PostgreSQL failed.
     #[error(transparent)]
     Database(#[from] sqlx::Error),
@@ -453,6 +456,9 @@ impl AdminService {
             return Err(AdminError::SelfModification);
         }
         let mut transaction = self.pool.begin().await?;
+        if status != UserStatus::Active {
+            Self::ensure_owner_retained(&mut transaction, identity_id, None).await?;
+        }
         let updated = sqlx::query(
             "UPDATE identities
                 SET status = $2,
@@ -539,6 +545,7 @@ impl AdminService {
             return Err(AdminError::SelfModification);
         }
         let mut transaction = self.pool.begin().await?;
+        Self::ensure_owner_retained(&mut transaction, identity_id, None).await?;
         let updated = sqlx::query(
             "UPDATE identities
                 SET status = 'deactivated', deactivated_at = now(), updated_at = now()
@@ -602,6 +609,7 @@ impl AdminService {
         if already {
             return Err(AdminError::AlreadyMember);
         }
+        Self::ensure_owner_retained(&mut transaction, identity_id, Some(from_organization)).await?;
         let moved = sqlx::query(
             "UPDATE memberships SET organization_id = $3
               WHERE identity_id = $1 AND organization_id = $2",
@@ -634,6 +642,53 @@ impl AdminService {
         rows.into_iter()
             .map(|row| Ok((row.try_get("id")?, row.try_get("name")?)))
             .collect()
+    }
+
+    async fn ensure_owner_retained(
+        transaction: &mut PgConnection,
+        identity_id: Uuid,
+        organization: Option<Uuid>,
+    ) -> Result<(), AdminError> {
+        let organizations: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT DISTINCT m.organization_id
+               FROM memberships m
+               JOIN membership_roles mr ON mr.membership_id = m.id
+               JOIN roles r ON r.id = mr.role_id
+              WHERE m.identity_id = $1
+                AND m.status = 'active'
+                AND r.key = 'owner'
+                AND ($2::uuid IS NULL OR m.organization_id = $2)
+              ORDER BY m.organization_id",
+        )
+        .bind(identity_id)
+        .bind(organization)
+        .fetch_all(&mut *transaction)
+        .await?;
+        for organization_id in &organizations {
+            sqlx::query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE")
+                .bind(organization_id)
+                .execute(&mut *transaction)
+                .await?;
+        }
+        for organization_id in organizations {
+            let owners: i64 = sqlx::query_scalar(
+                "SELECT count(DISTINCT m.id)
+                   FROM memberships m
+                   JOIN identities i ON i.id = m.identity_id AND i.status = 'active'
+                   JOIN membership_roles mr ON mr.membership_id = m.id
+                   JOIN roles r ON r.id = mr.role_id
+                  WHERE m.organization_id = $1
+                    AND m.status = 'active'
+                    AND r.key = 'owner'",
+            )
+            .bind(organization_id)
+            .fetch_one(&mut *transaction)
+            .await?;
+            if owners <= 1 {
+                return Err(AdminError::LastOwner);
+            }
+        }
+        Ok(())
     }
 
     async fn record(
