@@ -488,10 +488,12 @@ impl AuthnService {
         code: &str,
         session_id: Uuid,
     ) -> Result<Vec<String>, AuthnError> {
-        let codes = self
-            .confirm_mfa_enrollment(identity_id, factor_id, code)
+        let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
+        let mut transaction = self.pool.begin().await?;
+        let codes = mfa
+            .confirm_enrollment_in(&mut transaction, identity_id, factor_id, code)
             .await?;
-        sqlx::query(
+        let updated = sqlx::query(
             "UPDATE sessions
                 SET mfa_enrollment_required = false,
                     aal = GREATEST(aal, 2),
@@ -502,8 +504,31 @@ impl AuthnService {
         )
         .bind(identity_id)
         .bind(session_id)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
+        if updated.rows_affected() != 1 {
+            return Err(AuthnError::NotFound);
+        }
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(identity_id),
+                None,
+                "auth.mfa.enrolled",
+                Some("totp"),
+                None,
+                &serde_json::json!({}),
+            )
+            .await?;
+        transaction.commit().await?;
+        self.send_security_notice(
+            identity_id,
+            "Segundo factor activado en NeoID",
+            "Se ha activado la verificación en dos pasos. Guarda los códigos de recuperación \
+             en un lugar seguro.\n\nSi no has sido tú, desactívalo y cambia tu contraseña.\n"
+                .to_owned(),
+        )
+        .await;
         Ok(codes)
     }
 
@@ -751,13 +776,14 @@ impl AuthnService {
             .sessions
             .revoke_all_in(&mut transaction, identity_id, "admin mfa reset")
             .await?;
+        let resource = identity_id.to_string();
         self.audit
             .record_allowed_with_metadata_in(
                 &mut transaction,
                 Some(actor),
                 None,
                 "admin.user.mfa.reset",
-                Some("totp"),
+                Some(&resource),
                 request_id,
                 &serde_json::json!({
                     "user_id": identity_id,

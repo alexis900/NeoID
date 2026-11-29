@@ -688,6 +688,36 @@ async fn reset_mfa_rolls_back_when_session_revocation_fails() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn enrollment_rolls_back_when_the_session_cannot_be_upgraded() {
+    let fixture = fixture().await;
+    let enrollment = fixture
+        .auth
+        .start_mfa_enrollment(fixture.identity_id, "rollback@example.com")
+        .await
+        .expect("enroll");
+    let result = fixture
+        .auth
+        .confirm_mfa_enrollment_for_session(
+            fixture.identity_id,
+            enrollment.factor_id,
+            &code_for(&enrollment.secret, 0),
+            Uuid::now_v7(),
+        )
+        .await;
+    assert!(matches!(result, Err(AuthnError::NotFound)));
+    assert!(
+        !fixture
+            .auth
+            .mfa_status(fixture.identity_id)
+            .await
+            .expect("status")
+            .enabled,
+        "a failed session upgrade must not confirm the factor"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn reset_mfa_rejects_unknown_or_self() {
     let fixture = fixture().await;
     let actor = Uuid::now_v7();

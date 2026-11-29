@@ -299,8 +299,23 @@ impl MfaService {
         factor_id: Uuid,
         code: &str,
     ) -> Result<Vec<String>, MfaError> {
-        let now = unix_now();
         let mut transaction = self.pool.begin().await?;
+        let codes = self
+            .confirm_enrollment_in(&mut transaction, identity_id, factor_id, code)
+            .await?;
+        transaction.commit().await?;
+        Ok(codes)
+    }
+
+    /// Confirms enrollment inside a caller's transaction.
+    pub(crate) async fn confirm_enrollment_in(
+        &self,
+        transaction: &mut PgConnection,
+        identity_id: Uuid,
+        factor_id: Uuid,
+        code: &str,
+    ) -> Result<Vec<String>, MfaError> {
+        let now = unix_now();
         let factor = sqlx::query(
             "SELECT secret_ciphertext, secret_nonce, secret_key_version,
                     secret_crypto_version, digits, period
@@ -345,7 +360,6 @@ impl MfaService {
             .execute(&mut *transaction)
             .await?;
         }
-        transaction.commit().await?;
         Ok(codes)
     }
 
