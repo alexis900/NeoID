@@ -1964,6 +1964,92 @@ async fn authorization_code_uses_session_auth_time() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+#[allow(clippy::too_many_lines)]
+async fn idle_sessions_cannot_refresh_or_use_userinfo() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session(&pool, identity_id, organization_id).await;
+    let verifier = "verifier-123456789012345678901234567890123456789012345678901234567890";
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        &format!("openid offline_access {}", app_config.permission),
+        &slug,
+        verifier,
+    )
+    .await;
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let code = code_of(&redirect);
+    let response = exchange(
+        &app,
+        &app_config.client_id,
+        &code,
+        &app_config.redirect_uri,
+        verifier,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let tokens: Value = serde_json::from_str(&body_of(response).await).expect("tokens");
+    let access = tokens["access_token"].as_str().expect("access").to_owned();
+    let refresh = tokens["refresh_token"]
+        .as_str()
+        .expect("refresh")
+        .to_owned();
+
+    sqlx::query(
+        "UPDATE sessions SET idle_expires_at = now() - interval '1 minute' WHERE identity_id = $1",
+    )
+    .bind(identity_id)
+    .execute(&pool)
+    .await
+    .expect("expire idle");
+
+    let refreshed = post_form(
+        &app,
+        "/oauth2/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", &refresh),
+            ("client_id", &app_config.client_id),
+        ],
+    )
+    .await;
+    assert_eq!(refreshed.status(), StatusCode::BAD_REQUEST);
+
+    let userinfo = app
+        .clone()
+        .oneshot(
+            Request::get("/oauth2/userinfo")
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(userinfo.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn admin_mfa_reset_invalidates_oidc_tokens() {
     let _guard = OIDC_TEST_LOCK.lock().await;
     let pool = pool().await;
