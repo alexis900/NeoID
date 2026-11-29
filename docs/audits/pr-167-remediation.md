@@ -209,27 +209,32 @@ dirigido.
    cambio de contraseña y revisión de la cuenta.
 2. **Rotación de refresh no atómica (DB167-06 / #140):** dos canjes concurrentes pueden
    emitir dos ramas. Debe corregirse antes de 1.0.
-3. **Revocación de admin y tokens:** retirar `platform_admin` revoca las sesiones, pero las
+3. **Login en vuelo vs cambio de contraseña:** un `login` que ya verificó la contraseña
+   anterior puede insertar su sesión después del barrido de `change_password`. No permite
+   operar como admin sin MFA (la sesión es `aal=1` o requiere segundo factor), pero puede
+   conservar una sesión que el cambio de contraseña pretendía cerrar. Cerrarlo exige que
+   `login` verifique la contraseña y cree la sesión bajo el mismo bloqueo de identidad.
+4. **Revocación de admin y tokens:** retirar `platform_admin` revoca las sesiones, pero las
    familias de refresh se invalidan de forma indirecta y un JWT ya firmado sigue válido
    hasta su `exp`. No hay introspección RFC 7662.
-4. **Throttle de reautenticación:** 10 fallos bloquean la cuenta 15 minutos; un atacante
+5. **Throttle de reautenticación:** 10 fallos bloquean la cuenta 15 minutos; un atacante
    con la cookie puede provocar un DoS temporal de inscripción/desactivación. La IP
    también cuenta, pero el umbral por cuenta sigue siendo el control principal. Un proxy
    que añada `X-Forwarded-For` y no esté en `trusted_proxies` no permite falsificar la IP
    observada por el servidor.
-5. **Access tokens offline:** un JWT ya emitido sigue válido hasta 10 min.
-6. **`auth_time`:** el código sigue usando el instante de emisión, no el de autenticación
+6. **Access tokens offline:** un JWT ya emitido sigue válido hasta 10 min.
+7. **`auth_time`:** el código sigue usando el instante de emisión, no el de autenticación
    de la sesión; es deuda OIDC separada.
-7. **Familias de refresh en reset:** la invalidación es indirecta por la sesión revocada;
+8. **Familias de refresh en reset:** la invalidación es indirecta por la sesión revocada;
    no se escribe `refresh_token_families.revoked_at` desde `neoid-authn` para respetar la
    frontera de módulos.
-8. **Auditoría de `set_admin`:** la revocación es atómica, pero el evento se escribe
+9. **Auditoría de `set_admin`:** la revocación es atómica, pero el evento se escribe
    después del commit; si la auditoría falla, la revocación ya está aplicada y el evento
    puede faltar. La cadena de auditoría sigue siendo la fuente de detección.
-9. **Re-seed del bootstrap:** exige borrar `platform_admin_bootstrap`; está documentado,
+10. **Re-seed del bootstrap:** exige borrar `platform_admin_bootstrap`; está documentado,
    pero es una operación manual con acceso a BD. La prueba de integración no aísla una
    tabla vacía con marcador; la semántica one-shot se apoya en el código y la migración.
-10. **`change_password` sin throttle:** un usuario normal puede intentar contraseñas
+11. **`change_password` sin throttle:** un usuario normal puede intentar contraseñas
     actuales sin el throttle de reautenticación MFA; es preexistente y no es una ruta de
     administrador.
 
@@ -243,8 +248,9 @@ para operar como administrador sin MFA. Los hallazgos de esa revisión —carrer
 reset/`verify_mfa`, throttle solo por identidad y `set_admin` no atómico— se corrigieron
 después, igual que el agotamiento del pool y la carrera de `change_password` detectados
 en las revisiones siguientes (ahora `verify_mfa` usa una única conexión y el cambio de
-contraseña verifica el hash bajo el lock); esta sección conserva el veredicto histórico y
-la sección 7 refleja el estado final.
+contraseña verifica el hash bajo el lock). La tercera revisión confirmó el cierre de esas
+dos carreras y mantuvo **PASS WITH FINDINGS** por el login en vuelo frente a
+`change_password` y los límites ya aceptados; la sección 7 refleja el estado final.
 
 Residuales que impiden un PASS limpio:
 
