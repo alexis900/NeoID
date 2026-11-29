@@ -397,6 +397,35 @@ async fn session_creation_waits_for_the_identity_lock() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn concurrent_password_changes_accept_only_one_old_password() {
+    let fixture = fixture().await;
+    let first_new = "a different long passphrase one";
+    let second_new = "a different long passphrase two";
+    let auth = fixture.auth.clone();
+    let (first, second) = tokio::join!(
+        auth.change_password(fixture.identity_id, PASSWORD, first_new),
+        auth.change_password(fixture.identity_id, PASSWORD, second_new),
+    );
+    let winner = match (first.is_ok(), second.is_ok()) {
+        (true, false) => first_new,
+        (false, true) => second_new,
+        _ => panic!("exactly one change must win"),
+    };
+
+    fixture
+        .auth
+        .login(&fixture.email, winner, None)
+        .await
+        .expect("new password");
+    fixture
+        .auth
+        .login(&fixture.email, PASSWORD, None)
+        .await
+        .expect_err("old password");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn concurrent_verify_mfa_does_not_exhaust_the_pool() {
     let fixture = fixture().await;
     let (_, _, first_codes) = enroll(&fixture).await;

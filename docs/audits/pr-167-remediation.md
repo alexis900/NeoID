@@ -141,6 +141,7 @@ dirigido.
 | DB167-04 | Carrera entre reset de MFA y `verify_mfa` puede crear una sesión posterior al barrido | Corregido: `verify_mfa` mantiene un bloqueo compartido de la identidad y usa una sola conexión hasta insertar la sesión; reset/disable usan `FOR UPDATE` |
 | DB167-08 | `verify_mfa` retenía una conexión y pedía otras, con riesgo de agotar el pool | Corregido: lock, consumo del challenge, comprobación de estado e inserción de sesión comparten una transacción |
 | AUTH167-10 | `change_password` podía revocar sesiones mientras `verify_mfa` creaba otra | Corregido: bloqueo de identidad, invalidación de challenges y revocación en la misma transacción |
+| AUTH167-11 | Dos cambios de contraseña concurrentes verificaban la misma contraseña antigua fuera del lock | Corregido: el hash se lee y verifica dentro de la transacción con `FOR UPDATE` |
 | DB167-06 | Rotación de refresh no atómica | **Preexistente, #140** |
 | B5 | `platform_auditor` (`platform.audit.read`) no está cubierto por la definición de admin | Corregido: la política incluye roles de plataforma con permisos `platform.*` y exige `roles.organization_id IS NULL` |
 
@@ -175,14 +176,15 @@ dirigido.
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | OK |
 | `cargo test --workspace --all-features` | **101 unitarias, 0 failed** |
 | PostgreSQL 17 desechable + `migrate` (incluye `0025`) | OK |
-| **120 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **120 passed, 0 failed** |
-| `neoid-server audit verify` tras la suite | `audit chain ok: 446 events` |
+| **121 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **121 passed, 0 failed** |
+| `neoid-server audit verify` tras la suite | `audit chain ok: 451 events` |
 | `cargo xtask check-arch` | OK |
 | OpenAPI regenerado y comparado | Sin deriva |
 | `node --test "web/test/**/*.test.mjs"` | 15 passed |
 | CLI real `admin reset-mfa ... --reason ... --request-id ...` | OK; metadata completa verificada en `audit_events` |
 | `session_creation_waits_for_the_identity_lock` | OK: `verify_mfa` espera al `FOR UPDATE` de reset/disable |
 | `concurrent_verify_mfa_does_not_exhaust_the_pool` | OK: dos `verify_mfa` concurrentes con un pool de dos conexiones |
+| `concurrent_password_changes_accept_only_one_old_password` | OK: dos cambios con la contraseña antigua; solo uno gana |
 | `platform_auditor_roles_require_mfa` | OK: rol `platform_auditor` sin factor recibe 403 |
 | Confirmación TOTP con contraseña incorrecta | 401, sin activar el factor |
 | GitHub Actions de la PR #167 (`architecture`, `backend`, `dependencies`, `database`, `commits`, `web`, GitGuardian) | **pass** |
@@ -225,7 +227,11 @@ dirigido.
    después del commit; si la auditoría falla, la revocación ya está aplicada y el evento
    puede faltar. La cadena de auditoría sigue siendo la fuente de detección.
 9. **Re-seed del bootstrap:** exige borrar `platform_admin_bootstrap`; está documentado,
-   pero es una operación manual con acceso a BD.
+   pero es una operación manual con acceso a BD. La prueba de integración no aísla una
+   tabla vacía con marcador; la semántica one-shot se apoya en el código y la migración.
+10. **`change_password` sin throttle:** un usuario normal puede intentar contraseñas
+    actuales sin el throttle de reautenticación MFA; es preexistente y no es una ruta de
+    administrador.
 
 ## 8. Revisión independiente
 
@@ -235,9 +241,10 @@ TOTP, que las sesiones se revocan al desactivar MFA/retirar admin/reset y que OI
 switch, guard y `platform.*` aplican la política. No encontró un bypass remoto confirmado
 para operar como administrador sin MFA. Los hallazgos de esa revisión —carrera
 reset/`verify_mfa`, throttle solo por identidad y `set_admin` no atómico— se corrigieron
-después, igual que el agotamiento del pool detectado en la segunda revisión (ahora
-`verify_mfa` usa una única conexión); esta sección conserva el veredicto histórico y la
-sección 7 refleja el estado final.
+después, igual que el agotamiento del pool y la carrera de `change_password` detectados
+en las revisiones siguientes (ahora `verify_mfa` usa una única conexión y el cambio de
+contraseña verifica el hash bajo el lock); esta sección conserva el veredicto histórico y
+la sección 7 refleja el estado final.
 
 Residuales que impiden un PASS limpio:
 

@@ -811,15 +811,28 @@ impl AuthnService {
         current_password: &str,
         new_password: &str,
     ) -> Result<(), AuthnError> {
+        let policy = self.password_policy(identity_id).await?;
+        let mut transaction = self.pool.begin().await?;
+        let locked: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+                .bind(identity_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        if locked.is_none() {
+            return Err(AuthnError::InvalidCredentials);
+        }
+        // Read and verify the current hash under the identity lock: two
+        // concurrent changes with the same old password must not both win.
         let row = sqlx::query(
             "SELECT c.password_hash, i.display_name, e.email
                FROM password_credentials c
                JOIN identities i ON i.id = c.identity_id
                JOIN identity_emails e ON e.identity_id = i.id AND e.is_primary
-              WHERE c.identity_id = $1",
+              WHERE c.identity_id = $1
+              FOR UPDATE OF c",
         )
         .bind(identity_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *transaction)
         .await?
         .ok_or(AuthnError::InvalidCredentials)?;
 
@@ -829,17 +842,11 @@ impl AuthnService {
         if !password::verify(&stored, current_password) {
             return Err(AuthnError::InvalidCredentials);
         }
-        self.password_policy(identity_id)
-            .await?
+        policy
             .validate(new_password, &email, &display_name)
             .map_err(AuthnError::WeakPassword)?;
         let phc =
             password::hash(new_password).map_err(|_| AuthnError::WeakPassword("hash failed"))?;
-        let mut transaction = self.pool.begin().await?;
-        sqlx::query("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
-            .bind(identity_id)
-            .execute(&mut *transaction)
-            .await?;
         sqlx::query(
             "UPDATE password_credentials
                 SET password_hash = $2, params_version = params_version + 1, updated_at = now()
