@@ -51,6 +51,7 @@ export function LoginScreen({
           const codes = await client.confirmMfaEnrollment(
             enrollment.factorId,
             enrollCode.trim(),
+            password,
           );
           setEnrollment(null);
           setEnrollCode('');
@@ -66,7 +67,6 @@ export function LoginScreen({
           const result = await client.login(email.trim(), password);
           if (result.mfaEnrollmentRequired) {
             setEnrollmentRequired(true);
-            setPassword('');
             setNotice(
               t('Tu organización exige un segundo factor. Configúralo para continuar.'),
             );
@@ -112,7 +112,7 @@ export function LoginScreen({
     setPending(true);
     setError(null);
     try {
-      setEnrollment(await client.enrollMfa());
+      setEnrollment(await client.enrollMfa(password));
     } catch {
       setError(t('No se pudo iniciar la inscripción. Inténtalo de nuevo.'));
     } finally {
@@ -216,9 +216,20 @@ export function LoginScreen({
               />
             </>
           ) : (
-            <Alert tone="info" title={t('Segundo factor obligatorio')}>
-              {t('Tu organización exige un segundo factor. Configúralo para continuar.')}
-            </Alert>
+            <>
+              <Alert tone="info" title={t('Segundo factor obligatorio')}>
+                {t('Tu organización exige un segundo factor. Configúralo para continuar.')}
+              </Alert>
+              <TextField
+                label={t('Contraseña actual')}
+                hint={t('La necesitas para confirmar la inscripción.')}
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(event) => setPassword(event.currentTarget.value)}
+              />
+            </>
           )
         ) : challenge ? (
           <TextField

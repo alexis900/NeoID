@@ -162,8 +162,9 @@ async fn lists_filters_and_exports_audit_with_tenant_isolation() {
         .await
         .expect("audit");
 
-    let state =
-        AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer)).with_csrf(false);
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_admin_mfa_required(false)
+        .with_csrf(false);
     let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
         [127, 0, 0, 1],
         4000,

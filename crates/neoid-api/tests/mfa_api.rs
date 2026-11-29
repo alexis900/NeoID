@@ -2,7 +2,7 @@
 //!
 //! `TEST_DATABASE_URL=... cargo test -p neoid-api -- --ignored`
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use axum::Router;
@@ -12,12 +12,13 @@ use axum::http::{Request, Response, StatusCode, header};
 use data_encoding::BASE32_NOPAD;
 use http_body_util::BodyExt as _;
 use neoid_api::{AppState, router};
-use neoid_authn::hash_password;
 use neoid_authn::mfa::{TOTP_DIGITS, TOTP_PERIOD, code_at, time_step, unix_now};
+use neoid_authn::{OperatorContext, hash_password};
+use neoid_core::MasterKeyRing;
 use neoid_identity::{DiscardingMailer, EmailAddress, IdentityService, Registration};
 use serde_json::Value;
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -35,6 +36,18 @@ async fn pool() -> PgPool {
 }
 
 async fn fixture() -> (PgPool, Router, String, Uuid) {
+    fixture_with_admin_mfa(false).await
+}
+
+fn app_for(pool: &PgPool, required: bool, ip: IpAddr) -> Router {
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_master_key("test-master-key-for-api-mfa", "NeoID")
+        .with_admin_mfa_required(required)
+        .with_csrf(false);
+    router(state).layer(axum::Extension(ConnectInfo(SocketAddr::new(ip, 4000))))
+}
+
+async fn fixture_with_admin_mfa(required: bool) -> (PgPool, Router, String, Uuid) {
     let pool = pool().await;
     let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
     let email =
@@ -59,15 +72,15 @@ async fn fixture() -> (PgPool, Router, String, Uuid) {
         .execute(&pool)
         .await
         .expect("credentials");
+    sqlx::query("INSERT INTO platform_admins (identity_id) VALUES ($1)")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("platform admin");
 
-    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
-        .with_master_key("test-master-key-for-api-mfa", "NeoID")
-        .with_admin_identities(vec![identity_id])
-        .with_csrf(false);
-    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
-        [127, 0, 0, 1],
-        4000,
-    )))));
+    let octets = identity_id.as_bytes();
+    let ip = IpAddr::V4(Ipv4Addr::new(10, octets[0], octets[1], octets[2]));
+    let app = app_for(&pool, required, ip);
     (pool, app, email.normalized().to_owned(), identity_id)
 }
 
@@ -138,8 +151,256 @@ async fn mfa_endpoints_require_authentication() {
         get(&app, "/v1/auth/mfa", None).await.status(),
         StatusCode::UNAUTHORIZED
     );
-    let response = post_json(&app, "/v1/auth/mfa/enroll", None, "{}").await;
+    let response = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        None,
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn platform_admins_must_enroll_mfa_before_using_admin_endpoints() {
+    let (_pool, app, email, _identity) = fixture_with_admin_mfa(true).await;
+
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+
+    let session = get(&app, "/v1/auth/session", Some(&cookie)).await;
+    assert_eq!(session.status(), StatusCode::OK);
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["mfa_enrollment_required"], true);
+
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(enroll.status(), StatusCode::OK);
+    let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
+    let factor_id = enroll["factor_id"].as_str().expect("factor id").to_owned();
+    let secret = enroll["secret"].as_str().expect("secret").to_owned();
+    let confirm = post_json(
+        &app,
+        "/v1/auth/mfa/enroll/confirm",
+        Some(&cookie),
+        &format!(
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
+            code_for(&secret, 0)
+        ),
+    )
+    .await;
+    assert_eq!(confirm.status(), StatusCode::OK);
+
+    let session = get(&app, "/v1/auth/session", Some(&cookie)).await;
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["mfa_enrollment_required"], false);
+    assert_eq!(session["aal"], 2);
+
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn platform_auditor_roles_require_mfa() {
+    let (pool, app, email, identity_id) = fixture_with_admin_mfa(true).await;
+    sqlx::query("DELETE FROM platform_admins WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("remove platform admin");
+    let role_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM roles WHERE organization_id IS NULL AND key = 'platform_auditor'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("platform auditor role");
+    sqlx::query("INSERT INTO platform_role_assignments (identity_id, role_id) VALUES ($1, $2)")
+        .bind(identity_id)
+        .bind(role_id)
+        .execute(&pool)
+        .await
+        .expect("assign platform auditor");
+
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+
+    let session = get(&app, "/v1/auth/session", Some(&cookie)).await;
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["mfa_enrollment_required"], true);
+    assert_eq!(
+        get(&app, "/v1/admin/audit", Some(&cookie)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn platform_admin_policy_applies_to_sessions_created_before_it() {
+    let (pool, app, email, _identity) = fixture_with_admin_mfa(false).await;
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
+
+    let strict = app_for(&pool, true, IpAddr::V4(Ipv4Addr::LOCALHOST));
+    assert_eq!(
+        get(&strict, "/v1/admin/users", Some(&cookie))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let session = get(&strict, "/v1/auth/session", Some(&cookie)).await;
+    assert_eq!(session.status(), StatusCode::OK);
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["mfa_enrollment_required"], true);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn revoking_platform_admin_takes_effect_without_restart() {
+    let (pool, app, email, identity_id) = fixture_with_admin_mfa(false).await;
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
+
+    sqlx::query("DELETE FROM platform_admins WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("revoke");
+
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    let session = get(&app, "/v1/auth/session", Some(&cookie)).await;
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["is_admin"], false);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn reset_invalidates_admin_sessions_and_requires_enrollment() {
+    let (pool, app, email, identity_id) = fixture_with_admin_mfa(true).await;
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(enroll.status(), StatusCode::OK);
+    let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
+    let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
+    let secret = enroll["secret"].as_str().expect("secret").to_owned();
+    let confirm = post_json(
+        &app,
+        "/v1/auth/mfa/enroll/confirm",
+        Some(&cookie),
+        &format!(
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
+            code_for(&secret, 0)
+        ),
+    )
+    .await;
+    assert_eq!(confirm.status(), StatusCode::OK);
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
+
+    let context = OperatorContext {
+        host: "test-host",
+        environment: "test",
+        reason: "regression test",
+        request_id: "00000000-0000-0000-0000-000000000001",
+    };
+    neoid_authn::reset_mfa_for_operator(
+        pool.clone(),
+        MasterKeyRing::single(1, "test-master-key-for-api-mfa"),
+        identity_id,
+        &context,
+    )
+    .await
+    .expect("reset");
+
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let fresh = cookie_of(&login);
+    let session = get(&app, "/v1/auth/session", Some(&fresh)).await;
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["mfa_enrollment_required"], true);
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&fresh)).await.status(),
+        StatusCode::FORBIDDEN
+    );
 }
 
 #[tokio::test]
@@ -165,7 +426,13 @@ async fn full_mfa_flow_rejects_stale_step_up() {
     assert_eq!(session["mfa_enabled"], false);
     assert_eq!(session["aal"], 1);
 
-    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&first), "{}").await;
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&first),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(enroll.status(), StatusCode::OK);
     let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
     let factor_id = enroll["factor_id"].as_str().expect("factor id").to_owned();
@@ -183,12 +450,24 @@ async fn full_mfa_flow_rejects_stale_step_up() {
             .starts_with("data:image/svg+xml;base64,")
     );
 
+    let wrong_password = post_json(
+        &app,
+        "/v1/auth/mfa/enroll/confirm",
+        Some(&first),
+        &format!(
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"wrong password"}}"#,
+            code_for(&secret, 0)
+        ),
+    )
+    .await;
+    assert_eq!(wrong_password.status(), StatusCode::UNAUTHORIZED);
+
     let confirm = post_json(
         &app,
         "/v1/auth/mfa/enroll/confirm",
         Some(&first),
         &format!(
-            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
             code_for(&secret, 0)
         ),
     )
@@ -319,9 +598,20 @@ async fn full_mfa_flow_rejects_stale_step_up() {
     let disable = app.clone().oneshot(disable).await.expect("response");
     assert_eq!(disable.status(), StatusCode::NO_CONTENT);
 
+    // Disabling MFA revokes every session, including the one used above.
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let reauthenticated = cookie_of(&login);
+
     let password = Request::put("/v1/auth/password")
         .header(header::CONTENT_TYPE, "application/json")
-        .header(header::COOKIE, &elevated)
+        .header(header::COOKIE, &reauthenticated)
         .body(Body::from(format!(
             r#"{{"current_password":"{PASSWORD}","new_password":"{NEW_PASSWORD}"}}"#
         )))
@@ -415,7 +705,13 @@ async fn admin_listing_reports_whether_mfa_is_configured() {
         .expect("identity");
     assert_eq!(user["mfa_enabled"], false);
 
-    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&cookie), "{}").await;
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(enroll.status(), StatusCode::OK);
     let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
     let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
@@ -425,7 +721,7 @@ async fn admin_listing_reports_whether_mfa_is_configured() {
         "/v1/auth/mfa/enroll/confirm",
         Some(&cookie),
         &format!(
-            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
             code_for(&secret, 0)
         ),
     )
@@ -481,9 +777,11 @@ async fn required_mfa_login_only_allows_enrollment() {
     let body: Value = serde_json::from_str(&body_of(login).await).expect("json");
     assert_eq!(body["mfa_enrollment_required"], true);
 
+    // A restricted session may inspect and revoke its own sessions; only
+    // tenant and administrative resources stay blocked.
     assert_eq!(
         get(&app, "/v1/auth/sessions", Some(&cookie)).await.status(),
-        StatusCode::FORBIDDEN
+        StatusCode::OK
     );
     for path in [
         format!("/v1/organizations/{organization}/members"),
@@ -533,7 +831,13 @@ async fn required_mfa_login_only_allows_enrollment() {
         StatusCode::OK
     );
 
-    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&cookie), "{}").await;
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(enroll.status(), StatusCode::OK);
     let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
     let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
@@ -543,7 +847,7 @@ async fn required_mfa_login_only_allows_enrollment() {
         "/v1/auth/mfa/enroll/confirm",
         Some(&cookie),
         &format!(
-            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
             code_for(&secret, 0)
         ),
     )
@@ -601,7 +905,13 @@ async fn administrator_can_reset_another_users_mfa() {
     assert_eq!(target_login.status(), StatusCode::NO_CONTENT);
     let target_cookie = cookie_of(&target_login);
 
-    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&target_cookie), "{}").await;
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&target_cookie),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(enroll.status(), StatusCode::OK);
     let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
     let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
@@ -611,7 +921,7 @@ async fn administrator_can_reset_another_users_mfa() {
         "/v1/auth/mfa/enroll/confirm",
         Some(&target_cookie),
         &format!(
-            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
             code_for(&secret, 0)
         ),
     )
@@ -700,4 +1010,373 @@ async fn administrator_can_reset_another_users_mfa() {
         .execute(&pool)
         .await
         .expect("cleanup");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn non_admin_is_unaffected_by_the_platform_admin_policy() {
+    let (pool, app, _admin_email, _admin_id) = fixture_with_admin_mfa(true).await;
+    let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
+    let email =
+        EmailAddress::parse(&format!("plain-{}@example.com", Uuid::now_v7())).expect("email");
+    let identity_id = identities
+        .register(Registration::new(email.clone()))
+        .await
+        .expect("identity");
+    sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("verify");
+    sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("activate");
+    sqlx::query("INSERT INTO password_credentials (identity_id, password_hash) VALUES ($1, $2)")
+        .bind(identity_id)
+        .bind(hash_password(PASSWORD).expect("hash"))
+        .execute(&pool)
+        .await
+        .expect("credentials");
+
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(
+            r#"{{"email":"{}","password":"{PASSWORD}"}}"#,
+            email.normalized()
+        ),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+    let session = get(&app, "/v1/auth/session", Some(&cookie)).await;
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["mfa_enrollment_required"], false);
+    assert_eq!(session["mfa_verification_required"], false);
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn bootstrap_does_not_restore_a_revoked_platform_admin() {
+    let (pool, _app, _email, identity_id) = fixture_with_admin_mfa(false).await;
+    let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
+    let other_email =
+        EmailAddress::parse(&format!("other-admin-{}@example.com", Uuid::now_v7())).expect("email");
+    let other = identities
+        .register(Registration::new(other_email))
+        .await
+        .expect("identity");
+    sqlx::query("INSERT INTO platform_admins (identity_id) VALUES ($1)")
+        .bind(other)
+        .execute(&pool)
+        .await
+        .expect("other admin");
+    sqlx::query("DELETE FROM platform_admins WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("revoke");
+
+    let admin = neoid_admin::AdminService::new(pool.clone());
+    admin
+        .ensure_admins(&[identity_id])
+        .await
+        .expect("bootstrap");
+    assert!(
+        !admin.is_platform_admin(identity_id).await.expect("status"),
+        "bootstrap must not reinsert a revoked administrator while another admin exists"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn revoking_platform_admin_revokes_existing_sessions() {
+    let (pool, app, email, identity_id) = fixture_with_admin_mfa(false).await;
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+
+    let actor = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer))
+        .register(Registration::new(
+            EmailAddress::parse(&format!("revoker-{}@example.com", Uuid::now_v7())).expect("email"),
+        ))
+        .await
+        .expect("actor");
+    let role_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM roles WHERE organization_id IS NULL AND key = 'platform_auditor'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("platform auditor role");
+    sqlx::query("INSERT INTO platform_role_assignments (identity_id, role_id) VALUES ($1, $2)")
+        .bind(identity_id)
+        .bind(role_id)
+        .execute(&pool)
+        .await
+        .expect("assign platform role");
+
+    neoid_admin::AdminService::new(pool.clone())
+        .set_admin(actor, identity_id, false, None)
+        .await
+        .expect("revoke");
+
+    assert_eq!(
+        get(&app, "/v1/auth/session", Some(&cookie)).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM platform_role_assignments WHERE identity_id = $1")
+            .bind(identity_id)
+            .fetch_one(&pool)
+            .await
+            .expect("roles");
+    assert_eq!(
+        remaining, 0,
+        "platform roles must be revoked with the admin"
+    );
+    let audited: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM audit_events
+                         WHERE action = 'admin.user.revoke' AND actor_identity_id = $1)",
+    )
+    .bind(actor)
+    .fetch_one(&pool)
+    .await
+    .expect("audit");
+    assert!(
+        audited,
+        "revocation must be audited in the same transaction"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn mfa_reauthentication_does_not_trim_passwords() {
+    let (pool, app, email, identity_id) = fixture_with_admin_mfa(false).await;
+    let spaced = "  spaced password  ";
+    let phc = hash_password(spaced).expect("hash");
+    sqlx::query("UPDATE password_credentials SET password_hash = $2 WHERE identity_id = $1")
+        .bind(identity_id)
+        .bind(phc)
+        .execute(&pool)
+        .await
+        .expect("credentials");
+
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{spaced}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+
+    let trimmed = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        r#"{"password":"spaced password"}"#,
+    )
+    .await;
+    let trimmed_status = trimmed.status();
+    let trimmed_body = body_of(trimmed).await;
+    assert_eq!(
+        trimmed_status,
+        StatusCode::UNAUTHORIZED,
+        "unexpected body: {trimmed_body}"
+    );
+
+    let empty = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        r#"{"password":""}"#,
+    )
+    .await;
+    assert_eq!(empty.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{spaced}"}}"#),
+    )
+    .await;
+    assert_eq!(enroll.status(), StatusCode::OK);
+    let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
+    let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
+    let secret = enroll["secret"].as_str().expect("secret").to_owned();
+
+    let trimmed_confirm = post_json(
+        &app,
+        "/v1/auth/mfa/enroll/confirm",
+        Some(&cookie),
+        &format!(
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"spaced password"}}"#,
+            code_for(&secret, 0)
+        ),
+    )
+    .await;
+    assert_eq!(trimmed_confirm.status(), StatusCode::UNAUTHORIZED);
+
+    let confirm = post_json(
+        &app,
+        "/v1/auth/mfa/enroll/confirm",
+        Some(&cookie),
+        &format!(
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{spaced}"}}"#,
+            code_for(&secret, 0)
+        ),
+    )
+    .await;
+    assert_eq!(confirm.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn spaces_only_passwords_are_not_treated_as_empty() {
+    let (pool, app, email, identity_id) = fixture_with_admin_mfa(false).await;
+    let spaces = "   ";
+    let phc = hash_password(spaces).expect("hash");
+    sqlx::query("UPDATE password_credentials SET password_hash = $2 WHERE identity_id = $1")
+        .bind(identity_id)
+        .bind(phc)
+        .execute(&pool)
+        .await
+        .expect("credentials");
+
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{spaces}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{spaces}"}}"#),
+    )
+    .await;
+    assert_eq!(enroll.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn bootstrap_marker_prevents_reseeding_an_empty_table() {
+    let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
+    let setup = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await
+        .expect("setup pool");
+    let schema = format!("bootstrap_{}", Uuid::now_v7().simple());
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&setup)
+        .await
+        .expect("schema");
+    sqlx::query(&format!(
+        "CREATE TABLE {schema}.platform_admins (identity_id uuid PRIMARY KEY)"
+    ))
+    .execute(&setup)
+    .await
+    .expect("admins table");
+    sqlx::query(&format!(
+        "CREATE TABLE {schema}.platform_admin_bootstrap (
+            id boolean PRIMARY KEY DEFAULT true CHECK (id),
+            seeded_at timestamptz NOT NULL DEFAULT now()
+        )"
+    ))
+    .execute(&setup)
+    .await
+    .expect("marker table");
+
+    let options: PgConnectOptions = url.parse().expect("database url");
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options.options([("search_path", schema.as_str())]))
+        .await
+        .expect("isolated pool");
+    let admin = neoid_admin::AdminService::new(pool.clone());
+    let identity = Uuid::now_v7();
+    admin
+        .ensure_admins(&[identity])
+        .await
+        .expect("first bootstrap");
+    assert!(admin.is_platform_admin(identity).await.expect("seeded"));
+
+    sqlx::query("DELETE FROM platform_admins")
+        .execute(&pool)
+        .await
+        .expect("empty table");
+    admin
+        .ensure_admins(&[identity])
+        .await
+        .expect("second bootstrap");
+    assert!(
+        !admin.is_platform_admin(identity).await.expect("marker"),
+        "the one-shot marker must prevent re-seeding an emptied table"
+    );
+
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&setup)
+        .await
+        .expect("cleanup");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn mfa_reauth_is_throttled() {
+    let (_pool, app, email, _identity) = fixture_with_admin_mfa(true).await;
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+
+    for _ in 0..10 {
+        let response = post_json(
+            &app,
+            "/v1/auth/mfa/enroll",
+            Some(&cookie),
+            r#"{"password":"wrong password"}"#,
+        )
+        .await;
+        assert!(
+            matches!(
+                response.status(),
+                StatusCode::UNAUTHORIZED | StatusCode::TOO_MANY_REQUESTS
+            ),
+            "unexpected status: {}",
+            response.status()
+        );
+    }
+    let locked = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        r#"{"password":"wrong password"}"#,
+    )
+    .await;
+    assert_eq!(locked.status(), StatusCode::TOO_MANY_REQUESTS);
 }

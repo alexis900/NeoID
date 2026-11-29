@@ -14,7 +14,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use sha2::{Digest as _, Sha256};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 
 /// Throttling thresholds.
 #[derive(Debug, Clone, Copy)]
@@ -193,6 +193,43 @@ impl DbThrottle {
 
     /// Rejects the attempt while a lock or backoff is active.
     pub async fn check(&self, account: &str, ip: &str) -> sqlx::Result<Option<Duration>> {
+        let mut transaction = self.pool.begin().await?;
+        let remaining = self.check_in(&mut transaction, account, ip).await?;
+        transaction.commit().await?;
+        Ok(remaining)
+    }
+
+    /// Serializes attempts for an account inside the caller's transaction.
+    pub async fn lock_account_in(
+        &self,
+        connection: &mut PgConnection,
+        account: &str,
+    ) -> sqlx::Result<()> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(self.key("lock-a", account))
+            .execute(&mut *connection)
+            .await?;
+        Ok(())
+    }
+
+    /// Serializes attempts from an address inside the caller's transaction.
+    pub async fn lock_ip_in(&self, connection: &mut PgConnection, ip: &str) -> sqlx::Result<()> {
+        if ip != "unknown" {
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                .bind(self.key("lock-i", ip))
+                .execute(&mut *connection)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Rejects the attempt using a caller-owned connection.
+    pub async fn check_in(
+        &self,
+        connection: &mut PgConnection,
+        account: &str,
+        ip: &str,
+    ) -> sqlx::Result<Option<Duration>> {
         let mut keys = vec![self.key("a", account)];
         if ip != "unknown" {
             keys.push(self.key("i", ip));
@@ -204,7 +241,7 @@ impl DbThrottle {
                 AND locked_until > now()",
         )
         .bind(&keys)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *connection)
         .await?;
         Ok(remaining
             .filter(|seconds| *seconds > 0.0)
@@ -214,6 +251,19 @@ impl DbThrottle {
     /// Records a failed attempt and applies backoff or the long lock.
     pub async fn record_failure(&self, account: &str, ip: &str) -> sqlx::Result<()> {
         let mut transaction = self.pool.begin().await?;
+        self.record_failure_in(&mut transaction, account, ip)
+            .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Records a failed attempt using a caller-owned connection.
+    pub async fn record_failure_in(
+        &self,
+        connection: &mut PgConnection,
+        account: &str,
+        ip: &str,
+    ) -> sqlx::Result<()> {
         let mut entries = vec![("a", account, self.config.account_threshold)];
         // `unknown` is the internal sentinel used when no address is available;
         // there is no IP counter to update in that case.
@@ -244,7 +294,7 @@ impl DbThrottle {
             )
             .bind(&key)
             .bind(self.config.window.as_secs_f64())
-            .fetch_one(&mut *transaction)
+            .fetch_one(&mut *connection)
             .await?;
             let failures = u32::try_from(failures).unwrap_or(u32::MAX);
             let delay = if failures >= threshold {
@@ -264,18 +314,29 @@ impl DbThrottle {
             )
             .bind(&key)
             .bind(delay.as_secs_f64())
-            .execute(&mut *transaction)
+            .execute(&mut *connection)
             .await?;
         }
-        transaction.commit().await?;
         Ok(())
     }
 
     /// Clears account failures after a successful login.
     pub async fn record_success(&self, account: &str) -> sqlx::Result<()> {
+        let mut transaction = self.pool.begin().await?;
+        self.record_success_in(&mut transaction, account).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Clears account failures using a caller-owned connection.
+    pub async fn record_success_in(
+        &self,
+        connection: &mut PgConnection,
+        account: &str,
+    ) -> sqlx::Result<()> {
         sqlx::query("DELETE FROM throttle_entries WHERE key = $1")
             .bind(self.key("a", account))
-            .execute(&self.pool)
+            .execute(&mut *connection)
             .await?;
         Ok(())
     }

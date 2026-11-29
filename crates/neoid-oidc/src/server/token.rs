@@ -1,7 +1,14 @@
 //! Token exchange, refresh rotation and access token validation.
 
 use super::*;
+use neoid_authn::{AdminMfaRequirement, admin_mfa_requirement};
 use neoid_identity::token::{self as identity_token, PlainToken};
+
+#[derive(Clone, Copy)]
+enum FamilyClaim {
+    New(Uuid),
+    Rotate { family_id: Uuid, previous_id: Uuid },
+}
 
 impl OidcService {
     /// Exchanges a code or refresh token.
@@ -55,6 +62,7 @@ impl OidcService {
         })
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn exchange_code(
         &self,
         request: &TokenRequest,
@@ -102,32 +110,88 @@ impl OidcService {
         let Some(session_id) = session_id else {
             return Err(ServerError::InvalidGrant);
         };
-        let session_alive: bool = sqlx::query_scalar(
-            "SELECT EXISTS (
-                SELECT 1 FROM sessions
-                 WHERE id = $1 AND revoked_at IS NULL AND absolute_expires_at > now()
-             )",
+        let identity_id: Uuid = row.try_get("identity_id")?;
+        let session: Option<(i16, Vec<String>, i64)> = sqlx::query_as(
+            "SELECT s.aal, s.amr,
+                    EXTRACT(EPOCH FROM s.last_authenticated_at)::bigint
+               FROM sessions s
+               JOIN identities i ON i.id = s.identity_id
+              WHERE s.id = $1
+                AND s.identity_id = $2
+                AND s.revoked_at IS NULL
+                AND s.absolute_expires_at > now()
+                AND i.status = 'active'",
         )
         .bind(session_id)
-        .fetch_one(&self.pool)
+        .bind(identity_id)
+        .fetch_optional(&self.pool)
         .await?;
-        if !session_alive {
+        let Some((session_aal, session_amr, session_auth_time)) = session else {
             return Err(ServerError::InvalidGrant);
+        };
+        let pending_family = Uuid::now_v7();
+        let result = self
+            .issue_tokens(
+                client,
+                identity_id,
+                row.try_get("organization_id")?,
+                &parse_scopes(&row.try_get::<String, _>("scope")?),
+                Some(row.try_get::<String, _>("nonce")?),
+                session_auth_time,
+                session_amr,
+                session_aal,
+                Some(session_id),
+                Some(FamilyClaim::New(pending_family)),
+                true,
+            )
+            .await;
+        if matches!(result, Err(ServerError::AccessDenied)) {
+            self.revoke_session(session_id, "mfa policy").await?;
         }
-        self.issue_tokens(
-            client,
-            row.try_get("identity_id")?,
-            row.try_get("organization_id")?,
-            &parse_scopes(&row.try_get::<String, _>("scope")?),
-            Some(row.try_get::<String, _>("nonce")?),
-            row.try_get("auth_time")?,
-            row.try_get("amr")?,
-            row.try_get("aal")?,
-            Some(session_id),
-            None,
-            true,
-        )
-        .await
+        if result.is_err() {
+            // The code is already consumed. Do not leave a refresh family that
+            // can never be used consistently after a partial issuance failure.
+            sqlx::query(
+                "UPDATE refresh_token_families
+                    SET revoked_at = now(), revoke_reason = 'code exchange failure'
+                  WHERE id = $1 AND session_id = $2 AND revoked_at IS NULL",
+            )
+            .bind(pending_family)
+            .bind(session_id)
+            .execute(&self.pool)
+            .await?;
+            return result;
+        }
+        if result.is_ok() {
+            // A revocation may have committed while the code was being
+            // exchanged. Do not hand out tokens for a session that is no
+            // longer alive; the code is already consumed.
+            let alive: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM sessions s
+                      JOIN identities i ON i.id = s.identity_id
+                     WHERE s.id = $1
+                       AND s.revoked_at IS NULL
+                       AND s.absolute_expires_at > now()
+                       AND i.status = 'active'
+                 )",
+            )
+            .bind(session_id)
+            .fetch_one(&self.pool)
+            .await?;
+            if !alive {
+                sqlx::query(
+                    "UPDATE refresh_token_families
+                        SET revoked_at = now(), revoke_reason = 'session revoked'
+                      WHERE session_id = $1 AND revoked_at IS NULL",
+                )
+                .bind(session_id)
+                .execute(&self.pool)
+                .await?;
+                return Err(ServerError::InvalidGrant);
+            }
+        }
+        result
     }
 
     #[allow(clippy::too_many_lines)]
@@ -157,33 +221,21 @@ impl OidcService {
         .fetch_optional(&self.pool)
         .await?
         .ok_or(ServerError::InvalidGrant)?;
+
+        let token_id: Uuid = row.try_get("id")?;
+        let family_id: Uuid = row.try_get("family_id")?;
+        let session_id: Option<Uuid> = row.try_get("session_id")?;
+        let identity_id: Uuid = row.try_get("identity_id")?;
+        let organization_id: Uuid = row.try_get("organization_id")?;
+
         if row.try_get::<bool, _>("used")? {
-            let family_id: Uuid = row.try_get("family_id")?;
-            let session_id: Option<Uuid> = row.try_get("session_id")?;
-            sqlx::query("UPDATE refresh_token_families SET revoked_at = now(), revoke_reason = 'reuse' WHERE id = $1")
-                .bind(family_id)
-                .execute(&self.pool)
-                .await?;
-            if let Some(session_id) = session_id {
-                sqlx::query(
-                    "UPDATE sessions
-                        SET revoked_at = now(), revoke_reason = 'refresh reuse'
-                      WHERE id = $1 AND revoked_at IS NULL",
-                )
-                .bind(session_id)
-                .execute(&self.pool)
-                .await?;
+            if self.refresh_used_recently(token_id).await? {
+                // A concurrent retry lost the rotation race; reject it
+                // without destroying the session for the winner.
+                return Err(ServerError::InvalidGrant);
             }
-            self.audit
-                .record_denied(
-                    Some(row.try_get("identity_id")?),
-                    Some(row.try_get("organization_id")?),
-                    "oidc.refresh.reused",
-                    Some(&family_id.to_string()),
-                    None,
-                )
-                .await
-                .ok();
+            self.revoke_refresh_reuse(family_id, session_id, identity_id, organization_id)
+                .await?;
             return Err(ServerError::InvalidGrant);
         }
         if row.try_get::<bool, _>("expired")?
@@ -195,23 +247,24 @@ impl OidcService {
         if row.try_get::<Uuid, _>("client_id")? != client.id {
             return Err(ServerError::InvalidGrant);
         }
-        let token_id: Uuid = row.try_get("id")?;
-        let family_id: Uuid = row.try_get("family_id")?;
-        let session_id: Option<Uuid> = row.try_get("session_id")?;
-        let session_alive: bool = sqlx::query_scalar(
-            "SELECT EXISTS (
-                SELECT 1 FROM sessions
-                 WHERE id = $1 AND revoked_at IS NULL AND absolute_expires_at > now()
-             )",
+        let session: Option<(i16, Vec<String>, i64)> = sqlx::query_as(
+            "SELECT s.aal, s.amr,
+                    EXTRACT(EPOCH FROM s.last_authenticated_at)::bigint
+               FROM sessions s
+               JOIN identities i ON i.id = s.identity_id
+              WHERE s.id = $1
+                AND s.identity_id = $2
+                AND s.revoked_at IS NULL
+                AND s.absolute_expires_at > now()
+                AND i.status = 'active'",
         )
         .bind(session_id)
-        .fetch_one(&self.pool)
+        .bind(identity_id)
+        .fetch_optional(&self.pool)
         .await?;
-        if !session_alive {
+        let Some((session_aal, session_amr, session_auth_time)) = session else {
             return Err(ServerError::InvalidGrant);
-        }
-        let identity_id: Uuid = row.try_get("identity_id")?;
-        let organization_id: Uuid = row.try_get("organization_id")?;
+        };
         let application = self
             .applications
             .application_by_id(client.application_id)
@@ -234,24 +287,126 @@ impl OidcService {
             .await?;
             return Err(ServerError::InvalidGrant);
         }
-        sqlx::query("UPDATE refresh_tokens SET used_at = now() WHERE id = $1")
-            .bind(token_id)
+
+        // Claim the token atomically: two concurrent refreshes can read the
+        // same unused row, but only one conditional UPDATE can win. The loser
+        // is treated as reuse and its family is revoked.
+        let claimed: Option<Uuid> = sqlx::query_scalar(
+            "UPDATE refresh_tokens
+                SET used_at = now()
+              WHERE id = $1
+                AND used_at IS NULL
+                AND revoked_at IS NULL
+                AND expires_at > now()
+              RETURNING id",
+        )
+        .bind(token_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        if claimed.is_none() {
+            if self.refresh_used_recently(token_id).await? {
+                return Err(ServerError::InvalidGrant);
+            }
+            self.revoke_refresh_reuse(family_id, session_id, identity_id, organization_id)
+                .await?;
+            return Err(ServerError::InvalidGrant);
+        }
+
+        let result = self
+            .issue_tokens(
+                client,
+                identity_id,
+                organization_id,
+                &parse_scopes(&row.try_get::<String, _>("scope")?),
+                None,
+                session_auth_time,
+                session_amr,
+                session_aal,
+                session_id,
+                Some(FamilyClaim::Rotate {
+                    family_id,
+                    previous_id: token_id,
+                }),
+                true,
+            )
+            .await;
+        if result.is_err() {
+            // The token is already claimed. Fail closed and invalidate the
+            // family instead of leaving a consumed token with a live family.
+            self.revoke_family_and_session(family_id, session_id, "refresh failure")
+                .await?;
+            return result;
+        }
+        // A revocation may have committed while the tokens were being issued.
+        // Re-check before returning them; the refresh token is already claimed,
+        // so a revoked session must invalidate the whole family.
+        let alive: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1 FROM sessions s
+                  JOIN identities i ON i.id = s.identity_id
+                 WHERE s.id = $1
+                   AND s.revoked_at IS NULL
+                   AND s.absolute_expires_at > now()
+                   AND i.status = 'active'
+             )",
+        )
+        .bind(session_id)
+        .fetch_one(&self.pool)
+        .await?;
+        if !alive {
+            self.revoke_family_and_session(family_id, session_id, "session revoked")
+                .await?;
+            return Err(ServerError::InvalidGrant);
+        }
+        result
+    }
+
+    async fn refresh_used_recently(&self, token_id: Uuid) -> Result<bool, ServerError> {
+        let recent: bool = sqlx::query_scalar(
+            "SELECT used_at IS NOT NULL AND used_at > now() - interval '2 seconds'
+               FROM refresh_tokens WHERE id = $1",
+        )
+        .bind(token_id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(recent)
+    }
+
+    async fn revoke_refresh_reuse(
+        &self,
+        family_id: Uuid,
+        session_id: Option<Uuid>,
+        identity_id: Uuid,
+        organization_id: Uuid,
+    ) -> Result<(), ServerError> {
+        sqlx::query("UPDATE refresh_token_families SET revoked_at = now(), revoke_reason = 'reuse' WHERE id = $1")
+            .bind(family_id)
             .execute(&self.pool)
             .await?;
-        self.issue_tokens(
-            client,
-            identity_id,
-            organization_id,
-            &parse_scopes(&row.try_get::<String, _>("scope")?),
-            None,
-            row.try_get("auth_time")?,
-            row.try_get("amr")?,
-            row.try_get("aal")?,
-            session_id,
-            Some((family_id, token_id)),
-            true,
-        )
-        .await
+        if let Some(session_id) = session_id {
+            sqlx::query(
+                "UPDATE sessions
+                    SET revoked_at = now(), revoke_reason = 'refresh reuse'
+                  WHERE id = $1 AND revoked_at IS NULL",
+            )
+            .bind(session_id)
+            .execute(&self.pool)
+            .await?;
+        }
+        if let Err(error) = self
+            .audit
+            .record_denied(
+                Some(identity_id),
+                Some(organization_id),
+                "oidc.refresh.reused",
+                Some(&family_id.to_string()),
+                None,
+            )
+            .await
+        {
+            tracing::error!(%error, "cannot audit refresh token reuse");
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -267,7 +422,7 @@ impl OidcService {
         amr: Vec<String>,
         aal: i16,
         session_id: Option<Uuid>,
-        family: Option<(Uuid, Uuid)>,
+        family: Option<FamilyClaim>,
         refresh: bool,
     ) -> Result<TokenResponse, ServerError> {
         let _ = self.refresh_keys(false).await;
@@ -288,6 +443,13 @@ impl OidcService {
             // The policy may have changed after the authorization request.
             // Never issue an aal1 token for an organization that now requires
             // a second factor.
+            return Err(ServerError::AccessDenied);
+        }
+        if admin_mfa_requirement(&self.pool, identity_id, aal)
+            .await
+            .map_err(|_| ServerError::AccessDenied)?
+            != AdminMfaRequirement::None
+        {
             return Err(ServerError::AccessDenied);
         }
         let profile = self.identity_profile(&identity_id.to_string()).await?;
@@ -342,7 +504,7 @@ impl OidcService {
                 iat: now_usize,
                 auth_time: usize::try_from(auth_time).unwrap_or(now_usize),
                 nonce,
-                amr,
+                amr: amr.clone(),
                 aal,
                 acr: access.acr.clone(),
                 sid,
@@ -360,23 +522,50 @@ impl OidcService {
             None
         };
         let refresh_token = if refresh && scopes.iter().any(|scope| scope == "offline_access") {
-            let (family_id, previous_id) = if let Some((family_id, previous_id)) = family {
-                (family_id, Some(previous_id))
-            } else {
-                let family_id = Uuid::now_v7();
-                sqlx::query(
-                    "INSERT INTO refresh_token_families
-                        (id, client_id, identity_id, organization_id, session_id)
-                     VALUES ($1, $2, $3, $4, $5)",
-                )
-                .bind(family_id)
-                .bind(client.id)
-                .bind(identity_id)
-                .bind(organization_id)
-                .bind(session_id)
-                .execute(&self.pool)
-                .await?;
-                (family_id, None)
+            let (family_id, previous_id) = match family {
+                Some(FamilyClaim::Rotate {
+                    family_id,
+                    previous_id,
+                }) => (family_id, Some(previous_id)),
+                Some(FamilyClaim::New(family_id)) => {
+                    sqlx::query(
+                        "INSERT INTO refresh_token_families
+                            (id, client_id, identity_id, organization_id, session_id,
+                             auth_time, amr, aal)
+                         VALUES ($1, $2, $3, $4, $5, to_timestamp($6), $7, $8)",
+                    )
+                    .bind(family_id)
+                    .bind(client.id)
+                    .bind(identity_id)
+                    .bind(organization_id)
+                    .bind(session_id)
+                    .bind(auth_time)
+                    .bind(&amr)
+                    .bind(aal)
+                    .execute(&self.pool)
+                    .await?;
+                    (family_id, None)
+                }
+                None => {
+                    let family_id = Uuid::now_v7();
+                    sqlx::query(
+                        "INSERT INTO refresh_token_families
+                            (id, client_id, identity_id, organization_id, session_id,
+                             auth_time, amr, aal)
+                         VALUES ($1, $2, $3, $4, $5, to_timestamp($6), $7, $8)",
+                    )
+                    .bind(family_id)
+                    .bind(client.id)
+                    .bind(identity_id)
+                    .bind(organization_id)
+                    .bind(session_id)
+                    .bind(auth_time)
+                    .bind(&amr)
+                    .bind(aal)
+                    .execute(&self.pool)
+                    .await?;
+                    (family_id, None)
+                }
             };
             let plaintext = PlainToken::generate()?;
             let hash = identity_token::hash(plaintext.expose());
@@ -405,8 +594,7 @@ impl OidcService {
                 Some(&client.client_id),
                 None,
             )
-            .await
-            .ok();
+            .await?;
         Ok(TokenResponse {
             access_token: self.sign(&access, "at+jwt")?,
             token_type: "Bearer".to_owned(),
@@ -415,6 +603,40 @@ impl OidcService {
             refresh_token,
             scope: scopes.join(" "),
         })
+    }
+
+    async fn revoke_session(&self, session_id: Uuid, reason: &str) -> Result<(), ServerError> {
+        sqlx::query(
+            "UPDATE sessions
+                SET revoked_at = now(), revoke_reason = $2
+              WHERE id = $1 AND revoked_at IS NULL",
+        )
+        .bind(session_id)
+        .bind(reason)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn revoke_family_and_session(
+        &self,
+        family_id: Uuid,
+        session_id: Option<Uuid>,
+        reason: &str,
+    ) -> Result<(), ServerError> {
+        sqlx::query(
+            "UPDATE refresh_token_families
+                SET revoked_at = now(), revoke_reason = $2
+              WHERE id = $1 AND revoked_at IS NULL",
+        )
+        .bind(family_id)
+        .bind(reason)
+        .execute(&self.pool)
+        .await?;
+        if let Some(session_id) = session_id {
+            self.revoke_session(session_id, reason).await?;
+        }
+        Ok(())
     }
 
     pub(super) async fn verify_access_token(
@@ -438,6 +660,14 @@ impl OidcService {
                 .fetch_one(&self.pool)
                 .await?;
                 if revoked {
+                    return Err(ServerError::Token);
+                }
+            }
+            if let Ok(sub) = Uuid::parse_str(&claims.sub) {
+                let requirement = admin_mfa_requirement(&self.pool, sub, claims.aal)
+                    .await
+                    .map_err(|_| ServerError::Token)?;
+                if requirement != AdminMfaRequirement::None {
                     return Err(ServerError::Token);
                 }
             }

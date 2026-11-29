@@ -84,6 +84,7 @@ cargo run -p neoid-server -- audit verify
 cargo run -p neoid-server -- keys rotate
 cargo run -p neoid-server -- keys reencrypt
 cargo run -p neoid-server -- keys verify
+cargo run -p neoid-server -- admin reset-mfa <identity-id>
 cargo run -p neoid-server -- serve
 ```
 
@@ -126,7 +127,7 @@ docker compose ps
 
 - `scripts/dev-secrets.sh` deja `deploy/secrets/` en 0700 y los ficheros en 0644 porque Compose los monta y el contenedor corre como UID 65532. No los cambies a 0400 sin ajustar el montaje.
 - `deploy/secrets/` y `.env` están ignorados; nunca los commitees.
-- `NEOID_ADMIN_IDENTITIES` solo hace bootstrap: se persiste en `platform_admins`; para revocar usa `PUT /v1/admin/users/{id}/admin` con `is_admin=false`.
+- `NEOID_ADMIN_IDENTITIES` solo siembra `platform_admins` en el primer bootstrap (marcador `platform_admin_bootstrap`). Después, `platform_admins` es la fuente de verdad: para revocar usa `PUT /v1/admin/users/{id}/admin` con `is_admin=false`, que surte efecto inmediato. Vaciar la tabla no re-siembra la variable; para un re-seed deliberado, elimina el marcador y reinicia.
 - Caddy sirve `/app/*` desde `web/dist` y proxyfica `/v1/*` al servicio `neoid`; `/metrics` no se publica.
 
 ## Commits y PRs
@@ -146,6 +147,7 @@ docker compose ps
 - Contrato: `docs/security/controls.md`; eventos: `docs/security/audit-events.md`; perfil OIDC: `docs/security/oidc-profile.md`; modelo de amenazas: `docs/security/threat-model.md`.
 - `TenantScope` se deriva de la sesión y del path; el `organization_id` nunca viene del cuerpo. Toda consulta de tenant necesita un test cross-tenant.
 - La política `mfa_required` se evalúa contra la organización de cada operación de tenant (`TenantScope`, guard y OIDC), no solo en el login; una ruta nueva que resuelva sesión debe pasar por la puerta de `crates/neoid-api/src/tenant.rs`.
+- Todo `platform_admin` y todo rol de plataforma con permisos `platform.*` debe tener MFA. La puerta `enforce_admin_mfa` limita una sesión sin factor a inscripción/logout y una con factor y `aal=1` a step-up/logout; se aplica también a OIDC (authorize, canje, refresh y UserInfo), cambio de organización y guard de permisos. El break-glass es `neoid-server admin reset-mfa <identity-id> --reason ...`, auditado como `admin.user.mfa.reset` con `operator=cli`, host, entorno, motivo, `operation_id` y resultado.
 - Las rutas de tenant se cablean en `crates/neoid-api/src/routes.rs` y se protegen con `guard(...)`; una ruta nueva sin guard es un fallo de autorización.
 - Las operaciones sensibles exigen step-up de ≤5 min; no basta con `require_admin`.
 - La auditoría es append-only por contrato (`AC-07`); no añadas código que actualice o borre `audit_events`.

@@ -83,17 +83,48 @@ PostgreSQL  ── red privada, sin exposición pública
 
 - TOTP no es resistente a phishing en tiempo real; passkeys queda como evolución posterior a 1.0.
 - El administrador de plataforma puede operar sobre cualquier organización; se
-  compensa con auditoría y step-up. **Decisión recomendada:** exigir un factor
-  MFA a toda cuenta `platform_admin` (o documentar una excepción break-glass con
-  credenciales custodiadas), porque `require_step_up` es un no-op cuando el
-  administrador no tiene factor. No se cambia en esta remediación: afecta a la
-  política global y requiere decisión de producto.
-- Las sesiones de otros dispositivos no se revocan al desactivar MFA; conservan
-  `aal=2` hasta caducar y `require_step_up` deja de exigir código. Aceptado
-  hasta definir si la desactivación debe bloquearse cuando alguna organización
-  activa exige MFA.
+  compensa con auditoría y step-up. **Decisión aplicada:** toda cuenta
+  `platform_admin` debe tener un factor. Sin factor, la sesión queda limitada a
+  inscripción, sesión y logout; con factor y `aal=1`, a step-up. La puerta se
+  aplica también a OIDC (authorize, canje, refresh y UserInfo), cambio de
+  organización y guard de permisos. El break-glass es
+  `neoid-server admin reset-mfa <identity>`, auditado con host, entorno, motivo,
+  `operation_id` y resultado, y con acceso al host y a la master key.
+- `NEOID_ADMIN_IDENTITIES` solo siembra `platform_admins` en el primer bootstrap
+  (marcador `platform_admin_bootstrap`). Una vez existe el marcador, la tabla es
+  la fuente de verdad y la retirada por API es efectiva sin reiniciar. Vaciar la
+  tabla no re-siembra la variable; el re-seed exige borrar el marcador de forma
+  deliberada.
+- La inscripción de TOTP exige la contraseña actual además de la cookie: una
+  cookie robada por sí sola no permite registrar un factor. Si la contraseña
+  también está comprometida, MFA no puede impedir que el atacante inscriba su
+  propio factor; el break-glass debe acompañarse de un cambio de contraseña y
+  de la revisión de la cuenta. Es un límite del modelo contraseña + TOTP, no un
+  bypass de la puerta.
+- Desactivar MFA revoca todas las sesiones del usuario en la misma transacción;
+  ya no quedan sesiones `aal=2` vivas tras la desactivación. Si alguna
+  organización activa exige MFA, el usuario deberá volver a inscribir un factor
+  antes de operar en ella.
+- Login, `verify_mfa`, cambio de contraseña, reautenticación de contraseña y
+  reset/desactivación de MFA serializan por identidad. Un login que ya verificó
+  la contraseña anterior no puede crear una sesión después del barrido de
+  `change_password`; una ráfaga de reautenticación no supera el throttle.
+- La auditoría de emisión de tokens/código, consentimiento, login/MFA y cambios de
+  contraseña/estado falla cerrada. Las denegaciones y revocaciones registran el
+  error sin deshacer la protección ya aplicada.
+- La rotación de refresh usa un `UPDATE` condicional: dos refresh concurrentes
+  solo rotan una vez; un reintento dentro de 2 s se rechaza sin cerrar la sesión
+  y una reutilización posterior revoca la familia. Un fallo al emitir el token
+  nuevo revoca la familia y obliga a reautorizar; la sesión se revalida antes de
+  devolver los tokens.
 - Un cambio de organización no revoca access tokens ni familias de refresh OIDC
   ya emitidos para el tenant anterior; siguen vigentes hasta su expiración.
+- Los access tokens son JWT validables offline hasta su `exp` (10 min por
+  defecto). UserInfo comprueba revocación, sesión y política, pero un recurso
+  que solo valide la firma no ve una revocación previa; para tiempo real debe
+  usar introspección o UserInfo. Es una propiedad del modelo JWT, no una puerta
+  de MFA. `auth_time` usa `sessions.last_authenticated_at` y se recalcula en el
+  canje y el refresh.
 - La aplicación es un único proceso en 0.x; la alta disponibilidad no forma parte del alcance.
 - El throttle persiste en PostgreSQL y se comparte entre réplicas; si la base no está disponible, la autenticación falla cerrada.
 - La verificación de email depende del proveedor SMTP configurado.

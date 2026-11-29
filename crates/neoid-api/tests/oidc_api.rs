@@ -61,23 +61,54 @@ async fn body_of(response: Response<Body>) -> String {
 }
 
 async fn session(pool: &PgPool, identity_id: Uuid, organization_id: Uuid) -> String {
+    session_with_aal(pool, identity_id, organization_id, 1).await
+}
+
+async fn session_with_aal(
+    pool: &PgPool,
+    identity_id: Uuid,
+    organization_id: Uuid,
+    aal: i16,
+) -> String {
     let token = format!("session-{}", Uuid::now_v7());
     let hash = neoid_identity::token::hash(&token);
+    let amr: Vec<String> = if aal >= 2 {
+        vec!["pwd".to_owned(), "totp".to_owned()]
+    } else {
+        vec!["pwd".to_owned()]
+    };
     sqlx::query(
         "INSERT INTO sessions
             (id, identity_id, organization_id, token_hash, amr, aal,
              idle_expires_at, absolute_expires_at, idle_seconds, absolute_seconds)
-         VALUES ($1, $2, $3, $4, ARRAY['pwd'], 1,
+         VALUES ($1, $2, $3, $4, $5, $6,
                  now() + interval '1 hour', now() + interval '2 hours', 3600, 7200)",
     )
     .bind(Uuid::now_v7())
     .bind(identity_id)
     .bind(organization_id)
     .bind(hash.as_slice())
+    .bind(amr)
+    .bind(aal)
     .execute(pool)
     .await
     .expect("session");
     format!("neoid_session={token}")
+}
+
+async fn confirmed_factor(pool: &PgPool, identity_id: Uuid) {
+    sqlx::query(
+        "INSERT INTO totp_factors
+            (id, identity_id, secret_ciphertext, secret_nonce, confirmed_at)
+         VALUES ($1, $2, $3, $4, now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(identity_id)
+    .bind(vec![0_u8; 16])
+    .bind(vec![0_u8; 12])
+    .execute(pool)
+    .await
+    .expect("factor");
 }
 
 struct App {
@@ -694,6 +725,7 @@ async fn oidc_flow_supports_multiple_applications() {
         old_kid
     );
     let new_refresh = rotated["refresh_token"].as_str().expect("new refresh");
+    tokio::time::sleep(tokio::time::Duration::from_secs(6)).await;
     let rewarded = post_form(
         &app,
         "/oauth2/token",
@@ -1408,4 +1440,621 @@ async fn token_exchange_rechecks_the_mfa_policy() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let body: Value = serde_json::from_str(&body_of(response).await).expect("error");
     assert_eq!(body["error"], "access_denied");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn admin_without_factor_cannot_authorize_oidc() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    sqlx::query("INSERT INTO platform_admins (identity_id) VALUES ($1)")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("platform admin");
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session(&pool, identity_id, organization_id).await;
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        "openid profile",
+        &slug,
+        "verifier-123456789012345678901234567890123456789012345678901234567890",
+    )
+    .await;
+    assert_eq!(call.response.status(), StatusCode::FORBIDDEN);
+    let location = call
+        .response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    assert!(!location.contains("code="));
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn admin_promotion_invalidates_existing_refresh_and_access_tokens() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session(&pool, identity_id, organization_id).await;
+    let verifier = "verifier-123456789012345678901234567890123456789012345678901234567890";
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        &format!("openid offline_access {}", app_config.permission),
+        &slug,
+        verifier,
+    )
+    .await;
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let code = code_of(&redirect);
+    let response = exchange(
+        &app,
+        &app_config.client_id,
+        &code,
+        &app_config.redirect_uri,
+        verifier,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let tokens: Value = serde_json::from_str(&body_of(response).await).expect("tokens");
+    let refresh = tokens["refresh_token"].as_str().expect("refresh");
+    let access = tokens["access_token"].as_str().expect("access");
+
+    sqlx::query("INSERT INTO platform_admins (identity_id) VALUES ($1)")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("platform admin");
+
+    let denied = post_form(
+        &app,
+        "/oauth2/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh),
+            ("client_id", &app_config.client_id),
+        ],
+    )
+    .await;
+    assert!(!denied.status().is_success());
+    let family_revoked: bool = sqlx::query_scalar(
+        "SELECT revoked_at IS NOT NULL FROM refresh_token_families
+          WHERE identity_id = $1 ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(identity_id)
+    .fetch_one(&pool)
+    .await
+    .expect("family");
+    assert!(family_revoked, "the family must be revoked");
+
+    let userinfo = app
+        .clone()
+        .oneshot(
+            Request::get("/oauth2/userinfo")
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(userinfo.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn admin_with_factor_completes_authorize_and_refresh() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    sqlx::query("INSERT INTO platform_admins (identity_id) VALUES ($1)")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("platform admin");
+    confirmed_factor(&pool, identity_id).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session_with_aal(&pool, identity_id, organization_id, 2).await;
+    let verifier = "verifier-123456789012345678901234567890123456789012345678901234567890";
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        &format!("openid offline_access {}", app_config.permission),
+        &slug,
+        verifier,
+    )
+    .await;
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let code = code_of(&redirect);
+    let response = exchange(
+        &app,
+        &app_config.client_id,
+        &code,
+        &app_config.redirect_uri,
+        verifier,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let tokens: Value = serde_json::from_str(&body_of(response).await).expect("tokens");
+    let access = tokens["access_token"].as_str().expect("access");
+    let refresh = tokens["refresh_token"].as_str().expect("refresh");
+    let (key, _) = jwks_key(&app).await;
+    let claims: AccessTokenClaims = decode_claims(access, &key);
+    assert_eq!(claims.aal, 2);
+    assert!(claims.amr.iter().any(|method| method == "totp"));
+
+    let rotated = post_form(
+        &app,
+        "/oauth2/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh),
+            ("client_id", &app_config.client_id),
+        ],
+    )
+    .await;
+    assert_eq!(rotated.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn concurrent_refresh_allows_one_rotation_and_revokes_reuse() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session(&pool, identity_id, organization_id).await;
+    let verifier = "verifier-123456789012345678901234567890123456789012345678901234567890";
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        &format!("openid offline_access {}", app_config.permission),
+        &slug,
+        verifier,
+    )
+    .await;
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let code = code_of(&redirect);
+    let response = exchange(
+        &app,
+        &app_config.client_id,
+        &code,
+        &app_config.redirect_uri,
+        verifier,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let tokens: Value = serde_json::from_str(&body_of(response).await).expect("tokens");
+    let refresh = tokens["refresh_token"]
+        .as_str()
+        .expect("refresh")
+        .to_owned();
+
+    let pairs = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh.as_str()),
+        ("client_id", app_config.client_id.as_str()),
+    ];
+    let (first, second) = tokio::join!(
+        post_form(&app, "/oauth2/token", &pairs),
+        post_form(&app, "/oauth2/token", &pairs),
+    );
+    let statuses = [first.status(), second.status()];
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::OK)
+            .count(),
+        1,
+        "only one concurrent refresh may rotate the token: {statuses:?}"
+    );
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::BAD_REQUEST)
+            .count(),
+        1,
+        "the losing refresh must be rejected: {statuses:?}"
+    );
+
+    let winner = if first.status() == StatusCode::OK {
+        first
+    } else {
+        second
+    };
+    let winner: Value = serde_json::from_str(&body_of(winner).await).expect("winner");
+    let new_refresh = winner["refresh_token"].as_str().expect("new refresh");
+    let after_reuse = post_form(
+        &app,
+        "/oauth2/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", new_refresh),
+            ("client_id", &app_config.client_id),
+        ],
+    )
+    .await;
+    assert_eq!(
+        after_reuse.status(),
+        StatusCode::OK,
+        "a concurrent loser must not revoke the winner's new token"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+#[allow(clippy::too_many_lines)]
+async fn token_issuance_fails_closed_when_the_audit_fails() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session(&pool, identity_id, organization_id).await;
+    let verifier = "verifier-123456789012345678901234567890123456789012345678901234567890";
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        &format!("openid offline_access {}", app_config.permission),
+        &slug,
+        verifier,
+    )
+    .await;
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let code = code_of(&redirect);
+
+    let internal_client: Uuid =
+        sqlx::query_scalar("SELECT id FROM oauth_clients WHERE client_id = $1")
+            .bind(&app_config.client_id)
+            .fetch_one(&pool)
+            .await
+            .expect("internal client");
+    let other_family = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO refresh_token_families
+            (id, client_id, identity_id, organization_id, session_id, auth_time, amr, aal)
+         SELECT $1, $2, $3, $4, id, now(), ARRAY['pwd'], 1
+           FROM sessions WHERE identity_id = $3 LIMIT 1",
+    )
+    .bind(other_family)
+    .bind(internal_client)
+    .bind(identity_id)
+    .bind(organization_id)
+    .execute(&pool)
+    .await
+    .expect("other family");
+
+    sqlx::query("DROP TRIGGER IF EXISTS reject_token_audit_trigger ON audit_events")
+        .execute(&pool)
+        .await
+        .expect("drop stale trigger");
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION reject_token_audit() RETURNS trigger AS $$
+         BEGIN
+             IF NEW.action = 'oidc.tokens.issued' THEN
+                 RAISE EXCEPTION 'audit unavailable';
+             END IF;
+             RETURN NEW;
+         END;
+         $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await
+    .expect("function");
+    sqlx::query(
+        "CREATE TRIGGER reject_token_audit_trigger
+         BEFORE INSERT ON audit_events
+         FOR EACH ROW EXECUTE FUNCTION reject_token_audit()",
+    )
+    .execute(&pool)
+    .await
+    .expect("trigger");
+
+    let response = exchange(
+        &app,
+        &app_config.client_id,
+        &code,
+        &app_config.redirect_uri,
+        verifier,
+    )
+    .await;
+    let status = response.status();
+
+    sqlx::query("DROP TRIGGER reject_token_audit_trigger ON audit_events")
+        .execute(&pool)
+        .await
+        .expect("drop trigger");
+    sqlx::query("DROP FUNCTION reject_token_audit()")
+        .execute(&pool)
+        .await
+        .expect("drop function");
+
+    let pending_revoked: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM refresh_token_families
+             WHERE identity_id = $1 AND revoke_reason = 'code exchange failure'
+         )",
+    )
+    .bind(identity_id)
+    .fetch_one(&pool)
+    .await
+    .expect("pending family state");
+    let untouched: bool =
+        sqlx::query_scalar("SELECT revoked_at IS NULL FROM refresh_token_families WHERE id = $1")
+            .bind(other_family)
+            .fetch_one(&pool)
+            .await
+            .expect("other family state");
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        pending_revoked,
+        "the exchange family must be revoked on audit failure"
+    );
+    assert!(
+        untouched,
+        "a failed exchange must not revoke other families"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn authorization_code_uses_session_auth_time() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let token = format!("session-{}", Uuid::now_v7());
+    let hash = neoid_identity::token::hash(&token);
+    let auth_time: i64 = sqlx::query_scalar(
+        "INSERT INTO sessions
+            (id, identity_id, organization_id, token_hash, amr, aal,
+             created_at, step_up_at, last_authenticated_at,
+             idle_expires_at, absolute_expires_at, idle_seconds, absolute_seconds)
+         VALUES ($1, $2, $3, $4, ARRAY['pwd', 'totp'], 2,
+                 now() - interval '10 minutes', NULL, now() - interval '2 minutes',
+                 now() + interval '1 hour', now() + interval '2 hours', 3600, 7200)
+         RETURNING EXTRACT(EPOCH FROM last_authenticated_at)::bigint",
+    )
+    .bind(Uuid::now_v7())
+    .bind(identity_id)
+    .bind(organization_id)
+    .bind(hash.as_slice())
+    .fetch_one(&pool)
+    .await
+    .expect("aged session");
+    let cookie = format!("neoid_session={token}");
+    let verifier = "verifier-123456789012345678901234567890123456789012345678901234567890";
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        &format!("openid {}", app_config.permission),
+        &slug,
+        verifier,
+    )
+    .await;
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let code = code_of(&redirect);
+    let response = exchange(
+        &app,
+        &app_config.client_id,
+        &code,
+        &app_config.redirect_uri,
+        verifier,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let tokens: Value = serde_json::from_str(&body_of(response).await).expect("tokens");
+    let access = tokens["access_token"].as_str().expect("access");
+    let (key, _) = jwks_key(&app).await;
+    let claims: AccessTokenClaims = decode_claims(access, &key);
+    let expected = usize::try_from(auth_time).expect("auth_time");
+    assert!(
+        claims.auth_time >= expected && claims.auth_time <= expected + 5,
+        "auth_time {} should match the session authentication time {}",
+        claims.auth_time,
+        expected
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn admin_mfa_reset_invalidates_oidc_tokens() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    sqlx::query("INSERT INTO platform_admins (identity_id) VALUES ($1)")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("platform admin");
+    confirmed_factor(&pool, identity_id).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session_with_aal(&pool, identity_id, organization_id, 2).await;
+    let verifier = "verifier-123456789012345678901234567890123456789012345678901234567890";
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        &format!("openid offline_access {}", app_config.permission),
+        &slug,
+        verifier,
+    )
+    .await;
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let code = code_of(&redirect);
+    let response = exchange(
+        &app,
+        &app_config.client_id,
+        &code,
+        &app_config.redirect_uri,
+        verifier,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let tokens: Value = serde_json::from_str(&body_of(response).await).expect("tokens");
+    let refresh = tokens["refresh_token"]
+        .as_str()
+        .expect("refresh")
+        .to_owned();
+    let access = tokens["access_token"].as_str().expect("access").to_owned();
+
+    let context = neoid_authn::OperatorContext {
+        host: "test-host",
+        environment: "test",
+        reason: "oidc reset test",
+        request_id: "00000000-0000-0000-0000-000000000004",
+    };
+    neoid_authn::reset_mfa_for_operator(
+        pool.clone(),
+        MasterKeyRing::single(1, MASTER_KEY),
+        identity_id,
+        &context,
+    )
+    .await
+    .expect("reset");
+
+    let denied = post_form(
+        &app,
+        "/oauth2/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", &refresh),
+            ("client_id", &app_config.client_id),
+        ],
+    )
+    .await;
+    assert!(!denied.status().is_success());
+    let userinfo = app
+        .clone()
+        .oneshot(
+            Request::get("/oauth2/userinfo")
+                .header(header::AUTHORIZATION, format!("Bearer {access}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(userinfo.status(), StatusCode::UNAUTHORIZED);
 }

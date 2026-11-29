@@ -8,8 +8,8 @@ use std::time::Duration;
 use data_encoding::BASE32_NOPAD;
 use neoid_authn::mfa::{TOTP_DIGITS, TOTP_PERIOD, code_at, time_step, unix_now};
 use neoid_authn::{
-    AuthnError, AuthnService, Login, MfaError, MfaService, SessionConfig, SessionContext,
-    ThrottleConfig, hash_password,
+    AuthnError, AuthnService, Login, MfaError, MfaService, OperatorContext, SessionConfig,
+    SessionContext, ThrottleConfig, hash_password,
 };
 use neoid_core::MasterKeyRing;
 use neoid_identity::{DiscardingMailer, EmailAddress, IdentityService, Registration};
@@ -36,8 +36,7 @@ struct Fixture {
 
 const PASSWORD: &str = "correct horse battery staple";
 
-async fn fixture() -> Fixture {
-    let pool = pool().await;
+async fn add_identity(pool: &PgPool) -> (EmailAddress, Uuid) {
     let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
     let email = EmailAddress::parse(&format!("mfa-{}@example.com", Uuid::now_v7())).expect("email");
     let identity_id = identities
@@ -46,21 +45,27 @@ async fn fixture() -> Fixture {
         .expect("identity");
     sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
         .bind(identity_id)
-        .execute(&pool)
+        .execute(pool)
         .await
         .expect("verify");
     sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
         .bind(identity_id)
-        .execute(&pool)
+        .execute(pool)
         .await
         .expect("activate");
     let phc = hash_password(PASSWORD).expect("hash");
     sqlx::query("INSERT INTO password_credentials (identity_id, password_hash) VALUES ($1, $2)")
         .bind(identity_id)
         .bind(phc)
-        .execute(&pool)
+        .execute(pool)
         .await
         .expect("credentials");
+    (email, identity_id)
+}
+
+async fn fixture() -> Fixture {
+    let pool = pool().await;
+    let (email, identity_id) = add_identity(&pool).await;
 
     let auth = AuthnService::new(
         pool.clone(),
@@ -317,21 +322,21 @@ async fn disabling_requires_password_and_step_up() {
     let stale = fixture.auth.session(token.expose()).await.expect("session");
     let error = fixture
         .auth
-        .disable_mfa(&stale, PASSWORD)
+        .disable_mfa(&stale, PASSWORD, None)
         .await
         .expect_err("stale step-up");
     assert!(matches!(error, AuthnError::StepUpRequired));
 
     let error = fixture
         .auth
-        .disable_mfa(&session, "wrong password value")
+        .disable_mfa(&session, "wrong password value", None)
         .await
         .expect_err("wrong password");
     assert!(matches!(error, AuthnError::InvalidCredentials));
 
     fixture
         .auth
-        .disable_mfa(&session, PASSWORD)
+        .disable_mfa(&session, PASSWORD, None)
         .await
         .expect("disable");
     let status = fixture
@@ -347,6 +352,369 @@ async fn disabling_requires_password_and_step_up() {
         .login(&fixture.email, PASSWORD, None)
         .await
         .expect("password-only login");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn session_creation_waits_for_the_identity_lock() {
+    let fixture = fixture().await;
+    let (_, secret, _) = enroll(&fixture).await;
+    let login = fixture
+        .auth
+        .login(&fixture.email, PASSWORD, None)
+        .await
+        .expect("login");
+    let challenge = challenge_of(login);
+    let code = code_for(&secret, 0);
+
+    // Simulate reset_mfa/disable_mfa: they hold FOR UPDATE on the identity
+    // until the revocation sweep and the audit event commit.
+    let mut transaction = fixture.pool.begin().await.expect("transaction");
+    sqlx::query("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+        .bind(fixture.identity_id)
+        .execute(&mut *transaction)
+        .await
+        .expect("identity lock");
+
+    let blocked = tokio::time::timeout(
+        Duration::from_secs(1),
+        fixture.auth.verify_mfa(&challenge, &code, None),
+    )
+    .await;
+    assert!(
+        blocked.is_err(),
+        "verify_mfa must wait for the identity lock before creating a session"
+    );
+
+    transaction.rollback().await.expect("release lock");
+    let token = fixture
+        .auth
+        .verify_mfa(&challenge, &code, None)
+        .await
+        .expect("second factor after lock release");
+    fixture.auth.session(token.expose()).await.expect("session");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn reauthentication_throttle_is_per_address() {
+    let fixture = fixture().await;
+    for _ in 0..10 {
+        let error = fixture
+            .auth
+            .verify_password(
+                fixture.identity_id,
+                "wrong password value",
+                Some("10.0.0.1"),
+            )
+            .await
+            .expect_err("wrong password");
+        assert!(matches!(error, AuthnError::InvalidCredentials));
+    }
+    let locked = fixture
+        .auth
+        .verify_password(fixture.identity_id, PASSWORD, Some("10.0.0.1"))
+        .await
+        .expect_err("locked address");
+    assert!(matches!(locked, AuthnError::Locked(_)));
+    fixture
+        .auth
+        .verify_password(fixture.identity_id, PASSWORD, Some("10.0.0.2"))
+        .await
+        .expect("another address is not locked");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn unknown_email_burst_cannot_exceed_the_ip_threshold() {
+    let fixture = fixture().await;
+    let mut tasks = Vec::new();
+    for index in 0..40 {
+        let auth = fixture.auth.clone();
+        let email = EmailAddress::parse(&format!("unknown-{index}@example.com")).expect("email");
+        tasks.push(tokio::spawn(async move {
+            auth.login(&email, "wrong password value", Some("10.9.0.6"))
+                .await
+        }));
+    }
+    let mut invalid = 0;
+    let mut locked = 0;
+    for task in tasks {
+        match task.await.expect("join") {
+            Err(AuthnError::InvalidCredentials) => invalid += 1,
+            Err(AuthnError::Locked(_)) => locked += 1,
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+    assert!(
+        invalid < 20,
+        "the unknown-email burst must be stopped by the IP throttle: {invalid} verified"
+    );
+    assert!(locked >= 20, "most of the burst must be locked");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn concurrent_password_reset_requests_are_throttled() {
+    let fixture = fixture().await;
+    let mut tasks = Vec::new();
+    for _ in 0..20 {
+        let auth = fixture.auth.clone();
+        let email = fixture.email.clone();
+        tasks.push(tokio::spawn(async move {
+            auth.request_password_reset(&email, Some("10.9.0.5")).await
+        }));
+    }
+    for task in tasks {
+        task.await.expect("join").expect("reset request");
+    }
+    let tokens: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM email_tokens
+          WHERE identity_id = $1 AND purpose = 'reset_password'",
+    )
+    .bind(fixture.identity_id)
+    .fetch_one(&fixture.pool)
+    .await
+    .expect("tokens");
+    assert_eq!(tokens, 1, "only one reset request may pass the throttle");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn concurrent_login_burst_cannot_exceed_the_threshold() {
+    let fixture = fixture().await;
+    let mut tasks = Vec::new();
+    for _ in 0..20 {
+        let auth = fixture.auth.clone();
+        let email = fixture.email.clone();
+        tasks.push(tokio::spawn(async move {
+            auth.login(&email, "wrong password value", Some("10.9.0.2"))
+                .await
+        }));
+    }
+    let mut invalid = 0;
+    let mut locked = 0;
+    for task in tasks {
+        match task.await.expect("join") {
+            Err(AuthnError::InvalidCredentials) => invalid += 1,
+            Err(AuthnError::Locked(_)) => locked += 1,
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+    assert!(
+        invalid <= 10,
+        "the burst must not exceed the login threshold: {invalid} verified"
+    );
+    assert_eq!(invalid + locked, 20);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn concurrent_reauth_burst_cannot_exceed_the_threshold() {
+    let fixture = fixture().await;
+    let mut tasks = Vec::new();
+    for _ in 0..20 {
+        let auth = fixture.auth.clone();
+        let identity_id = fixture.identity_id;
+        tasks.push(tokio::spawn(async move {
+            auth.verify_password(identity_id, "wrong password value", Some("10.9.0.1"))
+                .await
+        }));
+    }
+    let mut invalid = 0;
+    let mut locked = 0;
+    for task in tasks {
+        match task.await.expect("join") {
+            Err(AuthnError::InvalidCredentials) => invalid += 1,
+            Err(AuthnError::Locked(_)) => locked += 1,
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+    assert_eq!(invalid, 10, "only the threshold attempts may be verified");
+    assert_eq!(locked, 10, "the rest of the burst must be rejected");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn distributed_reauthentication_is_globally_throttled() {
+    let fixture = fixture().await;
+    for attempt in 0..100_u16 {
+        let ip = format!("10.1.{}.{}", attempt / 250, attempt % 250 + 1);
+        let error = fixture
+            .auth
+            .verify_password(fixture.identity_id, "wrong password value", Some(&ip))
+            .await
+            .expect_err("wrong password");
+        assert!(matches!(error, AuthnError::InvalidCredentials));
+    }
+    let locked = fixture
+        .auth
+        .verify_password(fixture.identity_id, PASSWORD, Some("10.2.0.1"))
+        .await
+        .expect_err("global lock");
+    assert!(matches!(locked, AuthnError::Locked(_)));
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn password_change_attempts_are_throttled() {
+    let fixture = fixture().await;
+    let first = "a different long passphrase one";
+    for _ in 0..10 {
+        let error = fixture
+            .auth
+            .change_password_with_ip(
+                fixture.identity_id,
+                "wrong password value",
+                first,
+                Some("10.0.0.3"),
+            )
+            .await
+            .expect_err("wrong password");
+        assert!(matches!(error, AuthnError::InvalidCredentials));
+    }
+    let locked = fixture
+        .auth
+        .change_password_with_ip(fixture.identity_id, PASSWORD, first, Some("10.0.0.3"))
+        .await
+        .expect_err("locked address");
+    assert!(matches!(locked, AuthnError::Locked(_)));
+    fixture
+        .auth
+        .change_password_with_ip(
+            fixture.identity_id,
+            PASSWORD,
+            "a different long passphrase two",
+            Some("10.0.0.4"),
+        )
+        .await
+        .expect("correct password from another address");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn login_waits_for_a_password_change_lock() {
+    let fixture = fixture().await;
+    let new_password = "a different long passphrase";
+    let mut transaction = fixture.pool.begin().await.expect("transaction");
+    sqlx::query("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+        .bind(fixture.identity_id)
+        .execute(&mut *transaction)
+        .await
+        .expect("identity lock");
+
+    let auth = fixture.auth.clone();
+    let email = fixture.email.clone();
+    let login = tokio::spawn(async move { auth.login(&email, PASSWORD, None).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !login.is_finished(),
+        "login must wait for the identity lock before verifying the password"
+    );
+    let phc = hash_password(new_password).expect("hash");
+    sqlx::query("UPDATE password_credentials SET password_hash = $2 WHERE identity_id = $1")
+        .bind(fixture.identity_id)
+        .bind(phc)
+        .execute(&mut *transaction)
+        .await
+        .expect("change password in the locked transaction");
+    transaction.commit().await.expect("commit");
+
+    let result = login.await.expect("join");
+    assert!(
+        matches!(result, Err(AuthnError::InvalidCredentials)),
+        "the old password must fail after the change commits"
+    );
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    fixture
+        .auth
+        .login(&fixture.email, new_password, None)
+        .await
+        .expect("new password");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn concurrent_password_changes_accept_only_one_old_password() {
+    let fixture = fixture().await;
+    let first_new = "a different long passphrase one";
+    let second_new = "a different long passphrase two";
+    let auth = fixture.auth.clone();
+    let (first, second) = tokio::join!(
+        auth.change_password(fixture.identity_id, PASSWORD, first_new),
+        auth.change_password(fixture.identity_id, PASSWORD, second_new),
+    );
+    let winner = match (first.is_ok(), second.is_ok()) {
+        (true, false) => first_new,
+        (false, true) => second_new,
+        _ => panic!("exactly one change must win"),
+    };
+
+    fixture
+        .auth
+        .login(&fixture.email, winner, None)
+        .await
+        .expect("new password");
+    fixture
+        .auth
+        .login(&fixture.email, PASSWORD, None)
+        .await
+        .expect_err("old password");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn concurrent_verify_mfa_does_not_exhaust_the_pool() {
+    let fixture = fixture().await;
+    let (_, _, first_codes) = enroll(&fixture).await;
+
+    let (second_email, second_id) = add_identity(&fixture.pool).await;
+    let second_enrollment = fixture
+        .auth
+        .start_mfa_enrollment(second_id, second_email.normalized())
+        .await
+        .expect("second enroll");
+    fixture
+        .auth
+        .confirm_mfa_enrollment(
+            second_id,
+            second_enrollment.factor_id,
+            &code_for(&second_enrollment.secret, 0),
+        )
+        .await
+        .expect("second confirm");
+    sqlx::query("UPDATE totp_factors SET last_used_step = 0 WHERE id = $1")
+        .bind(second_enrollment.factor_id)
+        .execute(&fixture.pool)
+        .await
+        .expect("reset second replay state");
+
+    let first = challenge_of(
+        fixture
+            .auth
+            .login(&fixture.email, PASSWORD, None)
+            .await
+            .expect("first login"),
+    );
+    let second = challenge_of(
+        fixture
+            .auth
+            .login(&second_email, PASSWORD, None)
+            .await
+            .expect("second login"),
+    );
+
+    // The fixture pool has two connections. Each verify_mfa must use a single
+    // connection from lock to session insert, or both calls deadlock.
+    let auth = fixture.auth.clone();
+    let first_code = first_codes[0].clone();
+    let second_code = code_for(&second_enrollment.secret, 0);
+    let (first_result, second_result) = tokio::join!(
+        auth.verify_mfa(&first, &first_code, None),
+        auth.verify_mfa(&second, &second_code, None),
+    );
+    first_result.expect("first second factor");
+    second_result.expect("second second factor");
 }
 
 #[tokio::test]
@@ -760,4 +1128,81 @@ async fn mfa_login_throttling_spans_challenges() {
         assert!(matches!(error, AuthnError::Mfa(MfaError::InvalidCode)));
     }
     assert!(locked, "the account must lock within 12 attempts");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn operator_cli_reset_disables_mfa_and_audits_without_actor() {
+    let fixture = fixture().await;
+    let (_, secret, _) = enroll(&fixture).await;
+    let token = session_after_enrollment(&fixture, &secret).await;
+
+    let context = OperatorContext {
+        host: "test-host",
+        environment: "test",
+        reason: "regression test",
+        request_id: "00000000-0000-0000-0000-000000000002",
+    };
+    let revoked = neoid_authn::reset_mfa_for_operator(
+        fixture.pool.clone(),
+        MasterKeyRing::single(1, "test-master-key-for-mfa-tests"),
+        fixture.identity_id,
+        &context,
+    )
+    .await
+    .expect("operator reset");
+
+    assert!(revoked >= 1);
+    assert!(
+        !fixture
+            .auth
+            .mfa_status(fixture.identity_id)
+            .await
+            .expect("status")
+            .enabled
+    );
+    assert!(
+        fixture.auth.session(&token).await.is_err(),
+        "the operator reset must revoke every session"
+    );
+    let audited: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM audit_events
+              WHERE action = 'admin.user.mfa.reset'
+                AND actor_identity_id IS NULL
+                AND metadata->>'operator' = 'cli'
+                AND metadata->>'operator_identity_id' IS NULL
+                AND metadata->>'host' = 'test-host'
+                AND metadata->>'environment' = 'test'
+                AND metadata->>'reason' = 'regression test'
+                AND metadata->>'operation_id' = '00000000-0000-0000-0000-000000000002'
+                AND metadata->>'result' = 'completed'
+                AND metadata->>'user_id' = $1
+         )",
+    )
+    .bind(fixture.identity_id.to_string())
+    .fetch_one(&fixture.pool)
+    .await
+    .expect("audit");
+    assert!(audited, "the CLI reset must be auditable");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn operator_cli_reset_rejects_an_unknown_identity() {
+    let fixture = fixture().await;
+    let context = OperatorContext {
+        host: "test-host",
+        environment: "test",
+        reason: "regression test",
+        request_id: "00000000-0000-0000-0000-000000000003",
+    };
+    let result = neoid_authn::reset_mfa_for_operator(
+        fixture.pool.clone(),
+        MasterKeyRing::single(1, "test-master-key-for-mfa-tests"),
+        Uuid::now_v7(),
+        &context,
+    )
+    .await;
+    assert!(matches!(result, Err(AuthnError::NotFound)));
 }

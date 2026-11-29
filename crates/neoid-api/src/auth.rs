@@ -279,7 +279,8 @@ pub async fn current(
     headers: HeaderMap,
 ) -> ApiResult<Json<SessionResponse>> {
     let token = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
-    let session: SessionContext = state.auth().session(&token).await.map_err(auth_error)?;
+    let mut session: SessionContext = state.auth().session(&token).await.map_err(auth_error)?;
+    crate::tenant::enforce_admin_mfa(&state, &mut session).await?;
     let theme = state
         .identities()
         .theme(session.identity_id)
@@ -386,8 +387,11 @@ pub struct ChangePasswordRequest {
 pub async fn change_password(
     session: CurrentSession,
     State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(request): Json<ChangePasswordRequest>,
 ) -> ApiResult<StatusCode> {
+    let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
     state
         .auth()
         .require_step_up(&session)
@@ -395,10 +399,11 @@ pub async fn change_password(
         .map_err(auth_error)?;
     state
         .auth()
-        .change_password(
+        .change_password_with_ip(
             session.identity_id,
             &request.current_password,
             &request.new_password,
+            Some(&ip),
         )
         .await
         .map_err(auth_error)?;
@@ -486,7 +491,14 @@ pub async fn switch_organization(
     Json(request): Json<SwitchRequest>,
 ) -> ApiResult<Response> {
     let token = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
-    let session = state.auth().session(&token).await.map_err(auth_error)?;
+    let mut session = state.auth().session(&token).await.map_err(auth_error)?;
+    match crate::tenant::enforce_admin_mfa(&state, &mut session).await? {
+        neoid_authn::AdminMfaRequirement::None => {}
+        neoid_authn::AdminMfaRequirement::Enrollment => return Err(ApiError::Forbidden),
+        neoid_authn::AdminMfaRequirement::Verification => {
+            return Err(ApiError::StepUpRequired);
+        }
+    }
     crate::tenant::ensure_enrollment_complete(&session)?;
     let request_id = headers
         .get(crate::request_id::REQUEST_ID_HEADER)

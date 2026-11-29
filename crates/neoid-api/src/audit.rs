@@ -283,7 +283,7 @@ async fn export_response(
             ));
         }
     };
-    state
+    if let Err(error) = state
         .audit()
         .record_allowed(
             Some(actor),
@@ -293,7 +293,9 @@ async fn export_response(
             None,
         )
         .await
-        .ok();
+    {
+        tracing::error!(%error, "cannot audit audit export");
+    }
     Ok((
         StatusCode::OK,
         [

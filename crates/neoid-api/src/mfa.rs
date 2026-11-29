@@ -40,6 +40,13 @@ pub struct EnrollmentResponse {
     pub qr_data_uri: String,
 }
 
+/// Enrollment start payload.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct EnrollMfaRequest {
+    /// Current account password, required to prove the session owner.
+    pub password: String,
+}
+
 /// Enrollment confirmation payload.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ConfirmEnrollmentRequest {
@@ -47,6 +54,8 @@ pub struct ConfirmEnrollmentRequest {
     pub factor_id: Uuid,
     /// Current TOTP code.
     pub code: String,
+    /// Current account password, required to prove the session owner.
+    pub password: String,
 }
 
 /// One-time recovery codes.
@@ -110,19 +119,33 @@ pub async fn status(
 
 /// Starts TOTP enrollment and returns the secret, URI and QR.
 #[utoipa::path(post, path = "/v1/auth/mfa/enroll", tag = "auth",
+    request_body = EnrollMfaRequest,
     responses((status = 200, body = EnrollmentResponse), (status = 401), (status = 409)))]
 pub async fn enroll(
     State(state): State<AppState>,
-    identity: CurrentIdentity,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    session: CurrentSession,
+    Json(request): Json<EnrollMfaRequest>,
 ) -> ApiResult<Json<EnrollmentResponse>> {
+    let password = request.password.as_str();
+    if password.is_empty() {
+        return Err(ApiError::Validation("password is required".to_owned()));
+    }
+    let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
+    state
+        .auth()
+        .verify_password(session.identity_id, password, Some(&ip))
+        .await
+        .map_err(auth_error)?;
     let account = state
         .identities()
-        .primary_email(identity.0)
+        .primary_email(session.identity_id)
         .await
         .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
     let enrollment = state
         .auth()
-        .start_mfa_enrollment(identity.0, &account)
+        .start_mfa_enrollment(session.identity_id, &account)
         .await
         .map_err(auth_error)?;
     Ok(Json(EnrollmentResponse {
@@ -139,10 +162,22 @@ pub async fn enroll(
     responses((status = 200, body = RecoveryCodesResponse), (status = 401), (status = 422)))]
 pub async fn confirm(
     State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     session: CurrentSession,
     Json(request): Json<ConfirmEnrollmentRequest>,
 ) -> ApiResult<Json<RecoveryCodesResponse>> {
     let code = non_empty(&request.code)?;
+    let password = request.password.as_str();
+    if password.is_empty() {
+        return Err(ApiError::Validation("password is required".to_owned()));
+    }
+    let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
+    state
+        .auth()
+        .verify_password(session.identity_id, password, Some(&ip))
+        .await
+        .map_err(auth_error)?;
     let codes = state
         .auth()
         .confirm_mfa_enrollment_for_session(
@@ -193,7 +228,8 @@ pub async fn step_up(
     Json(request): Json<StepUpRequest>,
 ) -> ApiResult<Response> {
     let token = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
-    let session = state.auth().session(&token).await.map_err(auth_error)?;
+    let mut session = state.auth().session(&token).await.map_err(auth_error)?;
+    let _ = crate::tenant::enforce_admin_mfa(&state, &mut session).await?;
     crate::tenant::ensure_enrollment_complete(&session)?;
     let code = non_empty(&request.code)?;
     let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
@@ -236,12 +272,15 @@ pub async fn regenerate_recovery_codes(
     responses((status = 204), (status = 401), (status = 403), (status = 422)))]
 pub async fn disable(
     State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     session: CurrentSession,
     Json(request): Json<DisableMfaRequest>,
 ) -> ApiResult<StatusCode> {
+    let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
     state
         .auth()
-        .disable_mfa(&session, &request.password)
+        .disable_mfa(&session, &request.password, Some(&ip))
         .await
         .map_err(auth_error)?;
     Ok(StatusCode::NO_CONTENT)

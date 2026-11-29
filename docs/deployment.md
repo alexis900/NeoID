@@ -65,7 +65,7 @@ Variables de entorno del despliegue:
 | `ACME_EMAIL` | vacío | Contacto para la cuenta ACME |
 | `NEOID_HTTP_PORT` | `80` | Puerto público de HTTP |
 | `NEOID_HTTPS_PORT` | `443` | Puerto público de HTTPS |
-| `NEOID_ADMIN_IDENTITIES` | vacío | UUIDs de administradores de plataforma, separados por comas |
+| `NEOID_ADMIN_IDENTITIES` | vacío | Semilla inicial de administradores de plataforma, separados por comas; solo se aplica en el primer bootstrap (marcador `platform_admin_bootstrap`) |
 | `NEOID_MASTER_KEY_VERSION` | `1` | Generación de la master key usada para nuevas escrituras |
 | `NEOID_MASTER_KEY_PREVIOUS` | vacío | Clave anterior durante una rotación; admite `_FILE` |
 | `RUST_LOG` | `info,tower_http=warn` | Filtro de logs |
@@ -155,7 +155,7 @@ export NEOID_ADMIN_IDENTITIES=085592d9-c876-4311-93bf-d300c28982c7
 docker compose up -d
 ```
 
-`NEOID_ADMIN_IDENTITIES` solo hace bootstrap: los UUID se persisten en `platform_admins`. Quitarlos de la variable no revoca el acceso. Para revocar, otro administrador debe llamar a `PUT /v1/admin/users/{id}/admin` con `{"is_admin": false}`. Si un usuario pierde su segundo factor, otro administrador con step-up puede desactivarlo con `DELETE /v1/admin/users/{id}/mfa` o con la acción **Restablecer segundo factor** de la consola de usuarios. La desactivación, la revocación de todas las sesiones del usuario y el evento `admin.user.mfa.reset` se confirman en una sola transacción: un fallo devuelve 500 sin cambios, un usuario inexistente 404 y el auto-reset 409. El aviso por correo se envía después del commit.
+`NEOID_ADMIN_IDENTITIES` solo siembra `platform_admins` en el primer bootstrap (marcador `platform_admin_bootstrap`); después la tabla es la fuente de verdad. Quitar un UUID de la variable no revoca el acceso. Para revocar, otro administrador debe llamar a `PUT /v1/admin/users/{id}/admin` con `{"is_admin": false}`; el efecto es inmediato. Vaciar la tabla no re-siembra la variable; para un re-seed deliberado, elimina el marcador y reinicia. Si un usuario pierde su segundo factor, otro administrador con step-up puede desactivarlo con `DELETE /v1/admin/users/{id}/mfa` o con la acción **Restablecer segundo factor** de la consola de usuarios. La desactivación, la revocación de todas las sesiones del usuario y el evento `admin.user.mfa.reset` se confirman en una sola transacción: un fallo devuelve 500 sin cambios, un usuario inexistente 404 y el auto-reset 409. El aviso por correo se envía después del commit.
 
 ## Correo saliente
 
@@ -319,6 +319,29 @@ Las etiquetas nunca contienen identificadores de usuario, tenant, cliente ni IP:
 El throttle de login, MFA y recuperación persiste en PostgreSQL (`throttle_entries`): se comparte entre réplicas y sobrevive a reinicios. No requiere Redis. Si la base no está disponible, la autenticación falla cerrada.
 
 ### Retención
+
+### Reset de MFA de un administrador (break-glass)
+
+Todo `platform_admin` debe tener un segundo factor. Si un administrador pierde el
+dispositivo y los recovery codes, el operador puede desactivar su MFA desde el
+host con acceso a la configuración y a la master key:
+
+```bash
+neoid-server admin reset-mfa <identity-id> \
+  --reason "dispositivo perdido" \
+  --request-id 018f4c2e-...
+# o, con Compose:
+docker compose run --rm neoid admin reset-mfa <identity-id> --reason "dispositivo perdido"
+```
+
+El comando desactiva el factor, borra recovery codes y challenges, revoca todas
+las sesiones y escribe `admin.user.mfa.reset` con `operator=cli`, host, entorno,
+motivo, `operation_id`, `result=completed`, usuario afectado, `mfa_was_enabled`
+y número de sesiones revocadas en la misma transacción. `--reason` es opcional
+pero recomendable; `--request-id` permite correlacionar con logs y tickets. No
+envía correo; el administrador deberá inscribir un factor nuevo en el siguiente
+inicio de sesión. El comando no cambia la contraseña; si el reset se debe a un
+compromiso, cambia la contraseña y revisa las sesiones antes de devolver el acceso.
 
 `cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días), entradas de throttle sin actividad (1 día), factores TOTP desactivados (30 días) y claves de firma retiradas (30 días). La auditoría no se purga automáticamente en 0.x; su retención es una decisión del operador.
 

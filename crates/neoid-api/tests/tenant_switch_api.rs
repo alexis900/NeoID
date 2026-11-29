@@ -2,7 +2,7 @@
 //!
 //! `TEST_DATABASE_URL=... cargo test -p neoid-api --test tenant_switch_api -- --ignored`
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use axum::Router;
@@ -62,10 +62,9 @@ async fn fixture() -> (PgPool, Router, String, Uuid) {
     let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
         .with_master_key("test-master-key-for-tenant-switch-api", "NeoID")
         .with_csrf(false);
-    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
-        [127, 0, 0, 1],
-        4000,
-    )))));
+    let octets = identity_id.as_bytes();
+    let ip = IpAddr::V4(Ipv4Addr::new(10, octets[0], octets[1], octets[2]));
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::new(ip, 4000))));
     (pool, app, email.normalized().to_owned(), identity_id)
 }
 
@@ -168,7 +167,13 @@ async fn login_cookie(app: &Router, email: &str) -> String {
 /// `aal = 1`. Returns the TOTP secret and the recovery codes.
 async fn enroll_from_another_session(app: &Router, email: &str) -> (String, Vec<String>) {
     let cookie = login_cookie(app, email).await;
-    let response = post(app, "/v1/auth/mfa/enroll", Some(&cookie), "{}").await;
+    let response = post(
+        app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let enrollment: Value = serde_json::from_str(&body_of(response).await).expect("enrollment");
     let factor_id = enrollment["factor_id"].as_str().expect("factor id");
@@ -178,7 +183,7 @@ async fn enroll_from_another_session(app: &Router, email: &str) -> (String, Vec<
         "/v1/auth/mfa/enroll/confirm",
         Some(&cookie),
         &format!(
-            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
             code_for(&secret, 0)
         ),
     )
@@ -278,6 +283,61 @@ async fn switching_into_an_mfa_tenant_returns_a_restricted_session() {
     // Logout is allowed from the restricted session.
     let logout = post(&app, "/v1/auth/logout", Some(&restricted), "").await;
     assert_eq!(logout.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn platform_admin_switch_requires_mfa_even_for_a_plain_tenant() {
+    let (pool, app, email, identity_id) = fixture().await;
+    let first = create_organization(&pool, false).await;
+    let second = create_organization(&pool, false).await;
+    join(&pool, first, identity_id).await;
+    join(&pool, second, identity_id).await;
+    sqlx::query("INSERT INTO platform_admins (identity_id) VALUES ($1)")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("admin");
+    let cookie = login_cookie(&app, &email).await;
+
+    let denied = post(
+        &app,
+        "/v1/auth/organization",
+        Some(&cookie),
+        &format!(r#"{{"organization_id":"{second}"}}"#),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+    let (secret, _) = enroll_from_another_session(&app, &email).await;
+    let step_up = post(
+        &app,
+        "/v1/auth/organization",
+        Some(&cookie),
+        &format!(r#"{{"organization_id":"{second}"}}"#),
+    )
+    .await;
+    assert_eq!(step_up.status(), StatusCode::FORBIDDEN);
+    let body: Value = serde_json::from_str(&body_of(step_up).await).expect("problem");
+    assert_eq!(body["type"], "urn:neoid:step-up-required");
+
+    let elevated = post(
+        &app,
+        "/v1/auth/step-up",
+        Some(&cookie),
+        &format!(r#"{{"code":"{}"}}"#, code_for(&secret, 1)),
+    )
+    .await;
+    assert_eq!(elevated.status(), StatusCode::NO_CONTENT);
+    let elevated = cookie_of(&elevated);
+    let allowed = post(
+        &app,
+        "/v1/auth/organization",
+        Some(&elevated),
+        &format!(r#"{{"organization_id":"{second}"}}"#),
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::NO_CONTENT);
 }
 
 #[tokio::test]

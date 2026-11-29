@@ -193,8 +193,8 @@ export interface ApiClient {
   login(email: string, password: string): Promise<LoginResult>;
   verifyMfa(challenge: string, code: string): Promise<void>;
   mfaStatus(): Promise<MfaStatus>;
-  enrollMfa(): Promise<MfaEnrollment>;
-  confirmMfaEnrollment(factorId: string, code: string): Promise<string[]>;
+  enrollMfa(password: string): Promise<MfaEnrollment>;
+  confirmMfaEnrollment(factorId: string, code: string, password: string): Promise<string[]>;
   disableMfa(password: string): Promise<void>;
   stepUp(code: string): Promise<void>;
   regenerateRecoveryCodes(): Promise<string[]>;

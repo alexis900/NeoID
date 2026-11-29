@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use axum::extract::{FromRequestParts, Path};
 use axum::http::request::Parts;
-use neoid_authn::{MfaRequirement, SessionContext};
+use neoid_authn::{AdminMfaRequirement, MfaRequirement, SessionContext};
 use uuid::Uuid;
 
 use crate::error::ApiError;
@@ -61,13 +61,47 @@ async fn session_from_parts(
 ) -> Result<SessionContext, ApiError> {
     let token = crate::auth::session_token(&parts.headers, state.cookie_secure())
         .ok_or(ApiError::Unauthorized)?;
-    let session = state
+    let mut session = state
         .auth()
         .session(&token)
         .await
         .map_err(crate::auth::auth_error)?;
+    let _ = enforce_admin_mfa(state, &mut session).await?;
     ensure_enrollment(parts.uri.path(), &session)?;
     Ok(session)
+}
+
+/// Platform administrators must authenticate with a second factor.
+///
+/// A session without a factor is restricted to MFA enrollment and logout. A
+/// session with a factor but `aal < 2` is restricted to step-up, session
+/// inspection and logout. The restriction is evaluated on every request so an
+/// administrator session created before this policy cannot bypass it.
+pub(crate) async fn enforce_admin_mfa(
+    state: &AppState,
+    session: &mut SessionContext,
+) -> Result<AdminMfaRequirement, ApiError> {
+    if !state.admin_mfa_required() {
+        return Ok(AdminMfaRequirement::None);
+    }
+    let requirement =
+        neoid_authn::admin_mfa_requirement(state.pool(), session.identity_id, session.aal)
+            .await
+            .map_err(crate::auth::auth_error)?;
+    match requirement {
+        AdminMfaRequirement::None => {}
+        AdminMfaRequirement::Enrollment => {
+            session.mfa_enrollment_required = true;
+            session.mfa_verification_required = false;
+        }
+        AdminMfaRequirement::Verification => {
+            // The factor exists now; a stale enrollment flag must not hide the
+            // step-up path.
+            session.mfa_enrollment_required = false;
+            session.mfa_verification_required = true;
+        }
+    }
+    Ok(requirement)
 }
 
 /// Single decision point for the MFA restrictions.
@@ -134,7 +168,8 @@ fn enrollment_path(path: &str) -> bool {
             | "/v1/auth/mfa"
             | "/v1/auth/mfa/enroll"
             | "/v1/auth/mfa/enroll/confirm"
-    )
+    ) || path == "/v1/auth/sessions"
+        || path.starts_with("/v1/auth/sessions/")
 }
 
 /// Paths that a session with a pending step-up may still use. Tenant switching
@@ -192,6 +227,7 @@ mod tests {
             organization_id: None,
             amr: vec!["pwd".to_owned()],
             aal: 1,
+            auth_time: 0,
             step_up_fresh: false,
             mfa_enrollment_required: required,
             mfa_verification_required: false,

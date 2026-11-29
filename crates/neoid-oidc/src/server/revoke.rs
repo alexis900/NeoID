@@ -32,7 +32,8 @@ impl OidcService {
                 .bind(f64::from(i32::try_from(claims.exp).unwrap_or(i32::MAX)))
                 .execute(&self.pool)
                 .await?;
-                self.audit
+                if let Err(error) = self
+                    .audit
                     .record_allowed(
                         Uuid::parse_str(&claims.sub).ok(),
                         Uuid::parse_str(&claims.org_id).ok(),
@@ -41,7 +42,9 @@ impl OidcService {
                         None,
                     )
                     .await
-                    .ok();
+                {
+                    tracing::error!(%error, "cannot audit access token revocation");
+                }
             }
             return Ok(());
         }
@@ -76,7 +79,8 @@ impl OidcService {
         .bind(family_id)
         .execute(&self.pool)
         .await?;
-        self.audit
+        if let Err(error) = self
+            .audit
             .record_allowed(
                 Some(row.try_get("identity_id")?),
                 Some(row.try_get("organization_id")?),
@@ -85,7 +89,9 @@ impl OidcService {
                 None,
             )
             .await
-            .ok();
+        {
+            tracing::error!(%error, "cannot audit refresh token revocation");
+        }
         Ok(())
     }
 
@@ -158,7 +164,8 @@ impl OidcService {
         .bind(sid)
         .execute(&self.pool)
         .await?;
-        self.audit
+        if let Err(error) = self
+            .audit
             .record_allowed(
                 Uuid::parse_str(&claims.sub).ok(),
                 Uuid::parse_str(&claims.org_id).ok(),
@@ -167,7 +174,9 @@ impl OidcService {
                 None,
             )
             .await
-            .ok();
+        {
+            tracing::error!(%error, "cannot audit logout");
+        }
         match post_logout_redirect_uri {
             Some(uri) if client.post_logout_uris.iter().any(|known| known == uri) => {
                 Ok(Some(uri.to_owned()))

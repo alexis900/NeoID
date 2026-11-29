@@ -124,6 +124,12 @@ pub enum AdminError {
     /// PostgreSQL failed.
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+    /// Session revocation failed.
+    #[error(transparent)]
+    Session(#[from] neoid_authn::SessionError),
+    /// Audit append failed.
+    #[error(transparent)]
+    Audit(#[from] neoid_audit::AuditError),
 }
 
 /// Administration use cases.
@@ -253,32 +259,48 @@ impl AdminService {
         if !exists {
             return Err(AdminError::NotFound);
         }
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+            .bind(identity_id)
+            .execute(&mut *transaction)
+            .await?;
         if enabled {
             sqlx::query(
                 "INSERT INTO platform_admins (identity_id) VALUES ($1)
                  ON CONFLICT (identity_id) DO NOTHING",
             )
             .bind(identity_id)
-            .execute(&self.pool)
+            .execute(&mut *transaction)
             .await?;
         } else {
             sqlx::query("DELETE FROM platform_admins WHERE identity_id = $1")
                 .bind(identity_id)
-                .execute(&self.pool)
+                .execute(&mut *transaction)
+                .await?;
+            sqlx::query("DELETE FROM platform_role_assignments WHERE identity_id = $1")
+                .bind(identity_id)
+                .execute(&mut *transaction)
+                .await?;
+            self.sessions
+                .revoke_all_in(&mut transaction, identity_id, "platform admin revoked")
                 .await?;
         }
-        self.record(
-            actor,
-            identity_id,
-            if enabled {
-                "admin.user.grant"
-            } else {
-                "admin.user.revoke"
-            },
-            "identity",
-            request_id,
-        )
-        .await;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(actor),
+                None,
+                if enabled {
+                    "admin.user.grant"
+                } else {
+                    "admin.user.revoke"
+                },
+                Some(&identity_id.to_string()),
+                request_id,
+                &serde_json::json!({ "enabled": enabled }),
+            )
+            .await?;
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -291,17 +313,56 @@ impl AdminService {
         )
     }
 
-    /// Persists environment-configured administrators so they survive restarts.
+    /// Seeds environment-configured administrators on the first bootstrap.
+    ///
+    /// `platform_admins` is the source of truth once the one-shot bootstrap
+    /// marker exists. The environment variable is applied only on the first
+    /// bootstrap, so a runtime revocation via [`Self::set_admin`] is not
+    /// silently undone after a restart. To re-seed deliberately, an operator
+    /// deletes `platform_admin_bootstrap` and restarts.
     pub async fn ensure_admins(&self, identities: &[Uuid]) -> Result<(), AdminError> {
-        for identity in identities {
-            sqlx::query(
-                "INSERT INTO platform_admins (identity_id)
-                 VALUES ($1) ON CONFLICT (identity_id) DO NOTHING",
-            )
-            .bind(identity)
-            .execute(&self.pool)
-            .await?;
+        let mut transaction = self.pool.begin().await?;
+        // Serialize concurrent instances: the marker check, the seed and the
+        // marker insert must commit or roll back together.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtext('neoid:platform_admin_bootstrap')::bigint)",
+        )
+        .execute(&mut *transaction)
+        .await?;
+        let seeded: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform_admin_bootstrap)")
+                .fetch_one(&mut *transaction)
+                .await?;
+        if seeded {
+            transaction.commit().await?;
+            return Ok(());
         }
+        let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_admins")
+            .fetch_one(&mut *transaction)
+            .await?;
+        if existing == 0 {
+            if identities.is_empty() {
+                // Do not burn the one-shot marker when no administrator was
+                // configured: a later deployment can still seed the variable.
+                transaction.rollback().await?;
+                return Ok(());
+            }
+            for identity in identities {
+                sqlx::query(
+                    "INSERT INTO platform_admins (identity_id)
+                     VALUES ($1) ON CONFLICT (identity_id) DO NOTHING",
+                )
+                .bind(identity)
+                .execute(&mut *transaction)
+                .await?;
+            }
+        }
+        sqlx::query(
+            "INSERT INTO platform_admin_bootstrap (id) VALUES (true) ON CONFLICT DO NOTHING",
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -391,6 +452,7 @@ impl AdminService {
         if identity_id == actor && status != UserStatus::Active {
             return Err(AdminError::SelfModification);
         }
+        let mut transaction = self.pool.begin().await?;
         let updated = sqlx::query(
             "UPDATE identities
                 SET status = $2,
@@ -400,25 +462,28 @@ impl AdminService {
         )
         .bind(identity_id)
         .bind(status.as_str())
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
         if updated.rows_affected() == 0 {
             return Err(AdminError::NotFound);
         }
         if status != UserStatus::Active {
             self.sessions
-                .revoke_all(identity_id, "administrator action")
-                .await
-                .ok();
+                .revoke_all_in(&mut transaction, identity_id, "administrator action")
+                .await?;
         }
-        self.record(
-            actor,
-            identity_id,
-            "admin.user.status",
-            status.as_str(),
-            request_id,
-        )
-        .await;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(actor),
+                None,
+                "admin.user.status",
+                Some(&identity_id.to_string()),
+                request_id,
+                &serde_json::json!({ "status": status.as_str() }),
+            )
+            .await?;
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -489,20 +554,21 @@ impl AdminService {
             .bind(identity_id)
             .execute(&mut *transaction)
             .await?;
-        transaction.commit().await?;
-
         self.sessions
-            .revoke_all(identity_id, "account removed")
-            .await
-            .ok();
-        self.record(
-            actor,
-            identity_id,
-            "admin.user.delete",
-            "identity",
-            request_id,
-        )
-        .await;
+            .revoke_all_in(&mut transaction, identity_id, "account removed")
+            .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(actor),
+                None,
+                "admin.user.delete",
+                Some(&identity_id.to_string()),
+                request_id,
+                &serde_json::json!({ "status": "deactivated" }),
+            )
+            .await?;
+        transaction.commit().await?;
         Ok(())
     }
 

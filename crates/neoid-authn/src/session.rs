@@ -82,6 +82,8 @@ pub struct SessionContext {
     pub amr: Vec<String>,
     /// Authentication assurance level: 1 without MFA, 2 with it.
     pub aal: i16,
+    /// Unix timestamp when the session authenticated.
+    pub auth_time: i64,
     /// Whether the last step-up is still inside the configured window.
     pub step_up_fresh: bool,
     /// Whether the session was created only to enroll a required second factor.
@@ -159,6 +161,34 @@ impl SessionService {
         limits: SessionLimits,
         mfa_enrollment_required: bool,
     ) -> Result<SessionToken, SessionError> {
+        let mut transaction = self.pool.begin().await?;
+        let token = Self::create_authenticated_in(
+            &mut transaction,
+            identity_id,
+            ip,
+            user_agent,
+            amr,
+            aal,
+            limits,
+            mfa_enrollment_required,
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(token)
+    }
+
+    /// Inserts a session inside a caller's transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn create_authenticated_in(
+        connection: &mut PgConnection,
+        identity_id: Uuid,
+        ip: Option<&str>,
+        user_agent: Option<&str>,
+        amr: &[&str],
+        aal: i16,
+        limits: SessionLimits,
+        mfa_enrollment_required: bool,
+    ) -> Result<SessionToken, SessionError> {
         let token = SessionToken::generate()?;
         let hash = token::hash(token.expose());
         let methods = amr
@@ -189,7 +219,7 @@ impl SessionService {
         .bind(i32::try_from(limits.idle_seconds).unwrap_or(i32::MAX))
         .bind(i32::try_from(limits.absolute_seconds).unwrap_or(i32::MAX))
         .bind(mfa_enrollment_required)
-        .execute(&self.pool)
+        .execute(&mut *connection)
         .await?;
         Ok(token)
     }
@@ -210,6 +240,7 @@ impl SessionService {
         let hash = token::hash(token);
         let row = sqlx::query(
             "SELECT s.id, s.identity_id, s.organization_id, s.amr, s.aal,
+                    EXTRACT(EPOCH FROM s.last_authenticated_at)::bigint AS auth_time,
                     s.mfa_enrollment_required,
                     (s.step_up_at IS NOT NULL
                      AND s.step_up_at > now() - make_interval(secs => $2))
@@ -235,6 +266,7 @@ impl SessionService {
             organization_id: row.try_get("organization_id")?,
             amr: row.try_get("amr")?,
             aal: row.try_get("aal")?,
+            auth_time: row.try_get("auth_time")?,
             step_up_fresh: row.try_get("step_up_fresh")?,
             mfa_enrollment_required: row.try_get("mfa_enrollment_required")?,
             mfa_verification_required: false,
@@ -265,12 +297,28 @@ impl SessionService {
         token: &str,
         method: &str,
     ) -> Result<SessionToken, SessionError> {
+        let mut transaction = self.pool.begin().await?;
+        let next = self
+            .elevate_and_rotate_in(&mut transaction, token, method)
+            .await?;
+        transaction.commit().await?;
+        Ok(next)
+    }
+
+    /// Applies a step-up and rotates the token inside a caller's transaction.
+    pub async fn elevate_and_rotate_in(
+        &self,
+        connection: &mut PgConnection,
+        token: &str,
+        method: &str,
+    ) -> Result<SessionToken, SessionError> {
         let hash = token::hash(token);
         let next = SessionToken::generate()?;
         let next_hash = token::hash(next.expose());
         let updated = sqlx::query(
             "UPDATE sessions
                 SET step_up_at = now(),
+                    last_authenticated_at = now(),
                     aal = GREATEST(aal, 2),
                     amr = CASE WHEN $3 = ANY(amr)
                                THEN amr ELSE array_append(amr, $3) END,
@@ -283,7 +331,7 @@ impl SessionService {
         .bind(hash.as_slice())
         .bind(next_hash.as_slice())
         .bind(method)
-        .execute(&self.pool)
+        .execute(&mut *connection)
         .await?;
         if updated.rows_affected() != 1 {
             return Err(SessionError::Invalid);
@@ -361,7 +409,7 @@ impl SessionService {
     }
 
     /// Revokes every live session inside a caller's transaction.
-    pub(crate) async fn revoke_all_in(
+    pub async fn revoke_all_in(
         &self,
         transaction: &mut PgConnection,
         identity_id: Uuid,

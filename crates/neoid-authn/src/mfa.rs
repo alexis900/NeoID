@@ -406,9 +406,44 @@ impl MfaService {
         Ok(codes)
     }
 
+    /// Whether the identity has a confirmed, active factor.
+    pub(crate) async fn has_active_factor_in(
+        &self,
+        connection: &mut PgConnection,
+        identity_id: Uuid,
+    ) -> Result<bool, MfaError> {
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM totp_factors
+                  WHERE identity_id = $1
+                    AND confirmed_at IS NOT NULL
+                    AND disabled_at IS NULL
+             )",
+        )
+        .bind(identity_id)
+        .fetch_one(&mut *connection)
+        .await?;
+        Ok(active)
+    }
+
     /// Creates a short-lived login challenge after a valid password.
     pub async fn create_challenge(
         &self,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<String, MfaError> {
+        let mut transaction = self.pool.begin().await?;
+        let token = self
+            .create_challenge_in(&mut transaction, identity_id, ip)
+            .await?;
+        transaction.commit().await?;
+        Ok(token)
+    }
+
+    /// Creates a login challenge inside the caller's transaction.
+    pub(crate) async fn create_challenge_in(
+        &self,
+        connection: &mut PgConnection,
         identity_id: Uuid,
         ip: Option<&str>,
     ) -> Result<String, MfaError> {
@@ -419,7 +454,7 @@ impl MfaService {
               WHERE identity_id = $1 AND consumed_at IS NULL",
         )
         .bind(identity_id)
-        .execute(&self.pool)
+        .execute(&mut *connection)
         .await?;
         sqlx::query(
             "INSERT INTO mfa_challenges
@@ -432,9 +467,81 @@ impl MfaService {
         .bind(hash.as_slice())
         .bind(ip)
         .bind(CHALLENGE_TTL_SECONDS)
-        .execute(&self.pool)
+        .execute(&mut *connection)
         .await?;
         Ok(token.expose().to_owned())
+    }
+
+    /// Returns the identity bound to a login challenge.
+    pub(crate) async fn challenge_identity(&self, challenge: &str) -> Result<Uuid, MfaError> {
+        let hash = neoid_identity::token::hash(challenge);
+        sqlx::query_scalar("SELECT identity_id FROM mfa_challenges WHERE token_hash = $1")
+            .bind(hash.as_slice())
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or(MfaError::InvalidCode)
+    }
+
+    /// Serializes a login challenge attempt for the identity and address.
+    pub(crate) async fn lock_login_throttle_in(
+        &self,
+        transaction: &mut PgConnection,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<(), MfaError> {
+        let account = format!("login-mfa:{identity_id}");
+        self.mfa_login_throttle
+            .lock_account_in(transaction, &account)
+            .await?;
+        self.mfa_login_throttle
+            .lock_ip_in(transaction, ip.unwrap_or("unknown"))
+            .await?;
+        Ok(())
+    }
+
+    /// Rejects a login challenge while the account or address is locked.
+    pub(crate) async fn check_login_throttle_in(
+        &self,
+        transaction: &mut PgConnection,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<(), MfaError> {
+        let account = format!("login-mfa:{identity_id}");
+        match self
+            .mfa_login_throttle
+            .check_in(transaction, &account, ip.unwrap_or("unknown"))
+            .await?
+        {
+            Some(retry_after) => Err(MfaError::Locked(retry_after)),
+            None => Ok(()),
+        }
+    }
+
+    /// Clears the account failures after a successful login.
+    pub(crate) async fn record_login_success_in(
+        &self,
+        transaction: &mut PgConnection,
+        identity_id: Uuid,
+    ) -> Result<(), MfaError> {
+        let account = format!("login-mfa:{identity_id}");
+        self.mfa_login_throttle
+            .record_success_in(transaction, &account)
+            .await?;
+        Ok(())
+    }
+
+    /// Records a failed login challenge.
+    pub(crate) async fn record_login_failure_in(
+        &self,
+        transaction: &mut PgConnection,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<(), MfaError> {
+        let account = format!("login-mfa:{identity_id}");
+        self.mfa_login_throttle
+            .record_failure_in(transaction, &account, ip.unwrap_or("unknown"))
+            .await?;
+        Ok(())
     }
 
     /// Consumes a login challenge with a TOTP or recovery code.
@@ -445,9 +552,50 @@ impl MfaService {
         now: u64,
         ip: Option<&str>,
     ) -> Result<Verified, MfaError> {
-        let ip_key = ip.unwrap_or("unknown");
-        let hash = neoid_identity::token::hash(challenge);
+        let identity_id = self.challenge_identity(challenge).await?;
         let mut transaction = self.pool.begin().await?;
+        self.lock_login_throttle_in(&mut transaction, identity_id, ip)
+            .await?;
+        self.check_login_throttle_in(&mut transaction, identity_id, ip)
+            .await?;
+        match self
+            .consume_challenge_in(&mut transaction, challenge, code, now)
+            .await
+        {
+            Ok(verified) => {
+                self.record_login_success_in(&mut transaction, identity_id)
+                    .await?;
+                transaction.commit().await?;
+                Ok(verified)
+            }
+            Err(error @ MfaError::Crypto(_)) => {
+                // A broken key is an operational failure, not a wrong code.
+                // Leave the challenge and the throttle untouched.
+                transaction.rollback().await?;
+                Err(error)
+            }
+            Err(error) => {
+                self.record_login_failure_in(&mut transaction, identity_id, ip)
+                    .await?;
+                transaction.commit().await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Consumes a challenge inside the caller's transaction.
+    ///
+    /// The caller owns commit/rollback and the throttle bookkeeping, so the
+    /// identity lock, challenge consumption and session insert can share one
+    /// database connection.
+    pub(crate) async fn consume_challenge_in(
+        &self,
+        transaction: &mut PgConnection,
+        challenge: &str,
+        code: &str,
+        now: u64,
+    ) -> Result<Verified, MfaError> {
+        let hash = neoid_identity::token::hash(challenge);
         let row = sqlx::query(
             "SELECT id, identity_id
                FROM mfa_challenges
@@ -462,14 +610,9 @@ impl MfaService {
         .ok_or(MfaError::InvalidCode)?;
         let challenge_id: Uuid = row.try_get("id")?;
         let identity_id: Uuid = row.try_get("identity_id")?;
-        let account = format!("login-mfa:{identity_id}");
-
-        if let Some(retry_after) = self.mfa_login_throttle.check(&account, ip_key).await? {
-            return Err(MfaError::Locked(retry_after));
-        }
 
         match self
-            .verify_identity_code_in(&mut transaction, identity_id, code, now)
+            .verify_identity_code_in(transaction, identity_id, code, now)
             .await
         {
             Ok(method) => {
@@ -477,19 +620,12 @@ impl MfaService {
                     .bind(challenge_id)
                     .execute(&mut *transaction)
                     .await?;
-                transaction.commit().await?;
-                self.mfa_login_throttle.record_success(&account).await?;
                 Ok(Verified {
                     identity_id,
                     method,
                 })
             }
-            Err(error @ MfaError::Crypto(_)) => {
-                // A broken key is an operational failure, not a wrong code.
-                // Leave the challenge and the throttle untouched.
-                transaction.rollback().await?;
-                Err(error)
-            }
+            Err(error @ MfaError::Crypto(_)) => Err(error),
             Err(error) => {
                 sqlx::query(
                     "UPDATE mfa_challenges
@@ -502,10 +638,6 @@ impl MfaService {
                 .bind(MAX_CHALLENGE_ATTEMPTS)
                 .execute(&mut *transaction)
                 .await?;
-                transaction.commit().await?;
-                self.mfa_login_throttle
-                    .record_failure(&account, ip_key)
-                    .await?;
                 Err(error)
             }
         }
@@ -520,18 +652,29 @@ impl MfaService {
     ) -> Result<&'static str, MfaError> {
         let account = identity_id.to_string();
         let ip_key = ip.unwrap_or("unknown");
-        if let Some(retry_after) = self.throttle.check(&account, ip_key).await? {
-            return Err(MfaError::Locked(retry_after));
-        }
         let now = unix_now();
         let mut transaction = self.pool.begin().await?;
+        self.throttle
+            .lock_account_in(&mut transaction, &account)
+            .await?;
+        self.throttle.lock_ip_in(&mut transaction, ip_key).await?;
+        if let Some(retry_after) = self
+            .throttle
+            .check_in(&mut transaction, &account, ip_key)
+            .await?
+        {
+            transaction.rollback().await?;
+            return Err(MfaError::Locked(retry_after));
+        }
         let result = self
             .verify_identity_code_in(&mut transaction, identity_id, code, now)
             .await;
         match result {
             Ok(method) => {
+                self.throttle
+                    .record_success_in(&mut transaction, &account)
+                    .await?;
                 transaction.commit().await?;
-                self.throttle.record_success(&account).await?;
                 Ok(method)
             }
             Err(error @ MfaError::Crypto(_)) => {
@@ -539,8 +682,10 @@ impl MfaService {
                 Err(error)
             }
             Err(error) => {
-                transaction.rollback().await?;
-                self.throttle.record_failure(&account, ip_key).await?;
+                self.throttle
+                    .record_failure_in(&mut transaction, &account, ip_key)
+                    .await?;
+                transaction.commit().await?;
                 Err(error)
             }
         }

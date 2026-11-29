@@ -39,6 +39,7 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `auth.mfa.disabled` | allowed | identidad | — | factor | high |
 | `auth.mfa.recovery_codes.regenerated` | allowed | identidad | — | factor; metadata `count` | high |
 | `auth.password.changed` | allowed | identidad | — | identidad | high |
+| `auth.password.reauth.failed` | denied | identidad | — | `mfa` | medium |
 | `auth.recovery.requested` | allowed | — | — | cuenta | high |
 | `auth.recovery.completed` | allowed | identidad | — | identidad | high |
 | `session.created` | allowed | identidad | organización | sesión | high |
@@ -109,7 +110,7 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `admin.user.update` | allowed | admin | — | identidad | high |
 | `admin.user.delete` | allowed | admin | — | identidad | critical |
 | `admin.membership.move` | allowed | admin | origen/destino | identidad | critical |
-| `admin.user.mfa.reset` | allowed | admin | — | id de usuario; metadata `user_id`, `mfa_was_enabled`, `revoked_sessions` | critical |
+| `admin.user.mfa.reset` | allowed | admin / cli | — | id de usuario; metadata `user_id`, `mfa_was_enabled`, `revoked_sessions`; en CLI `operator=cli`, `operator_identity_id=null`, `host`, `environment`, `reason`, `operation_id`, `result` | critical |
 | `admin.email.update` | allowed | admin | — | configuración SMTP | high |
 
 ## Reglas de emisión

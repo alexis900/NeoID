@@ -1570,6 +1570,7 @@ dependencies = [
  "sqlx",
  "subtle",
  "thiserror 2.0.21",
+ "tracing",
  "url",
  "uuid",
 ]
@@ -1705,6 +1706,7 @@ dependencies = [
  "subtle",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "url",
  "utoipa",
  "uuid",

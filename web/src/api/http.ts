@@ -345,13 +345,16 @@ export const httpClient: ApiClient = {
       recoveryRemaining: body.recovery_remaining,
     } satisfies MfaStatus;
   },
-  async enrollMfa() {
+  async enrollMfa(password) {
     const body = await json<{
       factor_id: string;
       secret: string;
       otpauth_uri: string;
       qr_data_uri: string;
-    }>('/v1/auth/mfa/enroll', { method: 'POST' });
+    }>('/v1/auth/mfa/enroll', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
     return {
       factorId: body.factor_id,
       secret: body.secret,
@@ -359,12 +362,12 @@ export const httpClient: ApiClient = {
       qrDataUri: body.qr_data_uri,
     } satisfies MfaEnrollment;
   },
-  async confirmMfaEnrollment(factorId, code) {
+  async confirmMfaEnrollment(factorId, code, password) {
     const body = await json<{ recovery_codes: string[] }>(
       '/v1/auth/mfa/enroll/confirm',
       {
         method: 'POST',
-        body: JSON.stringify({ factor_id: factorId, code }),
+        body: JSON.stringify({ factor_id: factorId, code, password }),
       },
     );
     return body.recovery_codes;
