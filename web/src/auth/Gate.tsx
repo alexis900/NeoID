@@ -107,6 +107,12 @@ export function Gate({
   const verificationStarted = useRef(false);
 
   useEffect(() => {
+    const unauthorized = () => setSession(null);
+    window.addEventListener('neoid:unauthorized', unauthorized);
+    return () => window.removeEventListener('neoid:unauthorized', unauthorized);
+  }, []);
+
+  useEffect(() => {
     if (!continueUrl || consentId || organizationRequired) return;
     if (!shouldContinueAfterAuth(session)) return;
     window.location.assign(continueUrl);

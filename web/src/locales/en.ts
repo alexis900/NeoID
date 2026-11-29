@@ -394,4 +394,6 @@ export const en: Record<string, string> = {
   'Códigos regenerados': 'Codes regenerated',
   'Regenerar': 'Regenerate',
   'Si los pierdes, puedes generar unos nuevos desde tu cuenta.': 'If you lose them, you can generate new ones from your account.',
+  "Demasiados intentos. Espera unos minutos.": "Too many attempts. Wait a few minutes.",
+  "Error del servidor. Inténtalo más tarde.": "Server error. Try again later.",
 };
