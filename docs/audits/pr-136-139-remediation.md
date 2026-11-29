@@ -129,8 +129,9 @@ nuevo y ocultaban el defecto.
 | `cargo fmt --all --check` | OK |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | OK |
 | `cargo test --workspace --all-features` | OK |
-| Suite de integración de 6 paquetes contra PostgreSQL (`neoid_ci6`) | OK |
+| Suite de integración de 6 paquetes contra PostgreSQL (`neoid_ci7`) | OK |
 | `audit verify` tras la suite | `audit chain ok: 252 events` |
+| `audit verify` tras `mfa_db` (que borra identidades) | `audit chain ok: 310 events` |
 | `mfa_db` (incluye reset atómico, rollback por auditoría/revocación y enrollment transaccional) | 13 passed |
 | `mfa_api` (gate, 403/404/409/204, reset) | 6 passed |
 | `audit_chain` (tamper, concurrencia, borrado de identidad/organización, FK) | 5 passed |
