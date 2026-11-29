@@ -3,6 +3,7 @@ import { Alert, Button, IconButton, Stack, TextField } from '@neoui/react';
 import { Brand } from '../Brand.js';
 import { useI18n } from '../i18n.js';
 import { MoonIcon, SunIcon } from '../icons.js';
+import { RecoveryCodesPanel } from '../RecoveryCodes.js';
 import type { ApiClient, Branding, MfaEnrollment } from '../api/types.js';
 
 export function LoginScreen({
@@ -34,6 +35,8 @@ export function LoginScreen({
   );
   const [enrollment, setEnrollment] = useState<MfaEnrollment | null>(null);
   const [enrollCode, setEnrollCode] = useState('');
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [codesMissing, setCodesMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -45,8 +48,17 @@ export function LoginScreen({
     try {
       if (mode === 'login') {
         if (enrollment) {
-          await client.confirmMfaEnrollment(enrollment.factorId, enrollCode.trim());
-          onAuthenticated();
+          const codes = await client.confirmMfaEnrollment(
+            enrollment.factorId,
+            enrollCode.trim(),
+          );
+          setEnrollment(null);
+          setEnrollCode('');
+          if (codes.length === 0 || codes.some((code) => code.trim() === '')) {
+            setCodesMissing(true);
+          } else {
+            setRecoveryCodes(codes);
+          }
         } else if (challenge) {
           await client.verifyMfa(challenge, mfaCode.trim());
           onAuthenticated();
@@ -76,11 +88,21 @@ export function LoginScreen({
         setMode('login');
       }
     } catch {
-      setError(
-        challenge
-          ? t('El código no es válido o ha caducado.')
-          : t('No se pudo completar la operación. Revisa los datos e inténtalo de nuevo.'),
-      );
+      if (enrollment) {
+        const status = await client.mfaStatus().catch(() => null);
+        if (status?.enabled) {
+          setEnrollment(null);
+          setCodesMissing(true);
+        } else {
+          setError(t('Código no válido. Revisa el código de tu aplicación autenticadora.'));
+        }
+      } else {
+        setError(
+          challenge
+            ? t('El código no es válido o ha caducado.')
+            : t('No se pudo completar la operación. Revisa los datos e inténtalo de nuevo.'),
+        );
+      }
     } finally {
       setPending(false);
     }
@@ -145,6 +167,27 @@ export function LoginScreen({
       {error ? <Alert tone="error" title={t('Error')}>{error}</Alert> : null}
       {notice ? <Alert tone="success" title={t('Hecho')}>{notice}</Alert> : null}
       <Stack gap={4}>
+        {recoveryCodes ? (
+          <RecoveryCodesPanel
+            codes={recoveryCodes}
+            confirmLabel={t('He guardado los códigos')}
+            onConfirm={() => {
+              setRecoveryCodes(null);
+              onAuthenticated();
+            }}
+          />
+        ) : codesMissing ? (
+          <>
+            <Alert tone="warning" title={t('Segundo factor obligatorio')}>
+              {t('La activación se completó, pero no se pudieron mostrar los códigos de recuperación.')}
+            </Alert>
+            <p>
+              {t('No se volverán a mostrar. Si pierdes el dispositivo, un administrador debe restablecer tu segundo factor.')}
+            </p>
+            <Button onClick={onAuthenticated}>{t('Continuar sin códigos')}</Button>
+          </>
+        ) : (
+          <>
         {enrollmentRequired ? (
           enrollment ? (
             <>
@@ -250,6 +293,8 @@ export function LoginScreen({
             {t('Reenviar verificación de correo')}
           </Button>
         ) : null}
+          </>
+        )}
       </Stack>
     </main>
   );

@@ -184,6 +184,19 @@ export const en: Record<string, string> = {
   'Configurar segundo factor': 'Set up second factor',
   'Segundo factor obligatorio': 'Second factor required',
   'Restablecer segundo factor': 'Reset second factor',
+  'Copiar códigos': 'Copy codes',
+  'Descargar códigos': 'Download codes',
+  'Códigos descargados': 'Codes downloaded',
+  'No se pudieron descargar los códigos': 'Could not download the codes',
+  'No se pudo copiar automáticamente. Selecciona los códigos y cópialos manualmente.':
+    'Automatic copy failed. Select the codes and copy them manually.',
+  'Código no válido. Revisa el código de tu aplicación autenticadora.':
+    'Invalid code. Check the code in your authenticator app.',
+  'La activación se completó, pero no se pudieron mostrar los códigos de recuperación.':
+    'Enrollment completed, but the recovery codes could not be shown.',
+  'No se volverán a mostrar. Si pierdes el dispositivo, un administrador debe restablecer tu segundo factor.':
+    'They will not be shown again. If you lose the device, an administrator must reset your second factor.',
+  'Continuar sin códigos': 'Continue without codes',
   'Segundo factor restablecido': 'Second factor reset',
   'No se pudo restablecer el segundo factor': 'Could not reset the second factor',
   'Código de 6 dígitos.': '6-digit code.',

@@ -426,7 +426,7 @@ export function AdminUsers({
               <Button
                 size="sm"
                 variant="tertiary"
-                disabled={!details.mfaEnabled}
+                disabled={!details.mfaEnabled || details.id === currentIdentityId}
                 onClick={() => resetMfa(details)}
               >
                 {t('Restablecer segundo factor')}

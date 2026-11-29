@@ -9,6 +9,7 @@ import {
   useToast,
 } from '@neoui/react';
 import { useI18n } from '../i18n.js';
+import { RecoveryCodesPanel } from '../RecoveryCodes.js';
 import type { ApiClient, MfaEnrollment, MfaStatus } from '../api/types.js';
 
 /** TOTP status, enrollment, recovery codes and disablement. */
@@ -49,13 +50,24 @@ export function MfaSettings({
     setError(null);
     try {
       const codes = await client.confirmMfaEnrollment(enrollment.factorId, enrollCode.trim());
-      setRecoveryCodes(codes);
       setEnrollment(null);
       setEnrollCode('');
-      onStatusChange(await client.mfaStatus());
+      if (codes.length === 0 || codes.some((code) => code.trim() === '')) {
+        setError(
+          t('La activación se completó, pero no se pudieron mostrar los códigos de recuperación.'),
+        );
+      } else {
+        setRecoveryCodes(codes);
+      }
+      try {
+        onStatusChange(await client.mfaStatus());
+      } catch {
+        // The factor is already active; a status refresh failure must not hide
+        // the one-time recovery codes.
+      }
       notify({ title: t('Verificación en dos pasos activada'), tone: 'success' });
     } catch {
-      setError(t('El código no es válido. Inténtalo de nuevo.'));
+      setError(t('Código no válido. Revisa el código de tu aplicación autenticadora.'));
     } finally {
       setPending(false);
     }
@@ -75,16 +87,6 @@ export function MfaSettings({
       setError(t('No se pudo desactivar. Revisa la contraseña y el código.'));
     } finally {
       setPending(false);
-    }
-  }
-
-  async function copyRecoveryCodes() {
-    if (!recoveryCodes) return;
-    try {
-      await navigator.clipboard.writeText(recoveryCodes.join('\n'));
-      notify({ title: t('Códigos copiados'), tone: 'success' });
-    } catch {
-      notify({ title: t('No se pudieron copiar los códigos'), tone: 'error' });
     }
   }
 
@@ -145,6 +147,13 @@ export function MfaSettings({
             </Button>
           </Stack>
         ) : null}
+        {recoveryCodes ? (
+          <RecoveryCodesPanel
+            codes={recoveryCodes}
+            confirmLabel={t('He guardado los códigos')}
+            onConfirm={() => setRecoveryCodes(null)}
+          />
+        ) : null}
       </Stack>
 
       <Dialog
@@ -193,35 +202,6 @@ export function MfaSettings({
         ) : null}
       </Dialog>
 
-      <Dialog
-        open={recoveryCodes !== null}
-        title={t('Códigos de recuperación')}
-        closeLabel={t('Cerrar')}
-        onClose={() => setRecoveryCodes(null)}
-        footer={
-          <>
-            <Button variant="secondary" onClick={copyRecoveryCodes}>
-              {t('Copiar')}
-            </Button>
-            <Button onClick={() => setRecoveryCodes(null)}>
-              {t('He guardado los códigos')}
-            </Button>
-          </>
-        }
-      >
-        <Stack gap={3}>
-          <Alert tone="warning" title={t('Guárdalos ahora')}>
-            {t('No se volverán a mostrar. Cada código sirve una sola vez.')}
-          </Alert>
-          <ul>
-            {recoveryCodes?.map((code) => (
-              <li key={code}>
-                <code>{code}</code>
-              </li>
-            ))}
-          </ul>
-        </Stack>
-      </Dialog>
     </>
   );
 }
