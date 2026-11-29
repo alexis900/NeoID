@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::extract::{Path, Request, State};
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use neoid_authz::{AuthzError, Group, Role};
@@ -210,6 +210,13 @@ pub(crate) async fn authorize(
                 crate::tenant::enforce_tenant_mfa(&state, &session, organization_id).await
             {
                 return error.into_response();
+            }
+            let mutating = matches!(
+                request.method(),
+                &Method::POST | &Method::PUT | &Method::PATCH | &Method::DELETE
+            );
+            if mutating && let Err(error) = state.auth().require_step_up(&session).await {
+                return crate::auth::auth_error(error).into_response();
             }
             next.run(request).await
         }
