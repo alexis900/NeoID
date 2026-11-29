@@ -90,11 +90,11 @@ PostgreSQL  ── red privada, sin exposición pública
   organización y guard de permisos. El break-glass es
   `neoid-server admin reset-mfa <identity>`, auditado con host, entorno, motivo,
   `operation_id` y resultado, y con acceso al host y a la master key.
-- `NEOID_ADMIN_IDENTITIES` solo siembra `platform_admins` cuando la tabla está
-  vacía. Una vez existe al menos un administrador persistente, la tabla es la
-  fuente de verdad y la retirada por API es efectiva sin reiniciar. Si se
-  vacía por completo, el siguiente arranque vuelve a sembrar la variable; es el
-  procedimiento de recuperación documentado, no una revocación silenciosa.
+- `NEOID_ADMIN_IDENTITIES` solo siembra `platform_admins` en el primer bootstrap
+  (marcador `platform_admin_bootstrap`). Una vez existe el marcador, la tabla es
+  la fuente de verdad y la retirada por API es efectiva sin reiniciar. Vaciar la
+  tabla no re-siembra la variable; el re-seed exige borrar el marcador de forma
+  deliberada.
 - La inscripción de TOTP exige la contraseña actual además de la cookie: una
   cookie robada por sí sola no permite registrar un factor. Si la contraseña
   también está comprometida, MFA no puede impedir que el atacante inscriba su

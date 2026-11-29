@@ -11,6 +11,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Rotación de claves de firma con solapamiento JWKS y rotación de la master key con generaciones por fila, lectura dual y recifrado de firma, TOTP y correo (`keys rotate`, `keys reencrypt`, `keys verify`).
 - Migración `0022_master_key_versions.sql` con `key_version` en `signing_keys`, `totp_factors` y `email_settings`, y restricciones de integridad de los pares ciphertext/nonce.
 - Migración `0023_crypto_format_versions.sql` con `crypto_version`, formato v2 con HKDF-SHA-256 y AAD ligado a fila, y sesiones de inscripción obligatoria de MFA.
+- Migración `0025_platform_admin_bootstrap.sql` con el marcador de siembra única de `NEOID_ADMIN_IDENTITIES`.
 - La política `mfa_required` de una organización obliga a inscribir un factor; la sesión intermedia solo permite inscripción, sesión y logout.
 - MFA obligatorio para `platform_admin`: sin factor la sesión solo permite inscripción/logout; con factor y `aal=1`, step-up. La puerta se aplica a OIDC (authorize, canje, refresh y UserInfo), cambio de organización y guard de permisos. Break-glass `neoid-server admin reset-mfa <identity-id> --reason ...` auditado con host, entorno, motivo, `operation_id` y resultado.
 - `cleanup` purga factores TOTP desactivados y claves de firma retiradas con más de 30 días.
@@ -26,10 +27,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - `keys reencrypt` recifra los tres almacenes cifrados y es idempotente y reanudable; `keys verify` es la puerta para retirar la clave anterior.
 - `NEOID_MASTER_KEY_NEW[_FILE]` se elimina: la rotación usa `NEOID_MASTER_KEY`, `NEOID_MASTER_KEY_VERSION` y `NEOID_MASTER_KEY_PREVIOUS` en la misma configuración que el servidor.
 - La documentación de rotación (ADR-0017, ADR-0018, controles, despliegue y perfil OIDC) refleja el alcance real y el runbook.
-- `NEOID_ADMIN_IDENTITIES` solo siembra `platform_admins` cuando la tabla está vacía; después la tabla es la fuente de verdad y la revocación por API es efectiva sin reiniciar.
+- `NEOID_ADMIN_IDENTITIES` solo siembra `platform_admins` en el primer bootstrap (marcador `platform_admin_bootstrap`); después la tabla es la fuente de verdad y la revocación por API es efectiva sin reiniciar. Vaciar la tabla no vuelve a sembrar la variable.
 - Las familias de refresh persisten `auth_time`, `amr` y `aal`; el refresh usa la evidencia actual de la sesión y revoca familia y sesión si la política de admin deja de cumplirse.
 - Las sesiones restringidas por MFA pueden listar y revocar sus propias sesiones; el resto de recursos sigue bloqueado.
-- La inscripción y confirmación de TOTP exigen la contraseña actual; desactivar MFA o revocar `platform_admin` revoca las sesiones existentes.
+- La inscripción y confirmación de TOTP exigen la contraseña actual, con throttle por identidad e IP; desactivar MFA o revocar `platform_admin` revoca las sesiones existentes en la misma transacción.
 
 ### Fixed
 
@@ -50,6 +51,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - La sesión deja de estar anclada a una organización cuya membresía desaparece, también si era una sesión de inscripción, y pasa a verificación si el factor ya existe.
 - El correo heredado (formato v1) se descifra con su AAD vacío original; el formato v2 mantiene el AAD de columna.
 - La inscripción MFA muestra los códigos de recuperación y exige confirmar que se han guardado antes de continuar.
+- El reset o la desactivación de MFA esperan a que termine cualquier `verify_mfa` en curso y no dejan sesiones `aal=2` creadas después del barrido.
+- La retirada de `platform_admin` borra la fila y revoca las sesiones en una única transacción; ya no puede quedar un administrador revocado con sesiones vivas.
 - El reset administrativo de MFA, la revocación de sesiones y el evento de auditoría se confirman en una sola transacción; un usuario inexistente devuelve 404 y el auto-reset 409.
 - Los eventos de auditoría conservan las referencias históricas al borrar identidades u organizaciones; la cadena sigue verificable.
 

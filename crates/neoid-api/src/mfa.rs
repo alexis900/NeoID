@@ -123,6 +123,8 @@ pub async fn status(
     responses((status = 200, body = EnrollmentResponse), (status = 401), (status = 409)))]
 pub async fn enroll(
     State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     session: CurrentSession,
     Json(request): Json<EnrollMfaRequest>,
 ) -> ApiResult<Json<EnrollmentResponse>> {
@@ -130,9 +132,10 @@ pub async fn enroll(
     if password.is_empty() {
         return Err(ApiError::Validation("password is required".to_owned()));
     }
+    let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
     state
         .auth()
-        .verify_password(session.identity_id, password)
+        .verify_password(session.identity_id, password, Some(&ip))
         .await
         .map_err(auth_error)?;
     let account = state
@@ -159,6 +162,8 @@ pub async fn enroll(
     responses((status = 200, body = RecoveryCodesResponse), (status = 401), (status = 422)))]
 pub async fn confirm(
     State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     session: CurrentSession,
     Json(request): Json<ConfirmEnrollmentRequest>,
 ) -> ApiResult<Json<RecoveryCodesResponse>> {
@@ -167,9 +172,10 @@ pub async fn confirm(
     if password.is_empty() {
         return Err(ApiError::Validation("password is required".to_owned()));
     }
+    let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
     state
         .auth()
-        .verify_password(session.identity_id, password)
+        .verify_password(session.identity_id, password, Some(&ip))
         .await
         .map_err(auth_error)?;
     let codes = state
@@ -266,12 +272,15 @@ pub async fn regenerate_recovery_codes(
     responses((status = 204), (status = 401), (status = 403), (status = 422)))]
 pub async fn disable(
     State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     session: CurrentSession,
     Json(request): Json<DisableMfaRequest>,
 ) -> ApiResult<StatusCode> {
+    let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
     state
         .auth()
-        .disable_mfa(&session, &request.password)
+        .disable_mfa(&session, &request.password, Some(&ip))
         .await
         .map_err(auth_error)?;
     Ok(StatusCode::NO_CONTENT)

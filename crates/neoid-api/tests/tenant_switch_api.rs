@@ -2,7 +2,7 @@
 //!
 //! `TEST_DATABASE_URL=... cargo test -p neoid-api --test tenant_switch_api -- --ignored`
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use axum::Router;
@@ -62,10 +62,9 @@ async fn fixture() -> (PgPool, Router, String, Uuid) {
     let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
         .with_master_key("test-master-key-for-tenant-switch-api", "NeoID")
         .with_csrf(false);
-    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
-        [127, 0, 0, 1],
-        4000,
-    )))));
+    let octets = identity_id.as_bytes();
+    let ip = IpAddr::V4(Ipv4Addr::new(10, octets[0], octets[1], octets[2]));
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::new(ip, 4000))));
     (pool, app, email.normalized().to_owned(), identity_id)
 }
 

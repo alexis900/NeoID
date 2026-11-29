@@ -448,12 +448,37 @@ impl AuthnService {
         ip: Option<&str>,
     ) -> Result<SessionToken, AuthnError> {
         let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
+        let challenge_hash = token::hash(challenge);
+        let identity_id: Option<Uuid> =
+            sqlx::query_scalar("SELECT identity_id FROM mfa_challenges WHERE token_hash = $1")
+                .bind(challenge_hash.as_slice())
+                .fetch_optional(&self.pool)
+                .await?;
+        let Some(identity_id) = identity_id else {
+            return Err(MfaError::InvalidCode.into());
+        };
+
+        // Hold a shared identity lock until the session exists. reset_mfa and
+        // disable_mfa take FOR UPDATE, so a reset that wins the race cannot
+        // leave a session created after its revocation sweep.
+        let mut lock = self.pool.begin().await?;
+        let locked: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR SHARE")
+                .bind(identity_id)
+                .fetch_optional(&mut *lock)
+                .await?;
+        if locked.is_none() {
+            lock.rollback().await?;
+            return Err(AuthnError::Inactive);
+        }
+
         let verified = match mfa
             .consume_challenge(challenge, code, crate::mfa::unix_now(), ip)
             .await
         {
             Ok(verified) => verified,
             Err(error) => {
+                lock.rollback().await?;
                 self.audit_denied(None, "auth.mfa.failed", Some("login"), None)
                     .await;
                 return Err(error.into());
@@ -466,6 +491,7 @@ impl AuthnService {
                 .fetch_optional(&self.pool)
                 .await?;
         if status.as_deref() != Some("active") {
+            lock.rollback().await?;
             return Err(AuthnError::Inactive);
         }
         let token = self
@@ -480,6 +506,7 @@ impl AuthnService {
                 false,
             )
             .await?;
+        lock.commit().await?;
         self.audit_allowed(
             verified.identity_id,
             "auth.mfa.verified",
@@ -641,9 +668,11 @@ impl AuthnService {
         &self,
         identity_id: Uuid,
         password: &str,
+        ip: Option<&str>,
     ) -> Result<(), AuthnError> {
         let account = format!("reauth:{identity_id}");
-        if let Some(retry_after) = self.reauth_throttle.check(&account, "unknown").await? {
+        let ip_key = ip.unwrap_or("unknown");
+        if let Some(retry_after) = self.reauth_throttle.check(&account, ip_key).await? {
             return Err(AuthnError::Locked(retry_after));
         }
         let stored: Option<String> = sqlx::query_scalar(
@@ -654,7 +683,7 @@ impl AuthnService {
         .await?;
         let Some(stored) = stored else {
             self.reauth_throttle
-                .record_failure(&account, "unknown")
+                .record_failure(&account, ip_key)
                 .await?;
             return Err(AuthnError::InvalidCredentials);
         };
@@ -663,7 +692,7 @@ impl AuthnService {
             Ok(())
         } else {
             self.reauth_throttle
-                .record_failure(&account, "unknown")
+                .record_failure(&account, ip_key)
                 .await?;
             self.audit_denied(
                 Some(identity_id),
@@ -681,11 +710,17 @@ impl AuthnService {
         &self,
         session: &SessionContext,
         password: &str,
+        ip: Option<&str>,
     ) -> Result<(), AuthnError> {
         self.require_step_up(session).await?;
-        self.verify_password(session.identity_id, password).await?;
+        self.verify_password(session.identity_id, password, ip)
+            .await?;
         let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
         let mut transaction = self.pool.begin().await?;
+        sqlx::query("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+            .bind(session.identity_id)
+            .execute(&mut *transaction)
+            .await?;
         mfa.disable_in(&mut transaction, session.identity_id)
             .await?;
         self.sessions

@@ -2,7 +2,7 @@
 //!
 //! `TEST_DATABASE_URL=... cargo test -p neoid-api -- --ignored`
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use axum::Router;
@@ -39,15 +39,12 @@ async fn fixture() -> (PgPool, Router, String, Uuid) {
     fixture_with_admin_mfa(false).await
 }
 
-fn app_for(pool: &PgPool, required: bool) -> Router {
+fn app_for(pool: &PgPool, required: bool, ip: IpAddr) -> Router {
     let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
         .with_master_key("test-master-key-for-api-mfa", "NeoID")
         .with_admin_mfa_required(required)
         .with_csrf(false);
-    router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
-        [127, 0, 0, 1],
-        4000,
-    )))))
+    router(state).layer(axum::Extension(ConnectInfo(SocketAddr::new(ip, 4000))))
 }
 
 async fn fixture_with_admin_mfa(required: bool) -> (PgPool, Router, String, Uuid) {
@@ -81,7 +78,9 @@ async fn fixture_with_admin_mfa(required: bool) -> (PgPool, Router, String, Uuid
         .await
         .expect("platform admin");
 
-    let app = app_for(&pool, required);
+    let octets = identity_id.as_bytes();
+    let ip = IpAddr::V4(Ipv4Addr::new(10, octets[0], octets[1], octets[2]));
+    let app = app_for(&pool, required, ip);
     (pool, app, email.normalized().to_owned(), identity_id)
 }
 
@@ -223,6 +222,47 @@ async fn platform_admins_must_enroll_mfa_before_using_admin_endpoints() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn platform_auditor_roles_require_mfa() {
+    let (pool, app, email, identity_id) = fixture_with_admin_mfa(true).await;
+    sqlx::query("DELETE FROM platform_admins WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("remove platform admin");
+    let role_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM roles WHERE organization_id IS NULL AND key = 'platform_auditor'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("platform auditor role");
+    sqlx::query("INSERT INTO platform_role_assignments (identity_id, role_id) VALUES ($1, $2)")
+        .bind(identity_id)
+        .bind(role_id)
+        .execute(&pool)
+        .await
+        .expect("assign platform auditor");
+
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+
+    let session = get(&app, "/v1/auth/session", Some(&cookie)).await;
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["mfa_enrollment_required"], true);
+    assert_eq!(
+        get(&app, "/v1/admin/audit", Some(&cookie)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn platform_admin_policy_applies_to_sessions_created_before_it() {
     let (pool, app, email, _identity) = fixture_with_admin_mfa(false).await;
     let login = post_json(
@@ -239,7 +279,7 @@ async fn platform_admin_policy_applies_to_sessions_created_before_it() {
         StatusCode::OK
     );
 
-    let strict = app_for(&pool, true);
+    let strict = app_for(&pool, true, IpAddr::V4(Ipv4Addr::LOCALHOST));
     assert_eq!(
         get(&strict, "/v1/admin/users", Some(&cookie))
             .await
@@ -409,6 +449,18 @@ async fn full_mfa_flow_rejects_stale_step_up() {
             .expect("qr")
             .starts_with("data:image/svg+xml;base64,")
     );
+
+    let wrong_password = post_json(
+        &app,
+        "/v1/auth/mfa/enroll/confirm",
+        Some(&first),
+        &format!(
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"wrong password"}}"#,
+            code_for(&secret, 0)
+        ),
+    )
+    .await;
+    assert_eq!(wrong_password.status(), StatusCode::UNAUTHORIZED);
 
     let confirm = post_json(
         &app,

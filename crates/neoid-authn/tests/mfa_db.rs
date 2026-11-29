@@ -317,21 +317,21 @@ async fn disabling_requires_password_and_step_up() {
     let stale = fixture.auth.session(token.expose()).await.expect("session");
     let error = fixture
         .auth
-        .disable_mfa(&stale, PASSWORD)
+        .disable_mfa(&stale, PASSWORD, None)
         .await
         .expect_err("stale step-up");
     assert!(matches!(error, AuthnError::StepUpRequired));
 
     let error = fixture
         .auth
-        .disable_mfa(&session, "wrong password value")
+        .disable_mfa(&session, "wrong password value", None)
         .await
         .expect_err("wrong password");
     assert!(matches!(error, AuthnError::InvalidCredentials));
 
     fixture
         .auth
-        .disable_mfa(&session, PASSWORD)
+        .disable_mfa(&session, PASSWORD, None)
         .await
         .expect("disable");
     let status = fixture
@@ -347,6 +347,47 @@ async fn disabling_requires_password_and_step_up() {
         .login(&fixture.email, PASSWORD, None)
         .await
         .expect("password-only login");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn session_creation_waits_for_the_identity_lock() {
+    let fixture = fixture().await;
+    let (_, secret, _) = enroll(&fixture).await;
+    let login = fixture
+        .auth
+        .login(&fixture.email, PASSWORD, None)
+        .await
+        .expect("login");
+    let challenge = challenge_of(login);
+    let code = code_for(&secret, 0);
+
+    // Simulate reset_mfa/disable_mfa: they hold FOR UPDATE on the identity
+    // until the revocation sweep and the audit event commit.
+    let mut transaction = fixture.pool.begin().await.expect("transaction");
+    sqlx::query("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+        .bind(fixture.identity_id)
+        .execute(&mut *transaction)
+        .await
+        .expect("identity lock");
+
+    let blocked = tokio::time::timeout(
+        Duration::from_secs(1),
+        fixture.auth.verify_mfa(&challenge, &code, None),
+    )
+    .await;
+    assert!(
+        blocked.is_err(),
+        "verify_mfa must wait for the identity lock before creating a session"
+    );
+
+    transaction.rollback().await.expect("release lock");
+    let token = fixture
+        .auth
+        .verify_mfa(&challenge, &code, None)
+        .await
+        .expect("second factor after lock release");
+    fixture.auth.session(token.expose()).await.expect("session");
 }
 
 #[tokio::test]

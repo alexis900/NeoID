@@ -256,26 +256,25 @@ impl AdminService {
         if !exists {
             return Err(AdminError::NotFound);
         }
+        let mut transaction = self.pool.begin().await?;
         if enabled {
             sqlx::query(
                 "INSERT INTO platform_admins (identity_id) VALUES ($1)
                  ON CONFLICT (identity_id) DO NOTHING",
             )
             .bind(identity_id)
-            .execute(&self.pool)
+            .execute(&mut *transaction)
             .await?;
         } else {
-            // Revoke first: if this fails, the administrator row stays and the
-            // caller can retry instead of leaving a revoked row with live
-            // sessions and no audit trail.
-            self.sessions
-                .revoke_all(identity_id, "platform admin revoked")
-                .await?;
             sqlx::query("DELETE FROM platform_admins WHERE identity_id = $1")
                 .bind(identity_id)
-                .execute(&self.pool)
+                .execute(&mut *transaction)
+                .await?;
+            self.sessions
+                .revoke_all_in(&mut transaction, identity_id, "platform admin revoked")
                 .await?;
         }
+        transaction.commit().await?;
         self.record(
             actor,
             identity_id,
@@ -302,27 +301,43 @@ impl AdminService {
 
     /// Seeds environment-configured administrators on the first bootstrap.
     ///
-    /// `platform_admins` is the source of truth once it has any row. The
-    /// environment variable is not re-applied on every restart, so a runtime
-    /// revocation via [`Self::set_admin`] is not silently undone. Removing
-    /// every administrator is the documented break-glass path that allows the
-    /// seed to run again.
+    /// `platform_admins` is the source of truth once the one-shot bootstrap
+    /// marker exists. The environment variable is applied only on the first
+    /// bootstrap, so a runtime revocation via [`Self::set_admin`] is not
+    /// silently undone after a restart. To re-seed deliberately, an operator
+    /// deletes `platform_admin_bootstrap` and restarts.
     pub async fn ensure_admins(&self, identities: &[Uuid]) -> Result<(), AdminError> {
+        let seeded: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform_admin_bootstrap)")
+                .fetch_one(&self.pool)
+                .await?;
+        if seeded {
+            return Ok(());
+        }
         let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_admins")
             .fetch_one(&self.pool)
             .await?;
-        if existing > 0 {
-            return Ok(());
+        if existing == 0 {
+            if identities.is_empty() {
+                // Do not burn the one-shot marker when no administrator was
+                // configured: a later deployment can still seed the variable.
+                return Ok(());
+            }
+            for identity in identities {
+                sqlx::query(
+                    "INSERT INTO platform_admins (identity_id)
+                     VALUES ($1) ON CONFLICT (identity_id) DO NOTHING",
+                )
+                .bind(identity)
+                .execute(&self.pool)
+                .await?;
+            }
         }
-        for identity in identities {
-            sqlx::query(
-                "INSERT INTO platform_admins (identity_id)
-                 VALUES ($1) ON CONFLICT (identity_id) DO NOTHING",
-            )
-            .bind(identity)
-            .execute(&self.pool)
-            .await?;
-        }
+        sqlx::query(
+            "INSERT INTO platform_admin_bootstrap (id) VALUES (true) ON CONFLICT DO NOTHING",
+        )
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 

@@ -447,6 +447,21 @@ impl MfaService {
     ) -> Result<Verified, MfaError> {
         let ip_key = ip.unwrap_or("unknown");
         let hash = neoid_identity::token::hash(challenge);
+        // Check the throttle before opening the challenge transaction: the
+        // throttle uses the pool and the caller may already hold another
+        // connection while it waits for the identity lock.
+        let identity_for_throttle: Option<Uuid> =
+            sqlx::query_scalar("SELECT identity_id FROM mfa_challenges WHERE token_hash = $1")
+                .bind(hash.as_slice())
+                .fetch_optional(&self.pool)
+                .await?;
+        let Some(identity_for_throttle) = identity_for_throttle else {
+            return Err(MfaError::InvalidCode);
+        };
+        let account = format!("login-mfa:{identity_for_throttle}");
+        if let Some(retry_after) = self.mfa_login_throttle.check(&account, ip_key).await? {
+            return Err(MfaError::Locked(retry_after));
+        }
         let mut transaction = self.pool.begin().await?;
         let row = sqlx::query(
             "SELECT id, identity_id
@@ -462,11 +477,6 @@ impl MfaService {
         .ok_or(MfaError::InvalidCode)?;
         let challenge_id: Uuid = row.try_get("id")?;
         let identity_id: Uuid = row.try_get("identity_id")?;
-        let account = format!("login-mfa:{identity_id}");
-
-        if let Some(retry_after) = self.mfa_login_throttle.check(&account, ip_key).await? {
-            return Err(MfaError::Locked(retry_after));
-        }
 
         match self
             .verify_identity_code_in(&mut transaction, identity_id, code, now)

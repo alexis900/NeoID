@@ -361,7 +361,7 @@ impl SessionService {
     }
 
     /// Revokes every live session inside a caller's transaction.
-    pub(crate) async fn revoke_all_in(
+    pub async fn revoke_all_in(
         &self,
         transaction: &mut PgConnection,
         identity_id: Uuid,
