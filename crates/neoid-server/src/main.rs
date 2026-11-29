@@ -55,7 +55,11 @@ fn load_config() -> Result<Config> {
     Config::load(&path).with_context(|| format!("invalid configuration at {path}"))
 }
 
-async fn check_key_versions(pool: &sqlx::PgPool, ring: &neoid_core::MasterKeyRing) -> Result<()> {
+async fn check_key_versions(
+    pool: &sqlx::PgPool,
+    ring: &neoid_core::MasterKeyRing,
+    allow_legacy: bool,
+) -> Result<()> {
     // A NULL ciphertext carries no key material. Its version columns are kept
     // only as bookkeeping and must never require the previous key.
     for (table, column, stored) in [
@@ -126,11 +130,16 @@ async fn check_key_versions(pool: &sqlx::PgPool, ring: &neoid_core::MasterKeyRin
                 );
             }
             if version < CURRENT_CRYPTO_VERSION {
+                if !allow_legacy {
+                    anyhow::bail!(
+                        "{table}.{column} uses legacy ciphertext format {version};                          run `keys reencrypt` or set NEOID_ALLOW_LEGACY_CRYPTO=1 for a                          temporary grace window"
+                    );
+                }
                 tracing::warn!(
                     table,
                     column,
                     version,
-                    "legacy ciphertext format; run `keys reencrypt` to upgrade"
+                    "legacy ciphertext format accepted by grace flag"
                 );
             }
         }
@@ -138,90 +147,20 @@ async fn check_key_versions(pool: &sqlx::PgPool, ring: &neoid_core::MasterKeyRin
     Ok(())
 }
 
-async fn store_has_pending(pool: &sqlx::PgPool, active: i16, query: &str) -> Result<bool> {
-    sqlx::query_scalar(query)
-        .bind(active)
-        .bind(CURRENT_CRYPTO_VERSION)
-        .fetch_one(pool)
-        .await
-        .context("cannot inspect an encrypted store")
-}
-
 async fn probe_key_material(pool: &sqlx::PgPool, ring: &neoid_core::MasterKeyRing) -> Result<()> {
-    // Version checks catch a missing previous key. They cannot catch a wrong
-    // key material with the same version, so decrypt a sample of every store
-    // before opening the listener. A store with legacy rows is skipped on its
-    // own: those rows are covered by `keys reencrypt` and later by `keys
-    // verify`, and must not disable the probe for the other stores.
-    let active = ring.active_version();
-    let totp_pending = store_has_pending(
-        pool,
-        active,
-        "SELECT EXISTS (
-            SELECT 1 FROM totp_factors
-             WHERE secret_ciphertext IS NOT NULL
-               AND (secret_key_version <> $1 OR secret_crypto_version <> $2)
-        )",
-    )
-    .await?;
-    let email_pending = store_has_pending(
-        pool,
-        active,
-        "SELECT EXISTS (
-            SELECT 1 FROM email_settings
-             WHERE (password_ciphertext IS NOT NULL
-                    AND (password_key_version <> $1 OR password_crypto_version <> $2))
-                OR (oauth2_refresh_ciphertext IS NOT NULL
-                    AND (oauth2_refresh_key_version <> $1
-                         OR oauth2_refresh_crypto_version <> $2))
-        )",
-    )
-    .await?;
-    let signing_pending = store_has_pending(
-        pool,
-        active,
-        "SELECT EXISTS (
-            SELECT 1 FROM signing_keys
-             WHERE private_key_ciphertext IS NOT NULL
-               AND (key_version <> $1 OR crypto_version <> $2)
-        )",
-    )
-    .await?;
-
-    if totp_pending {
-        tracing::warn!("TOTP rows are not at the active key and format; skipping the TOTP probe");
-    } else if let Some(identity_id) = sqlx::query_scalar::<_, sqlx::types::Uuid>(
-        "SELECT identity_id FROM totp_factors
-          WHERE secret_ciphertext IS NOT NULL LIMIT 1",
-    )
-    .fetch_optional(pool)
-    .await
-    .context("cannot read a TOTP sample")?
-    {
-        neoid_authn::verify_totp_secrets_for_identity(pool, ring, identity_id)
-            .await
-            .context("the configured master key cannot decrypt the TOTP sample")?;
-    }
-    if email_pending {
-        tracing::warn!(
-            "email credentials are not at the active key and format; \
-             skipping the email probe"
-        );
-    } else {
-        neoid_email::verify_credentials(pool, ring)
-            .await
-            .context("the configured master key cannot decrypt the email credentials")?;
-    }
-    if signing_pending {
-        tracing::warn!(
-            "signing keys are not at the active key and format; \
-             skipping the signing-key probe"
-        );
-    } else {
-        neoid_oidc::verify_signing_keys(pool.clone(), ring.clone())
-            .await
-            .context("the configured master key cannot decrypt the signing keys")?;
-    }
+    // Decrypt every store before opening the listener: version checks catch a
+    // missing previous key, while a full decrypt catches wrong key material
+    // with the same version. Legacy rows are rejected by check_key_versions
+    // unless the explicit grace flag is set.
+    neoid_authn::verify_totp_secrets(pool, ring)
+        .await
+        .context("the configured master key cannot decrypt the TOTP secrets")?;
+    neoid_email::verify_credentials(pool, ring)
+        .await
+        .context("the configured master key cannot decrypt the email credentials")?;
+    neoid_oidc::verify_signing_keys(pool.clone(), ring.clone())
+        .await
+        .context("the configured master key cannot decrypt the signing keys")?;
     Ok(())
 }
 
@@ -230,7 +169,9 @@ async fn serve() -> Result<()> {
     let config = load_config()?;
     let pool = db::connect(&config).await?;
     let ring = config.security.key_ring();
-    check_key_versions(&pool, &ring)
+    let allow_legacy = std::env::var("NEOID_ALLOW_LEGACY_CRYPTO")
+        .is_ok_and(|value| matches!(value.as_str(), "1" | "true" | "yes"));
+    check_key_versions(&pool, &ring, allow_legacy)
         .await
         .context("cannot resolve encrypted data with the configured master keys")?;
     probe_key_material(&pool, &ring)
@@ -416,7 +357,7 @@ async fn rotate_master_key(
     target: Option<i16>,
     audit: &neoid_audit::AuditService,
 ) -> Result<()> {
-    check_key_versions(pool, ring)
+    check_key_versions(pool, ring, true)
         .await
         .context("cannot resolve encrypted data with the configured master keys")?;
     let target_version = target.unwrap_or_else(|| ring.active_version());
@@ -819,7 +760,7 @@ mod tests {
         .await
         .expect("settings");
         let current = MasterKeyRing::single(2, "new-key");
-        check_key_versions(&pool, &current)
+        check_key_versions(&pool, &current, false)
             .await
             .expect("null pairs do not need a key");
 
@@ -833,11 +774,11 @@ mod tests {
         .await
         .expect("ciphertext");
         assert!(
-            check_key_versions(&pool, &current).await.is_err(),
+            check_key_versions(&pool, &current, false).await.is_err(),
             "a stored ciphertext from v1 must require the previous key"
         );
         let previous = MasterKeyRing::new(2, "new-key".into(), Some((1, "old-key".into())));
-        check_key_versions(&pool, &previous)
+        check_key_versions(&pool, &previous, true)
             .await
             .expect("previous key resolves the stored ciphertext");
         sqlx::query("DELETE FROM email_settings")

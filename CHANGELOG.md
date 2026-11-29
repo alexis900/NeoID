@@ -36,6 +36,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Fixed
 
+- El arranque descifra siempre una muestra de TOTP, correo y claves de firma; las filas en formato cripto legacy fallan salvo `NEOID_ALLOW_LEGACY_CRYPTO=1`.
 - `/readyz` falla si hay migraciones fallidas o pendientes comparando las aplicadas con las embebidas en el binario.
 - Las mutaciones de tenant protegidas por permiso (`POST`/`PUT`/`PATCH`/`DELETE`) exigen step-up fresco cuando la identidad tiene segundo factor; las lecturas no.
 - La cuota de invitaciones se cuenta e inserta en la misma transacción con advisory lock por organización/actor; aceptar una invitación solo reactiva `invited`, no `suspended`/`removed`.
