@@ -932,8 +932,12 @@ metadata de auditoría o el recorte distinto de la clave nueva).
 
 ## 16. Estado de implementación
 
-La corrección se ha implementado en la rama `fix/master-key-rotation`. No se ha
-hecho commit ni push; los cambios están en el árbol de trabajo para revisión.
+La corrección se integró en la pila de PR #136–#139. La rama histórica
+`fix/master-key-rotation` ya no es la referencia: el código vive en
+`pr/01-backend-security` (PR #136) y se propaga a #137 (web), #138
+(documentación) y #139 (auditoría). Los commits de la ronda de remediación se
+detallan en [pr-136-139-remediation.md](pr-136-139-remediation.md) y en
+[mfa-tenant-switch-remediation.md](mfa-tenant-switch-remediation.md).
 
 ### 16.1 Hallazgos corregidos
 
@@ -961,9 +965,12 @@ hecho commit ni push; los cambios están en el árbol de trabajo para revisión.
 | F-22 Controles documentados | Corregido | Envelope, ventana JWKS, `zeroize` y backup actualizados |
 | F-23 Metadata de auditoría | Corregido | `record_allowed_with_metadata` |
 | F-17 Retención de secretos | Corregido | `cleanup` purga factores TOTP desactivados y claves retiradas con más de 30 días |
-| F-18 `mfa_required` | Corregido | `EffectivePolicy`, sesión de inscripción limitada, endpoint y pantalla de configuración |
+| F-18 `mfa_required` | Corregido en la remediación de #136 | `EffectivePolicy` solo cubría el login; ahora `tenant_mfa_requirement` y `enforce_tenant_mfa` reevalúan la organización de cada operación, el cambio de organización y OIDC. Ver `mfa-tenant-switch-remediation.md` |
 
-### 16.2 Pruebas ejecutadas
+### 16.2 Pruebas ejecutadas (ronda de implementación original)
+
+Los conteos siguientes son los de la ronda que introdujo la rotación; la
+evidencia vigente de la pila de PR está en 16.5.
 
 | Comando | Resultado |
 |---|---|
@@ -1011,7 +1018,20 @@ puerto y `keys reencrypt` la ejecuta antes de escribir.
 Sin pendientes del plan de auditoría. Quedan como evolución fuera de alcance el
 KMS/escrow externo, claves por tenant y la revisión periódica de la política de
 retención.
-- Verificación de descifrado en el drill de restauración (`scripts/restore-verify.sh`).
+
+### 16.5 Evidencia de la pila actual
+
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
+  --all-features -- -D warnings`, `cargo test --workspace --all-features` y
+  `cargo xtask check-arch`: correctos en `pr/04-audit` (hereda el backend de
+  `pr/01-backend-security`).
+- Suite de integración de 7 paquetes contra PostgreSQL 17 migrado: correcta.
+- `audit verify` tras la suite: cadena válida.
+- `serve` descifra una muestra de TOTP, las credenciales de correo y las claves
+  de firma antes de abrir el puerto; si la master key configurada no puede
+  leerlas, el arranque falla.
+- `keys verify` sigue siendo la verificación completa de los tres almacenes y
+  la puerta para retirar `NEOID_MASTER_KEY_PREVIOUS`.
 
 ---
 

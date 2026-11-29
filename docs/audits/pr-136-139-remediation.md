@@ -21,8 +21,9 @@ y cubierto con una prueba que cifra con el formato v1 real.
 
 Quedan riesgos de diseño fuera del alcance inmediato: el step-up de un
 administrador sin factor es un no-op (aceptado por el threat model, que considera
-al platform admin root), la política `mfa_required` no se reevalúa al cambiar de
-organización y no existe regeneración self-service de recovery codes.
+al platform admin root) y la política `mfa_required` no se reevaluaba al cambiar
+de organización. Ambas quedan resueltas o documentadas en
+[mfa-tenant-switch-remediation.md](mfa-tenant-switch-remediation.md).
 
 ## 2. Estado inicial
 
@@ -161,10 +162,10 @@ Riesgos aceptados o pendientes:
 | Riesgo | Estado | Motivo |
 |---|---|---|
 | Step-up no-op para admin sin factor | Aceptado | El threat model considera al platform admin root por diseño; cambiarlo afecta a todas las operaciones administrativas |
-| `mfa_required` no se reevalúa al cambiar de organización/aceptar invitación | Pendiente | No hay endpoint que active la política; requiere un flujo de sesión limitada al cambiar de tenant |
-| Navegación SPA dentro de la cuenta pierde códigos no confirmados | Pendiente | El panel se desmonta al cambiar de sección; `beforeunload` solo cubre recarga/cierre. Falta regeneración self-service |
-| Bypass latente por extensión `CurrentIdentity` | Pendiente | Solo lo usan tests; eliminar el atajo requiere un harness de test distinto |
-| Triple validación de sesión por request | Pendiente | Rendimiento, no seguridad |
+| `mfa_required` no se reevalúa al cambiar de organización/aceptar invitación | Corregido en la remediación siguiente | Política evaluada por organización en `TenantScope`, guard, OIDC y cambio de organización; ver `mfa-tenant-switch-remediation.md` |
+| Navegación SPA dentro de la cuenta pierde códigos no confirmados | Mitigado | Se añade regeneración self-service con step-up; el panel sigue sin sobrevivir a la navegación, pero ya no es la única salida |
+| Bypass latente por extensión `CurrentIdentity` | Corregido | Los extractores ya no aceptan la identidad inyectada; los tests usan sesiones reales |
+| Triple validación de sesión por request | Parcial | El cambio de organización valida dos veces y el guard/extractor siguen resolviendo por separado; es rendimiento, no seguridad |
 | `/oauth2/authorize` pendiente devuelve 403 JSON | Pendiente | Debería redirigir con `access_denied` |
 | Reset MFA sin diálogo de confirmación en la UI | Pendiente | Patrón preexistente; el botón está en el detalle del usuario |
 | `check_key_versions` no descifra una muestra | Pendiente | `keys verify` es la puerta documentada; OIDC descifra al arrancar |
@@ -199,8 +200,8 @@ reconstrucción.
 1. Fusionar en orden #136 → #137/#138 → #139 y ejecutar la suite completa en
    `main`.
 2. Añadir un test HTTP de `/oauth2/authorize` con sesión pendiente y un test de
-   `mfa_required` al cambiar de organización cuando exista el flujo de sesión
-   limitada.
+   `mfa_required` al aceptar una invitación y al mover una membresía, además de
+   los escenarios ya cubiertos en `mfa-tenant-switch-remediation.md`.
 3. Implementar regeneración self-service de recovery codes con step-up para
    cerrar el riesgo de pérdida tras una recarga o navegación SPA.
 4. Decidir si los platform admins deben tener MFA obligatorio; si no, documentar
