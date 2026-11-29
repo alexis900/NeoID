@@ -209,6 +209,27 @@ pub async fn step_up(
     Ok(response)
 }
 
+/// Regenerates the recovery codes after a fresh step-up.
+#[utoipa::path(post, path = "/v1/auth/mfa/recovery-codes", tag = "auth",
+    responses((status = 200, body = RecoveryCodesResponse), (status = 401), (status = 403)))]
+pub async fn regenerate_recovery_codes(
+    State(state): State<AppState>,
+    session: CurrentSession,
+    headers: HeaderMap,
+) -> ApiResult<Json<RecoveryCodesResponse>> {
+    let request_id = headers
+        .get(crate::request_id::REQUEST_ID_HEADER)
+        .and_then(|value| value.to_str().ok());
+    let codes = state
+        .auth()
+        .regenerate_recovery_codes(&session, request_id)
+        .await
+        .map_err(auth_error)?;
+    Ok(Json(RecoveryCodesResponse {
+        recovery_codes: codes,
+    }))
+}
+
 /// Disables MFA after checking the password and a recent step-up.
 #[utoipa::path(delete, path = "/v1/auth/mfa", tag = "auth",
     request_body = DisableMfaRequest,

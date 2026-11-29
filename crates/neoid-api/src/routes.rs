@@ -345,6 +345,10 @@ fn auth_routes() -> Router<AppState> {
         )
         .route("/v1/auth/mfa/enroll", post(crate::mfa::enroll))
         .route("/v1/auth/mfa/enroll/confirm", post(crate::mfa::confirm))
+        .route(
+            "/v1/auth/mfa/recovery-codes",
+            post(crate::mfa::regenerate_recovery_codes),
+        )
         .route("/v1/auth/mfa/verify", post(crate::mfa::verify))
         .route("/v1/auth/step-up", post(crate::mfa::step_up))
 }

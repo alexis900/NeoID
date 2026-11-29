@@ -767,6 +767,28 @@
         }
       }
     },
+    "/v1/auth/mfa/recovery-codes": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Regenerates the recovery codes after a fresh step-up.",
+        "operationId": "regenerate_recovery_codes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodesResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {}
+        }
+      }
+    },
     "/v1/auth/mfa/verify": {
       "post": {
         "tags": [
@@ -3203,7 +3225,8 @@
           "amr",
           "aal",
           "step_up_fresh",
-          "mfa_enrollment_required"
+          "mfa_enrollment_required",
+          "mfa_verification_required"
         ],
         "properties": {
           "aal": {
@@ -3238,6 +3261,10 @@
           "mfa_enrollment_required": {
             "type": "boolean",
             "description": "Whether the session only allows enrolling the required second factor."
+          },
+          "mfa_verification_required": {
+            "type": "boolean",
+            "description": "Whether the active tenant requires verifying an existing second factor."
           },
           "notify_security_email": {
             "type": "boolean",

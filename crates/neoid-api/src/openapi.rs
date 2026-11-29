@@ -33,6 +33,7 @@ use utoipa::OpenApi;
         crate::mfa::status,
         crate::mfa::enroll,
         crate::mfa::confirm,
+        crate::mfa::regenerate_recovery_codes,
         crate::mfa::verify,
         crate::mfa::step_up,
         crate::mfa::disable,
