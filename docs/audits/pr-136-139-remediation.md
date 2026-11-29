@@ -177,18 +177,20 @@ Riesgos aceptados o pendientes:
 | #138 | `pr/03-docs` | `pr/01-backend-security` | Abierta, sin fusionar |
 | #139 | `pr/04-audit` | `pr/03-docs` | Abierta, sin fusionar |
 
-La pila conserva sus dependencias. Las correcciones de backend se han mergeado
-hacia delante en #137/#138 y #139, sin reescribir el historial publicado.
+La pila conserva sus dependencias. Las ramas #137, #138 y #139 se
+reconstruyeron sobre la punta de #136 para que el job `commits` solo vea commits
+propios de cada PR; el árbol final es idéntico al revisado antes de la
+reconstrucción.
 
 ## 9. Commits relevantes
 
 - #136: `51ce14e` tests de cadena, `83b8b95` gate MFA y reset atómico,
   `ca3647a` pares vacíos, `2de5eb4` OpenAPI, `6a5d86d` AAD v1 de correo,
   `5148d55` enrollment transaccional, `ff114f6` verificación final de rotación.
-- #137: `54d2124` enrolment/reset web, `a26527c` recovery codes,
-  `9335210` logout en inscripción.
-- #138: `6649957` documentación inicial, `c3bfb8b` gate/reset/pares vacíos,
-  `4c0c2f0` AAD v1 y recurso de auditoría, `dc9733d` convención de commits.
+- #137: `5a5cd5c` inscripción obligatoria y reset administrativo,
+  `be24b05` códigos antes de terminar, `3bb1b26` logout en inscripción.
+- #138: `6ccc42b` versionado de clave, pasarela MFA, reset atómico, pares
+  vacíos, AAD v1 y convención de commits.
 - #139: este informe.
 
 ## 10. Recomendaciones para pre-release
