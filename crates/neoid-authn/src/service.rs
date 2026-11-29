@@ -1638,11 +1638,18 @@ impl AuthnService {
         let Some(identity_id) = identity else {
             return Ok(());
         };
-        self.audit_allowed(identity_id, "auth.recovery.requested", None, None)
-            .await;
-
         let plaintext = PlainToken::generate()?;
         let hash = token::hash(plaintext.expose());
+        let mut token_transaction = self.pool.begin().await?;
+        sqlx::query(
+            "UPDATE email_tokens SET used_at = now()
+              WHERE identity_id = $1
+                AND purpose = 'reset_password'
+                AND used_at IS NULL",
+        )
+        .bind(identity_id)
+        .execute(&mut *token_transaction)
+        .await?;
         sqlx::query(
             "INSERT INTO email_tokens
                 (id, identity_id, purpose, token_hash, email, expires_at)
@@ -1654,8 +1661,20 @@ impl AuthnService {
         .bind(hash.as_slice())
         .bind(email.normalized())
         .bind(RESET_TTL_SECONDS)
-        .execute(&self.pool)
+        .execute(&mut *token_transaction)
         .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut token_transaction,
+                Some(identity_id),
+                None,
+                "auth.recovery.requested",
+                None,
+                None,
+                &serde_json::json!({}),
+            )
+            .await?;
+        token_transaction.commit().await?;
 
         let mailer = Arc::clone(&self.mailer);
         let to = email.original().to_owned();

@@ -497,6 +497,34 @@ async fn unknown_email_burst_cannot_exceed_the_ip_threshold() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn a_new_reset_request_invalidates_previous_tokens() {
+    let fixture = fixture().await;
+    fixture
+        .auth
+        .request_password_reset(&fixture.email, Some("10.9.0.7"))
+        .await
+        .expect("first reset");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    fixture
+        .auth
+        .request_password_reset(&fixture.email, Some("10.9.0.7"))
+        .await
+        .expect("second reset");
+    let (unused, total): (i64, i64) = sqlx::query_as(
+        "SELECT count(*) FILTER (WHERE used_at IS NULL), count(*)
+           FROM email_tokens
+          WHERE identity_id = $1 AND purpose = 'reset_password'",
+    )
+    .bind(fixture.identity_id)
+    .fetch_one(&fixture.pool)
+    .await
+    .expect("tokens");
+    assert_eq!(unused, 1, "only the newest reset token may remain valid");
+    assert_eq!(total, 2);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn concurrent_password_reset_requests_are_throttled() {
     let fixture = fixture().await;
     let mut tasks = Vec::new();
