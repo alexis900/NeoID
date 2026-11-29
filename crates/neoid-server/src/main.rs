@@ -55,33 +55,69 @@ fn load_config() -> Result<Config> {
 }
 
 async fn check_key_versions(pool: &sqlx::PgPool, ring: &neoid_core::MasterKeyRing) -> Result<()> {
-    for (table, column) in [
-        ("totp_factors", "secret_key_version"),
-        ("email_settings", "password_key_version"),
-        ("email_settings", "oauth2_refresh_key_version"),
-        ("signing_keys", "key_version"),
+    // A NULL ciphertext carries no key material. Its version columns are kept
+    // only as bookkeeping and must never require the previous key.
+    for (table, column, stored) in [
+        (
+            "totp_factors",
+            "secret_key_version",
+            "secret_ciphertext IS NOT NULL",
+        ),
+        (
+            "email_settings",
+            "password_key_version",
+            "password_ciphertext IS NOT NULL",
+        ),
+        (
+            "email_settings",
+            "oauth2_refresh_key_version",
+            "oauth2_refresh_ciphertext IS NOT NULL",
+        ),
+        (
+            "signing_keys",
+            "key_version",
+            "private_key_ciphertext IS NOT NULL",
+        ),
     ] {
-        let versions: Vec<i16> =
-            sqlx::query_scalar(&format!("SELECT DISTINCT {column} FROM {table}"))
-                .fetch_all(pool)
-                .await
-                .with_context(|| format!("cannot read {table}.{column}"))?;
+        let versions: Vec<i16> = sqlx::query_scalar(&format!(
+            "SELECT DISTINCT {column} FROM {table} WHERE {stored}"
+        ))
+        .fetch_all(pool)
+        .await
+        .with_context(|| format!("cannot read {table}.{column}"))?;
         for version in versions {
             ring.key_for(version)
                 .with_context(|| format!("{table}.{column} uses master key version {version}"))?;
         }
     }
-    for (table, column) in [
-        ("totp_factors", "secret_crypto_version"),
-        ("email_settings", "password_crypto_version"),
-        ("email_settings", "oauth2_refresh_crypto_version"),
-        ("signing_keys", "crypto_version"),
+    for (table, column, stored) in [
+        (
+            "totp_factors",
+            "secret_crypto_version",
+            "secret_ciphertext IS NOT NULL",
+        ),
+        (
+            "email_settings",
+            "password_crypto_version",
+            "password_ciphertext IS NOT NULL",
+        ),
+        (
+            "email_settings",
+            "oauth2_refresh_crypto_version",
+            "oauth2_refresh_ciphertext IS NOT NULL",
+        ),
+        (
+            "signing_keys",
+            "crypto_version",
+            "private_key_ciphertext IS NOT NULL",
+        ),
     ] {
-        let versions: Vec<i16> =
-            sqlx::query_scalar(&format!("SELECT DISTINCT {column} FROM {table}"))
-                .fetch_all(pool)
-                .await
-                .with_context(|| format!("cannot read {table}.{column}"))?;
+        let versions: Vec<i16> = sqlx::query_scalar(&format!(
+            "SELECT DISTINCT {column} FROM {table} WHERE {stored}"
+        ))
+        .fetch_all(pool)
+        .await
+        .with_context(|| format!("cannot read {table}.{column}"))?;
         for version in versions {
             if !supports_crypto_version(version) {
                 anyhow::bail!(
@@ -574,4 +610,70 @@ async fn shutdown_signal() {
     }
 
     tracing::info!("shutdown signal received");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_key_versions;
+    use neoid_core::MasterKeyRing;
+    use sqlx::postgres::PgPoolOptions;
+
+    #[tokio::test]
+    #[ignore = "requires TEST_DATABASE_URL"]
+    async fn null_email_pairs_do_not_require_the_previous_key() {
+        let url = std::env::var("TEST_DATABASE_URL")
+            .expect("TEST_DATABASE_URL must point to a migrated PostgreSQL database");
+        let pool = PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .expect("connect");
+        sqlx::query("DELETE FROM email_settings")
+            .execute(&pool)
+            .await
+            .expect("reset");
+        sqlx::query("DELETE FROM totp_factors")
+            .execute(&pool)
+            .await
+            .expect("reset factors");
+        sqlx::query("DELETE FROM signing_keys")
+            .execute(&pool)
+            .await
+            .expect("reset signing keys");
+        sqlx::query(
+            "INSERT INTO email_settings
+                (id, mode, auth, password_key_version, password_crypto_version,
+                 oauth2_refresh_key_version, oauth2_refresh_crypto_version)
+             VALUES (true, 'discard', 'password', 1, 1, 1, 1)",
+        )
+        .execute(&pool)
+        .await
+        .expect("settings");
+        let current = MasterKeyRing::single(2, "new-key");
+        check_key_versions(&pool, &current)
+            .await
+            .expect("null pairs do not need a key");
+
+        sqlx::query(
+            "UPDATE email_settings SET
+                password_ciphertext = decode('00', 'hex'),
+                password_nonce = decode('000000000000000000000000', 'hex'),
+                password_key_version = 1, password_crypto_version = 1",
+        )
+        .execute(&pool)
+        .await
+        .expect("ciphertext");
+        assert!(
+            check_key_versions(&pool, &current).await.is_err(),
+            "a stored ciphertext from v1 must require the previous key"
+        );
+        let previous = MasterKeyRing::new(2, "new-key".into(), Some((1, "old-key".into())));
+        check_key_versions(&pool, &previous)
+            .await
+            .expect("previous key resolves the stored ciphertext");
+        sqlx::query("DELETE FROM email_settings")
+            .execute(&pool)
+            .await
+            .expect("cleanup");
+    }
 }

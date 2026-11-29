@@ -800,7 +800,7 @@ pub async fn reencrypt_credentials(
                 )
             }
         } else {
-            (None, None, password_key_version, password_crypto_version)
+            (None, None, target_version, target_crypto_version)
         };
 
     let refresh_ciphertext: Option<Vec<u8>> = row.try_get("oauth2_refresh_ciphertext")?;
@@ -848,7 +848,7 @@ pub async fn reencrypt_credentials(
             )
         }
     } else {
-        (None, None, refresh_key_version, refresh_crypto_version)
+        (None, None, target_version, target_crypto_version)
     };
 
     sqlx::query(

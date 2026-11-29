@@ -48,10 +48,11 @@ fn settings(auth: EmailAuth) -> EmailSettings {
     }
 }
 
-async fn stored(pool: &PgPool) -> (Option<Vec<u8>>, i16, Option<Vec<u8>>, i16) {
+async fn stored(pool: &PgPool) -> (Option<Vec<u8>>, i16, i16, Option<Vec<u8>>, i16, i16) {
     let row = sqlx::query(
-        "SELECT password_ciphertext, password_key_version,
-                oauth2_refresh_ciphertext, oauth2_refresh_key_version
+        "SELECT password_ciphertext, password_key_version, password_crypto_version,
+                oauth2_refresh_ciphertext, oauth2_refresh_key_version,
+                oauth2_refresh_crypto_version
            FROM email_settings WHERE id",
     )
     .fetch_one(pool)
@@ -61,14 +62,19 @@ async fn stored(pool: &PgPool) -> (Option<Vec<u8>>, i16, Option<Vec<u8>>, i16) {
         row.try_get("password_ciphertext").expect("password"),
         row.try_get("password_key_version")
             .expect("password version"),
+        row.try_get("password_crypto_version")
+            .expect("password crypto version"),
         row.try_get("oauth2_refresh_ciphertext").expect("refresh"),
         row.try_get("oauth2_refresh_key_version")
             .expect("refresh version"),
+        row.try_get("oauth2_refresh_crypto_version")
+            .expect("refresh crypto version"),
     )
 }
 
 #[tokio::test]
 #[ignore = "requires TEST_DATABASE_URL"]
+#[allow(clippy::too_many_lines)]
 async fn rotation_preserves_smtp_and_oauth2_credentials() {
     let pool = pool().await;
     sqlx::query("DELETE FROM email_settings")
@@ -86,7 +92,7 @@ async fn rotation_preserves_smtp_and_oauth2_credentials() {
     )
     .await
     .expect("store password");
-    let (password_v1, password_version, _, _) = stored(&pool).await;
+    let (password_v1, password_version, _, _, _, _) = stored(&pool).await;
     assert!(password_v1.is_some());
     assert_eq!(password_version, 1);
 
@@ -104,8 +110,11 @@ async fn rotation_preserves_smtp_and_oauth2_credentials() {
             .expect("verify v2"),
         1
     );
-    let (password_v2, password_version, _, _) = stored(&pool).await;
+    let (password_v2, password_version, _, _, refresh_null_version, refresh_null_crypto) =
+        stored(&pool).await;
     assert_eq!(password_version, 2);
+    assert_eq!(refresh_null_version, 2);
+    assert_eq!(refresh_null_crypto, 2);
     assert_ne!(password_v1, password_v2);
 
     // Store and rotate the OAuth2 refresh token.
@@ -113,7 +122,7 @@ async fn rotation_preserves_smtp_and_oauth2_credentials() {
     v2.connect_oauth2("refresh-token-v2")
         .await
         .expect("connect");
-    let (_, _, refresh_v2, refresh_version) = stored(&pool).await;
+    let (_, _, _, refresh_v2, refresh_version, _) = stored(&pool).await;
     assert!(refresh_v2.is_some());
     assert_eq!(refresh_version, 2);
 
@@ -130,7 +139,7 @@ async fn rotation_preserves_smtp_and_oauth2_credentials() {
             .expect("verify v3"),
         1
     );
-    let (_, _, refresh_v3, refresh_version) = stored(&pool).await;
+    let (_, _, _, refresh_v3, refresh_version, _) = stored(&pool).await;
     assert_eq!(refresh_version, 3);
     assert_ne!(refresh_v2, refresh_v3);
 
