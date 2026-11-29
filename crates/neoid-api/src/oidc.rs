@@ -38,8 +38,10 @@ pub struct AuthorizeQuery {
     pub code_challenge: String,
     /// PKCE method.
     pub code_challenge_method: String,
-    /// Optional `consent` or `none`.
+    /// Optional `consent`, `login` or `none`.
     pub prompt: Option<String>,
+    /// Maximum age of the authentication in seconds.
+    pub max_age: Option<i64>,
     /// Optional organization slug.
     pub neoid_organization: Option<String>,
 }
@@ -56,6 +58,7 @@ impl AuthorizeQuery {
             code_challenge: self.code_challenge.clone(),
             code_challenge_method: self.code_challenge_method.clone(),
             prompt: self.prompt.clone(),
+            max_age: self.max_age,
             organization: self.neoid_organization.clone(),
         }
     }
@@ -173,7 +176,17 @@ pub async fn authorize(
     let Some(oidc) = state.oidc() else {
         return ApiError::NotFound.into_response();
     };
+    let input = query.input();
     let Some(token) = session_token(&headers, state.cookie_secure()) else {
+        if query.prompt.as_deref() == Some("none") {
+            return match oidc
+                .authorize_error_redirect(&input, "login_required")
+                .await
+            {
+                Ok(target) => Redirect::to(&target).into_response(),
+                Err(error) => oauth_api_error(error).into_response(),
+            };
+        }
         return login_redirect(&uri);
     };
     let Ok(mut session) = state.auth().session(&token).await else {
@@ -205,9 +218,21 @@ pub async fn authorize(
     {
         return error.into_response();
     }
-    let input = query.input();
     match oidc.authorize(&input, &session).await {
         Ok(AuthorizeOutcome::Redirect(target)) => Redirect::to(&target).into_response(),
+        Ok(AuthorizeOutcome::LoginRequired) => {
+            if query.prompt.as_deref() == Some("none") {
+                match oidc
+                    .authorize_error_redirect(&input, "login_required")
+                    .await
+                {
+                    Ok(target) => Redirect::to(&target).into_response(),
+                    Err(error) => oauth_api_error(error).into_response(),
+                }
+            } else {
+                login_redirect(&uri)
+            }
+        }
         Ok(AuthorizeOutcome::Consent { request_id, .. }) => {
             Redirect::to(&format!("/app/?consent={request_id}")).into_response()
         }

@@ -36,6 +36,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Fixed
 
+- OIDC aplica `max_age` y `prompt=login` forzando reautenticación; `prompt=none` sin sesión devuelve `login_required` al `redirect_uri` validado. `auth_time` ya usa la autenticación real.
 - El consentimiento OIDC reclama la petición con un `UPDATE ... WHERE completed_at IS NULL RETURNING`; dos decisiones concurrentes solo emiten un código.
 - Los logs redactan el token de invitación, el `X-Request-Id` se genera siempre en servidor y la exportación CSV neutraliza fórmulas.
 - El reenvío de verificación de email tiene throttle atómico por email/IP y crea como máximo un token nuevo por ventana; el SMTP se ejecuta fuera del worker y la respuesta es uniforme.

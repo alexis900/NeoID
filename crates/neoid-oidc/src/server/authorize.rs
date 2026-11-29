@@ -4,6 +4,30 @@ use super::*;
 use neoid_identity::token::{self as identity_token, PlainToken};
 
 impl OidcService {
+    /// Builds a validated error redirect for an authorization request.
+    pub async fn authorize_error_redirect(
+        &self,
+        input: &AuthorizeInput,
+        error: &str,
+    ) -> Result<String, ServerError> {
+        let client = self
+            .applications
+            .client(&input.client_id)
+            .await
+            .map_err(|_| ServerError::InvalidClient)?;
+        if !client
+            .redirect_uris
+            .iter()
+            .any(|uri| uri == &input.redirect_uri)
+        {
+            return Err(ServerError::RedirectUri);
+        }
+        build_redirect(
+            &input.redirect_uri,
+            &[("error", error), ("state", &input.state)],
+        )
+    }
+
     /// Starts an authorization request.
     #[allow(clippy::too_many_lines)]
     pub async fn authorize(
@@ -25,7 +49,7 @@ impl OidcService {
         if input
             .prompt
             .as_deref()
-            .is_some_and(|prompt| !matches!(prompt, "consent" | "none"))
+            .is_some_and(|prompt| !matches!(prompt, "consent" | "none" | "login"))
         {
             return Err(ServerError::InvalidRequest("unsupported prompt"));
         }
@@ -50,6 +74,21 @@ impl OidcService {
             .any(|scope| !client.allowed_scopes.contains(scope))
         {
             return Err(ServerError::InvalidScope);
+        }
+        if input.prompt.as_deref() == Some("login") {
+            return Ok(AuthorizeOutcome::LoginRequired);
+        }
+        if let Some(max_age) = input.max_age {
+            let now = i64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs(),
+            )
+            .unwrap_or(i64::MAX);
+            if now.saturating_sub(session.auth_time) > max_age.max(0) {
+                return Ok(AuthorizeOutcome::LoginRequired);
+            }
         }
         let organization = match self
             .resolve_organization(

@@ -22,8 +22,10 @@ pub struct AuthorizeInput {
     pub code_challenge: String,
     /// Must be `S256`.
     pub code_challenge_method: String,
-    /// Optional `consent` or `none`.
+    /// Optional `consent`, `login` or `none`.
     pub prompt: Option<String>,
+    /// Maximum age of the authentication in seconds.
+    pub max_age: Option<i64>,
     /// Optional organization slug.
     pub organization: Option<String>,
 }
@@ -55,6 +57,8 @@ pub enum AuthorizeOutcome {
     },
     /// The user belongs to several organizations and must choose one.
     OrganizationRequired(Vec<OrganizationChoice>),
+    /// The user must authenticate again (`prompt=login` or `max_age`).
+    LoginRequired,
 }
 
 /// Consent screen data.
