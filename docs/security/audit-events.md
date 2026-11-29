@@ -39,6 +39,7 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `auth.mfa.disabled` | allowed | identidad | — | factor | high |
 | `auth.mfa.recovery_codes.regenerated` | allowed | identidad | — | factor; metadata `count` | high |
 | `auth.password.changed` | allowed | identidad | — | identidad | high |
+| `auth.password.reauth.failed` | denied | identidad | — | `mfa` | medium |
 | `auth.recovery.requested` | allowed | — | — | cuenta | high |
 | `auth.recovery.completed` | allowed | identidad | — | identidad | high |
 | `session.created` | allowed | identidad | organización | sesión | high |

@@ -131,6 +131,8 @@ la última revisión independiente.
 | OIDC167-05 | Una denegación en el canje dejaba familia/sesión vivas | Corregido: revocación al denegar |
 | AUTH167-07 | Una sesión restringida no podía listar/revocar sus sesiones | Corregido: allowlist de `/v1/auth/sessions*` |
 | B6 | Un flag de inscripción obsoleto bloqueaba el step-up | Corregido: al detectar factor se limpia el flag |
+| AUTH167-08 | La reautenticación de contraseña para inscribir/desactivar MFA no tenía throttle | Corregido: `DbThrottle` de reautenticación por identidad y auditoría de fallo |
+| DB167-05 | `set_admin(false)` borraba la fila antes de revocar sesiones | Corregido: revoca primero; si falla, el admin permanece y no se audita una revocación falsa |
 | B3 | La inscripción TOTP desde una sesión solo-contraseña permitía al atacante registrar su factor | **Mitigado para cookie robada**: inscripción y confirmación exigen la contraseña actual. Residual si la contraseña está comprometida |
 | DB167-04 | Carrera entre reset de MFA y `verify_mfa` puede crear una sesión posterior al barrido | **Riesgo residual, preexistente** |
 | DB167-06 | Rotación de refresh no atómica | **Preexistente, #140** |
@@ -165,8 +167,8 @@ la última revisión independiente.
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | OK |
 | `cargo test --workspace --all-features` | OK (unitarias) |
 | PostgreSQL 17 desechable + `migrate` | OK |
-| **116 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **116 passed, 0 failed** |
-| `neoid-server audit verify` tras la suite | `audit chain ok: 618 events` |
+| **117 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **117 passed, 0 failed** |
+| `neoid-server audit verify` tras la suite | `audit chain ok: 1174 events` |
 | `cargo xtask check-arch` | OK |
 | OpenAPI regenerado y comparado | Sin deriva |
 | `node --test "web/test/**/*.test.mjs"` | 15 passed |

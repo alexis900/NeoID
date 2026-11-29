@@ -89,6 +89,7 @@ pub async fn admin_mfa_requirement(
          ) OR EXISTS (
              SELECT 1
                FROM platform_role_assignments pra
+               JOIN roles r ON r.id = pra.role_id AND r.organization_id IS NULL
                JOIN role_permissions rp ON rp.role_id = pra.role_id
               WHERE pra.identity_id = $1
                 AND rp.permission_key LIKE 'platform.%'
@@ -198,6 +199,7 @@ pub struct AuthnService {
     sessions: SessionService,
     throttle: Arc<DbThrottle>,
     reset_throttle: Arc<DbThrottle>,
+    reauth_throttle: Arc<DbThrottle>,
     membership: MembershipService,
     organizations: OrganizationService,
     audit: AuditService,
@@ -224,7 +226,20 @@ impl AuthnService {
             pool: pool.clone(),
             sessions,
             throttle: Arc::new(DbThrottle::new(pool.clone(), throttle, "login")),
-            reset_throttle: Arc::new(DbThrottle::new(pool, ThrottleConfig::default(), "reset")),
+            reset_throttle: Arc::new(DbThrottle::new(
+                pool.clone(),
+                ThrottleConfig::default(),
+                "reset",
+            )),
+            reauth_throttle: Arc::new(DbThrottle::new(
+                pool,
+                ThrottleConfig {
+                    base_backoff: Duration::ZERO,
+                    max_backoff: Duration::ZERO,
+                    ..ThrottleConfig::default()
+                },
+                "reauth",
+            )),
             membership,
             organizations,
             audit,
@@ -627,6 +642,10 @@ impl AuthnService {
         identity_id: Uuid,
         password: &str,
     ) -> Result<(), AuthnError> {
+        let account = format!("reauth:{identity_id}");
+        if let Some(retry_after) = self.reauth_throttle.check(&account, "unknown").await? {
+            return Err(AuthnError::Locked(retry_after));
+        }
         let stored: Option<String> = sqlx::query_scalar(
             "SELECT password_hash FROM password_credentials WHERE identity_id = $1",
         )
@@ -634,11 +653,25 @@ impl AuthnService {
         .fetch_optional(&self.pool)
         .await?;
         let Some(stored) = stored else {
+            self.reauth_throttle
+                .record_failure(&account, "unknown")
+                .await?;
             return Err(AuthnError::InvalidCredentials);
         };
         if password::verify(&stored, password) {
+            self.reauth_throttle.record_success(&account).await?;
             Ok(())
         } else {
+            self.reauth_throttle
+                .record_failure(&account, "unknown")
+                .await?;
+            self.audit_denied(
+                Some(identity_id),
+                "auth.password.reauth.failed",
+                Some("mfa"),
+                None,
+            )
+            .await;
             Err(AuthnError::InvalidCredentials)
         }
     }

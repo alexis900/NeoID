@@ -187,15 +187,6 @@ async fn platform_admins_must_enroll_mfa_before_using_admin_endpoints() {
         StatusCode::FORBIDDEN
     );
 
-    let wrong_password = post_json(
-        &app,
-        "/v1/auth/mfa/enroll",
-        Some(&cookie),
-        r#"{"password":"wrong password"}"#,
-    )
-    .await;
-    assert_eq!(wrong_password.status(), StatusCode::UNAUTHORIZED);
-
     let enroll = post_json(
         &app,
         "/v1/auth/mfa/enroll",
@@ -1075,4 +1066,45 @@ async fn revoking_platform_admin_revokes_existing_sessions() {
         get(&app, "/v1/auth/session", Some(&cookie)).await.status(),
         StatusCode::UNAUTHORIZED
     );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn mfa_reauth_is_throttled() {
+    let (_pool, app, email, _identity) = fixture_with_admin_mfa(true).await;
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+
+    for _ in 0..10 {
+        let response = post_json(
+            &app,
+            "/v1/auth/mfa/enroll",
+            Some(&cookie),
+            r#"{"password":"wrong password"}"#,
+        )
+        .await;
+        assert!(
+            matches!(
+                response.status(),
+                StatusCode::UNAUTHORIZED | StatusCode::TOO_MANY_REQUESTS
+            ),
+            "unexpected status: {}",
+            response.status()
+        );
+    }
+    let locked = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        r#"{"password":"wrong password"}"#,
+    )
+    .await;
+    assert_eq!(locked.status(), StatusCode::TOO_MANY_REQUESTS);
 }

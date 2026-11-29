@@ -265,12 +265,15 @@ impl AdminService {
             .execute(&self.pool)
             .await?;
         } else {
+            // Revoke first: if this fails, the administrator row stays and the
+            // caller can retry instead of leaving a revoked row with live
+            // sessions and no audit trail.
+            self.sessions
+                .revoke_all(identity_id, "platform admin revoked")
+                .await?;
             sqlx::query("DELETE FROM platform_admins WHERE identity_id = $1")
                 .bind(identity_id)
                 .execute(&self.pool)
-                .await?;
-            self.sessions
-                .revoke_all(identity_id, "platform admin revoked")
                 .await?;
         }
         self.record(

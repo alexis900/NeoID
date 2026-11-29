@@ -101,10 +101,10 @@ PostgreSQL  ── red privada, sin exposición pública
   propio factor; el break-glass debe acompañarse de un cambio de contraseña y
   de la revisión de la cuenta. Es un límite del modelo contraseña + TOTP, no un
   bypass de la puerta.
-- Las sesiones de otros dispositivos no se revocan al desactivar MFA; conservan
-  `aal=2` hasta caducar y `require_step_up` deja de exigir código. Aceptado
-  hasta definir si la desactivación debe bloquearse cuando alguna organización
-  activa exige MFA.
+- Desactivar MFA revoca todas las sesiones del usuario en la misma transacción;
+  ya no quedan sesiones `aal=2` vivas tras la desactivación. Si alguna
+  organización activa exige MFA, el usuario deberá volver a inscribir un factor
+  antes de operar en ella.
 - Un cambio de organización no revoca access tokens ni familias de refresh OIDC
   ya emitidos para el tenant anterior; siguen vigentes hasta su expiración.
 - La aplicación es un único proceso en 0.x; la alta disponibilidad no forma parte del alcance.
