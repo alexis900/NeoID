@@ -36,6 +36,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Fixed
 
+- El reenvío de verificación de email tiene throttle atómico por email/IP y crea como máximo un token nuevo por ventana; el SMTP se ejecuta fuera del worker y la respuesta es uniforme.
 - Una nueva solicitud de reset invalida los tokens de reset anteriores en la misma transacción; solo el más reciente sigue siendo válido.
 - Desactivar o suspender un administrador elimina `platform_admins` y sus roles de plataforma; el último administrador no puede revocarse. `move_user` rechaza membresías con roles/grupos, revoca sesiones y audita origen/destino en la transacción.
 - La confirmación de inscripción MFA rota el token de sesión: el token anterior deja de servir y el nuevo queda `aal=2`. El rehash de login ocurre bajo el bloqueo de identidad, por lo que no revive una contraseña cambiada en paralelo.
