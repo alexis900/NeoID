@@ -147,6 +147,12 @@ la última revisión independiente.
 - `crates/neoid-admin/src/lib.rs`: bootstrap solo con tabla vacía.
 - `crates/neoid-server/src/main.rs`: CLI `admin reset-mfa` con `--reason` y
   `--request-id`; sin precarga de administradores.
+- `crates/neoid-api/src/mfa.rs`: inscripción/confirmación TOTP con contraseña actual;
+  `disable_mfa` revoca sesiones.
+- `crates/neoid-admin/src/lib.rs`: retirar `platform_admin` revoca sesiones; bootstrap
+  solo con tabla vacía.
+- `crates/neoid-authn/src/service.rs`: `platform.*` por rol de plataforma también exige
+  MFA; contexto de break-glass; `disable_mfa` transaccional.
 - Tests nuevos/ampliados en `mfa_api`, `oidc_api`, `tenant_switch_api`, `mfa_db`.
 - Documentación: controles, threat model, perfil OIDC, eventos de auditoría, despliegue,
   AGENTS y CHANGELOG.
