@@ -1783,7 +1783,7 @@ async fn token_issuance_fails_closed_when_the_audit_fails() {
         &cookie,
         &app_config.client_id,
         &app_config.redirect_uri,
-        &format!("openid {}", app_config.permission),
+        &format!("openid offline_access {}", app_config.permission),
         &slug,
         verifier,
     )
@@ -1846,17 +1846,7 @@ async fn token_issuance_fails_closed_when_the_audit_fails() {
         verifier,
     )
     .await;
-    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-    let untouched: bool =
-        sqlx::query_scalar("SELECT revoked_at IS NULL FROM refresh_token_families WHERE id = $1")
-            .bind(other_family)
-            .fetch_one(&pool)
-            .await
-            .expect("other family state");
-    assert!(
-        untouched,
-        "a failed exchange must not revoke other families"
-    );
+    let status = response.status();
 
     sqlx::query("DROP TRIGGER reject_token_audit_trigger ON audit_events")
         .execute(&pool)
@@ -1866,6 +1856,33 @@ async fn token_issuance_fails_closed_when_the_audit_fails() {
         .execute(&pool)
         .await
         .expect("drop function");
+
+    let pending_revoked: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM refresh_token_families
+             WHERE identity_id = $1 AND revoke_reason = 'code exchange failure'
+         )",
+    )
+    .bind(identity_id)
+    .fetch_one(&pool)
+    .await
+    .expect("pending family state");
+    let untouched: bool =
+        sqlx::query_scalar("SELECT revoked_at IS NULL FROM refresh_token_families WHERE id = $1")
+            .bind(other_family)
+            .fetch_one(&pool)
+            .await
+            .expect("other family state");
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(
+        pending_revoked,
+        "the exchange family must be revoked on audit failure"
+    );
+    assert!(
+        untouched,
+        "a failed exchange must not revoke other families"
+    );
 }
 
 #[tokio::test]

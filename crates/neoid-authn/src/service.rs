@@ -291,6 +291,17 @@ impl AuthnService {
         ))
     }
 
+    async fn lock_login_throttle(
+        transaction: &mut PgConnection,
+        account: &str,
+    ) -> Result<(), AuthnError> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)")
+            .bind(account)
+            .execute(&mut *transaction)
+            .await?;
+        Ok(())
+    }
+
     async fn check_reauth_throttle_in(
         &self,
         transaction: &mut PgConnection,
@@ -414,9 +425,6 @@ impl AuthnService {
     ) -> Result<Login, AuthnError> {
         let account = email.normalized();
         let ip_key = ip.unwrap_or("unknown");
-        if let Some(retry_after) = self.throttle.check(account, ip_key).await? {
-            return Err(AuthnError::Locked(retry_after));
-        }
 
         let row = sqlx::query(
             "SELECT i.id
@@ -431,8 +439,21 @@ impl AuthnService {
         .await?;
 
         let Some(row) = row else {
+            let mut transaction = self.pool.begin().await?;
+            Self::lock_login_throttle(&mut transaction, account).await?;
+            if let Some(retry_after) = self
+                .throttle
+                .check_in(&mut transaction, account, ip_key)
+                .await?
+            {
+                transaction.rollback().await?;
+                return Err(AuthnError::Locked(retry_after));
+            }
             let _ = password::verify(&self.dummy_hash, password);
-            self.throttle.record_failure(account, ip_key).await?;
+            self.throttle
+                .record_failure_in(&mut transaction, account, ip_key)
+                .await?;
+            transaction.commit().await?;
             self.audit_denied(None, "auth.login.failed", None, request_id)
                 .await;
             return Err(AuthnError::InvalidCredentials);
@@ -453,15 +474,26 @@ impl AuthnService {
         // reset/disable take FOR UPDATE, so an in-flight login cannot create a
         // session after their revocation sweep.
         let mut transaction = self.pool.begin().await?;
+        Self::lock_login_throttle(&mut transaction, account).await?;
+        if let Some(retry_after) = self
+            .throttle
+            .check_in(&mut transaction, account, ip_key)
+            .await?
+        {
+            transaction.rollback().await?;
+            return Err(AuthnError::Locked(retry_after));
+        }
         let locked: Option<Uuid> =
             sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR SHARE")
                 .bind(identity_id)
                 .fetch_optional(&mut *transaction)
                 .await?;
         if locked.is_none() {
-            transaction.rollback().await?;
+            self.throttle
+                .record_failure_in(&mut transaction, account, ip_key)
+                .await?;
+            transaction.commit().await?;
             let _ = password::verify(&self.dummy_hash, password);
-            self.throttle.record_failure(account, ip_key).await?;
             self.audit_denied(Some(identity_id), "auth.login.failed", None, request_id)
                 .await;
             return Err(AuthnError::InvalidCredentials);
@@ -476,9 +508,11 @@ impl AuthnService {
         .fetch_optional(&mut *transaction)
         .await?;
         let Some(row) = row else {
-            transaction.rollback().await?;
+            self.throttle
+                .record_failure_in(&mut transaction, account, ip_key)
+                .await?;
+            transaction.commit().await?;
             let _ = password::verify(&self.dummy_hash, password);
-            self.throttle.record_failure(account, ip_key).await?;
             self.audit_denied(Some(identity_id), "auth.login.failed", None, request_id)
                 .await;
             return Err(AuthnError::InvalidCredentials);
@@ -486,16 +520,20 @@ impl AuthnService {
         let status: String = row.try_get("status")?;
         let stored: Option<String> = row.try_get("password_hash")?;
         let Some(stored) = stored else {
-            transaction.rollback().await?;
+            self.throttle
+                .record_failure_in(&mut transaction, account, ip_key)
+                .await?;
+            transaction.commit().await?;
             let _ = password::verify(&self.dummy_hash, password);
-            self.throttle.record_failure(account, ip_key).await?;
             self.audit_denied(Some(identity_id), "auth.login.failed", None, request_id)
                 .await;
             return Err(AuthnError::InvalidCredentials);
         };
         if !password::verify(&stored, password) {
-            transaction.rollback().await?;
-            self.throttle.record_failure(account, ip_key).await?;
+            self.throttle
+                .record_failure_in(&mut transaction, account, ip_key)
+                .await?;
+            transaction.commit().await?;
             self.audit_denied(Some(identity_id), "auth.login.failed", None, request_id)
                 .await;
             return Err(AuthnError::InvalidCredentials);
@@ -532,8 +570,10 @@ impl AuthnService {
             let challenge = mfa
                 .create_challenge_in(&mut transaction, identity_id, ip)
                 .await?;
+            self.throttle
+                .record_success_in(&mut transaction, account)
+                .await?;
             transaction.commit().await?;
-            self.throttle.record_success(account).await?;
             return Ok(Login::MfaRequired {
                 challenge,
                 identity_id,
@@ -555,8 +595,10 @@ impl AuthnService {
                 true,
             )
             .await?;
+            self.throttle
+                .record_success_in(&mut transaction, account)
+                .await?;
             transaction.commit().await?;
-            self.throttle.record_success(account).await?;
             self.audit_allowed(
                 identity_id,
                 "auth.mfa.enrollment_required",
@@ -579,8 +621,10 @@ impl AuthnService {
             false,
         )
         .await?;
+        self.throttle
+            .record_success_in(&mut transaction, account)
+            .await?;
         transaction.commit().await?;
-        self.throttle.record_success(account).await?;
         self.audit_allowed(identity_id, "auth.login.succeeded", None, request_id)
             .await;
         self.audit_allowed(identity_id, "session.created", None, request_id)
@@ -886,9 +930,18 @@ impl AuthnService {
         self.sessions
             .revoke_all_in(&mut transaction, session.identity_id, "mfa disabled")
             .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(session.identity_id),
+                None,
+                "auth.mfa.disabled",
+                Some("totp"),
+                None,
+                &serde_json::json!({}),
+            )
+            .await?;
         transaction.commit().await?;
-        self.audit_allowed(session.identity_id, "auth.mfa.disabled", Some("totp"), None)
-            .await;
         self.send_security_notice(
             session.identity_id,
             "Segundo factor desactivado en NeoID",
@@ -1050,11 +1103,29 @@ impl AuthnService {
             .await?;
         self.record_reauth_success_in(&mut transaction, identity_id, ip)
             .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(identity_id),
+                None,
+                "auth.password.changed",
+                None,
+                None,
+                &serde_json::json!({}),
+            )
+            .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(identity_id),
+                None,
+                "session.revoked",
+                Some("all"),
+                None,
+                &serde_json::json!({}),
+            )
+            .await?;
         transaction.commit().await?;
-        self.audit_allowed(identity_id, "auth.password.changed", None, None)
-            .await;
-        self.audit_allowed(identity_id, "session.revoked", Some("all"), None)
-            .await;
         self.send_security_notice(
             identity_id,
             "Contraseña cambiada en NeoID",
@@ -1482,6 +1553,14 @@ impl AuthnService {
         let identity_id: Uuid = row.try_get("identity_id")?;
         let display_name: String = row.try_get("display_name")?;
         let email: String = row.try_get("email")?;
+        let locked: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+                .bind(identity_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        if locked.is_none() {
+            return Err(AuthnError::NotFound);
+        }
 
         self.password_policy(identity_id)
             .await?
@@ -1515,12 +1594,30 @@ impl AuthnService {
         .bind(identity_id)
         .execute(&mut *transaction)
         .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(identity_id),
+                None,
+                "auth.recovery.completed",
+                None,
+                None,
+                &serde_json::json!({}),
+            )
+            .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(identity_id),
+                None,
+                "session.revoked",
+                Some("all"),
+                None,
+                &serde_json::json!({}),
+            )
+            .await?;
 
         transaction.commit().await?;
-        self.audit_allowed(identity_id, "auth.recovery.completed", None, None)
-            .await;
-        self.audit_allowed(identity_id, "session.revoked", Some("all"), None)
-            .await;
         self.send_security_notice(
             identity_id,
             "Contraseña restablecida en NeoID",

@@ -478,9 +478,9 @@ impl AdminService {
                 Some(actor),
                 None,
                 "admin.user.status",
-                Some(status.as_str()),
+                Some(&identity_id.to_string()),
                 request_id,
-                &serde_json::json!({}),
+                &serde_json::json!({ "status": status.as_str() }),
             )
             .await?;
         transaction.commit().await?;
@@ -563,9 +563,9 @@ impl AdminService {
                 Some(actor),
                 None,
                 "admin.user.delete",
-                Some("identity"),
+                Some(&identity_id.to_string()),
                 request_id,
-                &serde_json::json!({}),
+                &serde_json::json!({ "status": "deactivated" }),
             )
             .await?;
         transaction.commit().await?;

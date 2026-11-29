@@ -415,6 +415,7 @@ fn oauth_api_error(error: ServerError) -> ApiError {
         ServerError::InvalidGrant | ServerError::InvalidClient => ApiError::NotFound,
         ServerError::AccessDenied | ServerError::ConsentRequired => ApiError::Forbidden,
         ServerError::Database(error) => ApiError::Internal(anyhow::Error::new(error)),
+        ServerError::Audit(error) => ApiError::Internal(anyhow::Error::new(error)),
         other => ApiError::Validation(other.to_string()),
     }
 }
