@@ -1964,6 +1964,74 @@ async fn authorization_code_uses_session_auth_time() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn reserved_application_namespaces_are_rejected() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    let (_, organization_id, identity_id, _) = oidc_fixture(&pool, false).await;
+    let applications = ApplicationService::new(pool.clone());
+    for slug in ["platform", "org", "neoid", "openid"] {
+        let error = applications
+            .create(
+                organization_id,
+                identity_id,
+                NewApplication {
+                    slug: slug.to_owned(),
+                    name: "Reserved".to_owned(),
+                    description: String::new(),
+                    access_policy: AccessPolicy::Open,
+                    permissions: vec![format!("{slug}.admin")],
+                    allowed_groups: Vec::new(),
+                    allowed_roles: Vec::new(),
+                },
+                None,
+            )
+            .await
+            .expect_err("reserved slug");
+        assert!(
+            matches!(error, neoid_applications::ApplicationError::Validation(_)),
+            "{slug}: {error}"
+        );
+    }
+
+    let slug = format!("collision{}", Uuid::now_v7().simple());
+    let key = format!("{slug}.read");
+    sqlx::query(
+        "INSERT INTO permissions (key, description, category) VALUES ($1, 'x', 'platform')",
+    )
+    .bind(&key)
+    .execute(&pool)
+    .await
+    .expect("preexisting permission");
+    let error = applications
+        .create(
+            organization_id,
+            identity_id,
+            NewApplication {
+                slug,
+                name: "Collision".to_owned(),
+                description: String::new(),
+                access_policy: AccessPolicy::Open,
+                permissions: vec![key.clone()],
+                allowed_groups: Vec::new(),
+                allowed_roles: Vec::new(),
+            },
+            None,
+        )
+        .await
+        .expect_err("preexisting key");
+    assert!(
+        matches!(error, neoid_applications::ApplicationError::Validation(_)),
+        "{error}"
+    );
+    sqlx::query("DELETE FROM permissions WHERE key = $1")
+        .bind(&key)
+        .execute(&pool)
+        .await
+        .expect("cleanup permission");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 #[allow(clippy::too_many_lines)]
 async fn idle_sessions_cannot_refresh_or_use_userinfo() {
     let _guard = OIDC_TEST_LOCK.lock().await;

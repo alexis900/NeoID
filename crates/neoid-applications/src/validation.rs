@@ -54,6 +54,20 @@ pub(super) fn unique_error(error: sqlx::Error) -> ApplicationError {
     ApplicationError::Database(error)
 }
 
+pub(super) const RESERVED_SLUGS: &[&str] = &[
+    "platform",
+    "org",
+    "neoid",
+    "openid",
+    "profile",
+    "email",
+    "offline_access",
+];
+
+pub(super) fn reserved_slug(value: &str) -> bool {
+    RESERVED_SLUGS.contains(&value)
+}
+
 pub(super) fn valid_slug(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 63
