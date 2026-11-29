@@ -31,6 +31,7 @@ async fn run() -> Result<()> {
         "serve" => serve().await,
         "migrate" => migrate().await,
         "cleanup" => cleanup().await,
+        "admin" => admin_command().await,
         "audit" => audit_command().await,
         "keys" => keys_command().await,
         "healthcheck" => healthcheck::run(),
@@ -43,7 +44,7 @@ async fn run() -> Result<()> {
             Ok(())
         }
         other => anyhow::bail!(
-            "unknown command {other:?}; expected serve, migrate, cleanup, audit, \
+            "unknown command {other:?}; expected serve, migrate, cleanup, admin, audit, \
              healthcheck, email-oauth2, keys or openapi"
         ),
     }
@@ -301,6 +302,29 @@ async fn migrate() -> Result<()> {
         .context("cannot backfill the audit chain")?;
     tracing::info!(backfilled, "migrations applied");
     Ok(())
+}
+
+async fn admin_command() -> Result<()> {
+    telemetry::init();
+    let action = std::env::args().nth(2).unwrap_or_default();
+    match action.as_str() {
+        "reset-mfa" => {
+            let value = std::env::args()
+                .nth(3)
+                .context("admin reset-mfa requires an identity UUID")?;
+            let identity_id =
+                sqlx::types::Uuid::parse_str(&value).context("the identity UUID is invalid")?;
+            let config = load_config()?;
+            let pool = db::connect(&config).await?;
+            let ring = config.security.key_ring();
+            let revoked = neoid_authn::reset_mfa_for_operator(pool, ring, identity_id, None)
+                .await
+                .context("cannot reset MFA for the identity")?;
+            println!("mfa reset for {identity_id}; revoked sessions: {revoked}");
+            Ok(())
+        }
+        other => anyhow::bail!("unknown admin action {other:?}; expected reset-mfa"),
+    }
 }
 
 async fn keys_command() -> Result<()> {

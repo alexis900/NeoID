@@ -320,6 +320,23 @@ El throttle de login, MFA y recuperación persiste en PostgreSQL (`throttle_entr
 
 ### Retención
 
+### Reset de MFA de un administrador (break-glass)
+
+Todo `platform_admin` debe tener un segundo factor. Si un administrador pierde el
+dispositivo y los recovery codes, el operador puede desactivar su MFA desde el
+host con acceso a la configuración y a la master key:
+
+```bash
+neoid-server admin reset-mfa <identity-id>
+# o, con Compose:
+docker compose run --rm neoid admin reset-mfa <identity-id>
+```
+
+El comando desactiva el factor, borra recovery codes y challenges, revoca todas
+las sesiones y escribe `admin.user.mfa.reset` con `operator=cli` en la misma
+transacción. No envía correo; el administrador deberá inscribir un factor nuevo
+en el siguiente inicio de sesión.
+
 `cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días), entradas de throttle sin actividad (1 día), factores TOTP desactivados (30 días) y claves de firma retiradas (30 días). La auditoría no se purga automáticamente en 0.x; su retención es una decisión del operador.
 
 ## Problemas frecuentes

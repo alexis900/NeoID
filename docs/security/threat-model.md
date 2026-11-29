@@ -83,11 +83,12 @@ PostgreSQL  ── red privada, sin exposición pública
 
 - TOTP no es resistente a phishing en tiempo real; passkeys queda como evolución posterior a 1.0.
 - El administrador de plataforma puede operar sobre cualquier organización; se
-  compensa con auditoría y step-up. **Decisión recomendada:** exigir un factor
-  MFA a toda cuenta `platform_admin` (o documentar una excepción break-glass con
-  credenciales custodiadas), porque `require_step_up` es un no-op cuando el
-  administrador no tiene factor. No se cambia en esta remediación: afecta a la
-  política global y requiere decisión de producto.
+  compensa con auditoría y step-up. **Decisión aplicada:** toda cuenta
+  `platform_admin` debe tener un factor. Sin factor, la sesión queda limitada a
+  inscripción, sesión y logout; con factor y `aal=1`, a step-up. El break-glass
+  es `neoid-server admin reset-mfa <identity>`, auditado y con acceso al host y
+  a la master key. Esto elimina el no-op de `require_step_up` para un
+  administrador sin factor.
 - Las sesiones de otros dispositivos no se revocan al desactivar MFA; conservan
   `aal=2` hasta caducar y `require_step_up` deja de exigir código. Aceptado
   hasta definir si la desactivación debe bloquearse cuando alguna organización

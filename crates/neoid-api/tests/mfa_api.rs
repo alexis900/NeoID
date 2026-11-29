@@ -35,6 +35,10 @@ async fn pool() -> PgPool {
 }
 
 async fn fixture() -> (PgPool, Router, String, Uuid) {
+    fixture_with_admin_mfa(false).await
+}
+
+async fn fixture_with_admin_mfa(required: bool) -> (PgPool, Router, String, Uuid) {
     let pool = pool().await;
     let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
     let email =
@@ -63,6 +67,7 @@ async fn fixture() -> (PgPool, Router, String, Uuid) {
     let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
         .with_master_key("test-master-key-for-api-mfa", "NeoID")
         .with_admin_identities(vec![identity_id])
+        .with_admin_mfa_required(required)
         .with_csrf(false);
     let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
         [127, 0, 0, 1],
@@ -140,6 +145,59 @@ async fn mfa_endpoints_require_authentication() {
     );
     let response = post_json(&app, "/v1/auth/mfa/enroll", None, "{}").await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn platform_admins_must_enroll_mfa_before_using_admin_endpoints() {
+    let (_pool, app, email, _identity) = fixture_with_admin_mfa(true).await;
+
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+
+    let session = get(&app, "/v1/auth/session", Some(&cookie)).await;
+    assert_eq!(session.status(), StatusCode::OK);
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["mfa_enrollment_required"], true);
+
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+
+    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&cookie), "{}").await;
+    assert_eq!(enroll.status(), StatusCode::OK);
+    let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
+    let factor_id = enroll["factor_id"].as_str().expect("factor id").to_owned();
+    let secret = enroll["secret"].as_str().expect("secret").to_owned();
+    let confirm = post_json(
+        &app,
+        "/v1/auth/mfa/enroll/confirm",
+        Some(&cookie),
+        &format!(
+            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            code_for(&secret, 0)
+        ),
+    )
+    .await;
+    assert_eq!(confirm.status(), StatusCode::OK);
+
+    let session = get(&app, "/v1/auth/session", Some(&cookie)).await;
+    let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
+    assert_eq!(session["mfa_enrollment_required"], false);
+    assert_eq!(session["aal"], 2);
+
+    assert_eq!(
+        get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]

@@ -61,13 +61,49 @@ async fn session_from_parts(
 ) -> Result<SessionContext, ApiError> {
     let token = crate::auth::session_token(&parts.headers, state.cookie_secure())
         .ok_or(ApiError::Unauthorized)?;
-    let session = state
+    let mut session = state
         .auth()
         .session(&token)
         .await
         .map_err(crate::auth::auth_error)?;
+    enforce_admin_mfa(state, &mut session).await?;
     ensure_enrollment(parts.uri.path(), &session)?;
     Ok(session)
+}
+
+/// Platform administrators must authenticate with a second factor.
+///
+/// A session without a factor is restricted to MFA enrollment and logout. A
+/// session with a factor but `aal < 2` is restricted to step-up, session
+/// inspection and logout. The restriction is evaluated on every request so an
+/// administrator session created before this policy cannot bypass it.
+pub(crate) async fn enforce_admin_mfa(
+    state: &AppState,
+    session: &mut SessionContext,
+) -> Result<(), ApiError> {
+    if !state.admin_mfa_required() {
+        return Ok(());
+    }
+    let admin = state
+        .admin_status(session.identity_id)
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
+    if !admin {
+        return Ok(());
+    }
+    let enabled = state
+        .auth()
+        .mfa_status(session.identity_id)
+        .await
+        .map_err(crate::auth::auth_error)?
+        .enabled;
+    if !enabled {
+        session.mfa_enrollment_required = true;
+        session.mfa_verification_required = false;
+    } else if session.aal < 2 {
+        session.mfa_verification_required = true;
+    }
+    Ok(())
 }
 
 /// Single decision point for the MFA restrictions.

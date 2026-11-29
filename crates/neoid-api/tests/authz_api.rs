@@ -123,6 +123,7 @@ async fn fixture() -> Fixture {
 
     let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
         .with_admin_identities(vec![owner_id, member_id])
+        .with_admin_mfa_required(false)
         .with_csrf(false);
     let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
         [127, 0, 0, 1],

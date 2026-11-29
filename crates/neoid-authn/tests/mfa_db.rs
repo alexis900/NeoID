@@ -761,3 +761,62 @@ async fn mfa_login_throttling_spans_challenges() {
     }
     assert!(locked, "the account must lock within 12 attempts");
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn operator_cli_reset_disables_mfa_and_audits_without_actor() {
+    let fixture = fixture().await;
+    let (_, secret, _) = enroll(&fixture).await;
+    let token = session_after_enrollment(&fixture, &secret).await;
+
+    let revoked = neoid_authn::reset_mfa_for_operator(
+        fixture.pool.clone(),
+        MasterKeyRing::single(1, "test-master-key-for-mfa-tests"),
+        fixture.identity_id,
+        None,
+    )
+    .await
+    .expect("operator reset");
+
+    assert!(revoked >= 1);
+    assert!(
+        !fixture
+            .auth
+            .mfa_status(fixture.identity_id)
+            .await
+            .expect("status")
+            .enabled
+    );
+    assert!(
+        fixture.auth.session(&token).await.is_err(),
+        "the operator reset must revoke every session"
+    );
+    let audited: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM audit_events
+              WHERE action = 'admin.user.mfa.reset'
+                AND actor_identity_id IS NULL
+                AND metadata->>'operator' = 'cli'
+                AND metadata->>'user_id' = $1
+         )",
+    )
+    .bind(fixture.identity_id.to_string())
+    .fetch_one(&fixture.pool)
+    .await
+    .expect("audit");
+    assert!(audited, "the CLI reset must be auditable");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn operator_cli_reset_rejects_an_unknown_identity() {
+    let fixture = fixture().await;
+    let result = neoid_authn::reset_mfa_for_operator(
+        fixture.pool.clone(),
+        MasterKeyRing::single(1, "test-master-key-for-mfa-tests"),
+        Uuid::now_v7(),
+        None,
+    )
+    .await;
+    assert!(matches!(result, Err(AuthnError::NotFound)));
+}

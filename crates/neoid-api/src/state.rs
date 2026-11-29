@@ -33,6 +33,7 @@ pub struct AppState {
     authz: AuthorizationService,
     cookie_secure: bool,
     csrf_enabled: bool,
+    admin_mfa_required: bool,
     production: bool,
     trusted_proxies: Vec<String>,
     issuer_origin: Option<String>,
@@ -79,6 +80,7 @@ impl AppState {
             authz,
             cookie_secure: false,
             csrf_enabled: true,
+            admin_mfa_required: true,
             production: false,
             trusted_proxies: Vec::new(),
             issuer_origin: None,
@@ -130,6 +132,23 @@ impl AppState {
     pub fn with_production(mut self, production: bool) -> Self {
         self.production = production;
         self
+    }
+
+    /// Requires every platform administrator to have a second factor.
+    ///
+    /// The default is `true`. Tests that exercise unrelated administrator
+    /// endpoints can opt out; production code does not expose a configuration
+    /// switch for this policy.
+    #[must_use]
+    pub fn with_admin_mfa_required(mut self, required: bool) -> Self {
+        self.admin_mfa_required = required;
+        self
+    }
+
+    /// Whether platform administrators must have a second factor.
+    #[must_use]
+    pub fn admin_mfa_required(&self) -> bool {
+        self.admin_mfa_required
     }
 
     /// Organization service.
@@ -258,13 +277,19 @@ impl AppState {
 
     /// Whether an identity is a platform administrator.
     pub async fn is_admin(&self, identity: uuid::Uuid) -> bool {
+        self.admin_status(identity).await.unwrap_or(false)
+    }
+
+    /// Whether an identity is a platform administrator, propagating database
+    /// failures so security gates can fail closed.
+    pub async fn admin_status(
+        &self,
+        identity: uuid::Uuid,
+    ) -> Result<bool, neoid_admin::AdminError> {
         if self.admins.contains(&identity) {
-            return true;
+            return Ok(true);
         }
-        self.admin
-            .is_platform_admin(identity)
-            .await
-            .unwrap_or(false)
+        self.admin.is_platform_admin(identity).await
     }
 
     /// Authentication service.

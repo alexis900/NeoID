@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use neoid_audit::AuditService;
+use neoid_core::crypto::MasterKeyRing;
 use neoid_identity::email::EmailAddress;
 use neoid_identity::mailer::{DiscardingMailer, Mailer, MailerError};
 use neoid_identity::token::{self, PlainToken};
@@ -1171,4 +1172,65 @@ impl AuthnService {
         .await;
         Ok(())
     }
+}
+
+/// Break-glass MFA reset invoked from the operator CLI.
+///
+/// This path is intentionally separate from [`AuthnService::reset_mfa`]: it has
+/// no authenticated actor, so the audit event records `operator = "cli"` and no
+/// identity. It still disables the factor, deletes recovery codes and
+/// challenges, revokes every session and commits the audit event in the same
+/// transaction.
+pub async fn reset_mfa_for_operator(
+    pool: PgPool,
+    ring: MasterKeyRing,
+    identity_id: Uuid,
+    request_id: Option<&str>,
+) -> Result<u64, AuthnError> {
+    let mfa = MfaService::new(pool.clone(), ring);
+    let sessions = SessionService::new(pool.clone(), SessionConfig::default());
+    let audit = AuditService::new(pool.clone());
+    let mut transaction = pool.begin().await?;
+    let identity =
+        sqlx::query_scalar::<_, Uuid>("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+            .bind(identity_id)
+            .fetch_optional(&mut *transaction)
+            .await?;
+    if identity.is_none() {
+        return Err(AuthnError::NotFound);
+    }
+    let was_enabled: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM totp_factors
+              WHERE identity_id = $1
+                AND confirmed_at IS NOT NULL
+                AND disabled_at IS NULL
+         )",
+    )
+    .bind(identity_id)
+    .fetch_one(&mut *transaction)
+    .await?;
+    mfa.disable_in(&mut transaction, identity_id).await?;
+    let revoked = sessions
+        .revoke_all_in(&mut transaction, identity_id, "cli admin mfa reset")
+        .await?;
+    let resource = identity_id.to_string();
+    audit
+        .record_allowed_with_metadata_in(
+            &mut transaction,
+            None,
+            None,
+            "admin.user.mfa.reset",
+            Some(&resource),
+            request_id,
+            &serde_json::json!({
+                "operator": "cli",
+                "user_id": identity_id,
+                "mfa_was_enabled": was_enabled,
+                "revoked_sessions": revoked,
+            }),
+        )
+        .await?;
+    transaction.commit().await?;
+    Ok(revoked)
 }

@@ -279,7 +279,8 @@ pub async fn current(
     headers: HeaderMap,
 ) -> ApiResult<Json<SessionResponse>> {
     let token = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
-    let session: SessionContext = state.auth().session(&token).await.map_err(auth_error)?;
+    let mut session: SessionContext = state.auth().session(&token).await.map_err(auth_error)?;
+    crate::tenant::enforce_admin_mfa(&state, &mut session).await?;
     let theme = state
         .identities()
         .theme(session.identity_id)
