@@ -88,7 +88,7 @@ Los claims de organización (`org`, `org_id`) se incluyen siempre que haya una o
 
 ## Permisos por aplicación
 
-Los permisos de aplicación se definen en el catálogo global con el namespace `<app>.<resource>.<action>` y se declaran en `application_permissions`. Cada permiso se expone como un scope con la misma clave.
+Los permisos de aplicación se definen en el catálogo global con el namespace `<app>.<resource>.<action>` y se declaran en `application_permissions`. Cada permiso se expone como un scope con la misma clave. El slug no puede ser un namespace reservado (`platform`, `org`, `neoid`, `openid`, `profile`, `email`, `offline_access`) ni una categoría de permisos existente, y una clave preexistente no se reutiliza ni se concede al `owner`.
 
 Los permisos efectivos de un token son la intersección de los permisos concedidos por roles y grupos, los declarados por la aplicación, los permitidos al cliente y los solicitados en la authorization request. El claim `permissions` solo se incluye si el cliente solicita `neoid.permissions` y nunca contiene permisos de organización ni de otras aplicaciones.
 

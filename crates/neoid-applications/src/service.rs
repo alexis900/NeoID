@@ -13,8 +13,8 @@ use crate::model::{
     NewClient, OAuthClient, TokenEndpointAuthMethod,
 };
 use crate::validation::{
-    application_from_row, client_from_row, unique_error, valid_client_id, valid_permission,
-    valid_slug, validate_redirect_uri,
+    application_from_row, client_from_row, reserved_slug, unique_error, valid_client_id,
+    valid_permission, valid_slug, validate_redirect_uri,
 };
 
 /// Applications and clients backed by PostgreSQL.
@@ -41,7 +41,7 @@ impl ApplicationService {
         application: NewApplication,
         request_id: Option<&str>,
     ) -> Result<Application, ApplicationError> {
-        if !valid_slug(&application.slug) {
+        if !valid_slug(&application.slug) || reserved_slug(&application.slug) {
             return Err(ApplicationError::Validation("invalid slug"));
         }
         if application.name.trim().is_empty() || application.name.trim().len() > 120 {
@@ -60,6 +60,16 @@ impl ApplicationService {
 
         let id = Uuid::now_v7();
         let mut transaction = self.pool.begin().await?;
+        let reserved_category: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM permissions WHERE category = $1)")
+                .bind(&application.slug)
+                .fetch_one(&mut *transaction)
+                .await?;
+        if reserved_category {
+            return Err(ApplicationError::Validation(
+                "slug collides with a permission category",
+            ));
+        }
         let inserted = sqlx::query(
             "INSERT INTO applications
                 (id, organization_id, slug, name, description, access_policy)
@@ -79,6 +89,16 @@ impl ApplicationService {
         }
 
         for permission in &permissions {
+            let existing: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM permissions WHERE key = $1)")
+                    .bind(permission)
+                    .fetch_one(&mut *transaction)
+                    .await?;
+            if existing {
+                return Err(ApplicationError::Validation(
+                    "permission key already exists",
+                ));
+            }
             sqlx::query(
                 "INSERT INTO permissions (key, description, category)
                  VALUES ($1, $2, $3)
