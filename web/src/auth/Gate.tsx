@@ -27,6 +27,20 @@ function safeContinue(value: string | null): string | null {
   return value;
 }
 
+/**
+ * Whether the console may hand control back to an OIDC client. Enrollment and
+ * verification must finish first, or the browser loops back to a denied request.
+ */
+export function shouldContinueAfterAuth(
+  session: Pick<
+    AuthSession,
+    'mfaEnrollmentRequired' | 'mfaVerificationRequired'
+  > | null | undefined,
+): boolean {
+  if (!session) return false;
+  return !session.mfaEnrollmentRequired && !session.mfaVerificationRequired;
+}
+
 function clearFragment() {
   if (typeof window === 'undefined') return;
   const url = new URL(window.location.href);
@@ -67,7 +81,8 @@ export function Gate({
   const verificationStarted = useRef(false);
 
   useEffect(() => {
-    if (!session || !continueUrl || consentId || organizationRequired) return;
+    if (!continueUrl || consentId || organizationRequired) return;
+    if (!shouldContinueAfterAuth(session)) return;
     window.location.assign(continueUrl);
   }, [session, continueUrl, consentId, organizationRequired]);
 

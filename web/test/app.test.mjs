@@ -15,6 +15,7 @@ let LoginScreen;
 let MembersSection;
 let MfaSettings;
 let MfaVerificationScreen;
+let shouldContinueAfterAuth;
 let GroupsSection;
 let RolesSection;
 let ApplicationsSection;
@@ -35,6 +36,7 @@ before(async () => {
   ({ MembersSection } = await server.ssrLoadModule('./src/organizations/Members.tsx'));
   ({ MfaSettings } = await server.ssrLoadModule('./src/account/MfaSettings.tsx'));
   ({ MfaVerificationScreen } = await server.ssrLoadModule('./src/auth/MfaVerificationScreen.tsx'));
+  ({ shouldContinueAfterAuth } = await server.ssrLoadModule('./src/auth/Gate.tsx'));
   ({ GroupsSection } = await server.ssrLoadModule('./src/organizations/Groups.tsx'));
   ({ RolesSection } = await server.ssrLoadModule('./src/organizations/Roles.tsx'));
   ({ ApplicationsSection } = await server.ssrLoadModule('./src/organizations/Applications.tsx'));
@@ -151,6 +153,16 @@ describe('mfa settings', () => {
     assert.match(enabled, /Códigos de recuperación disponibles/);
     assert.match(enabled, /Regenerar códigos de recuperación/);
     assert.match(enabled, /Desactivar verificación en dos pasos/);
+  });
+});
+
+describe('OIDC continue redirect', () => {
+  it('waits until enrollment and verification are complete', () => {
+    const base = { mfaEnrollmentRequired: false, mfaVerificationRequired: false };
+    assert.equal(shouldContinueAfterAuth(base), true);
+    assert.equal(shouldContinueAfterAuth({ ...base, mfaEnrollmentRequired: true }), false);
+    assert.equal(shouldContinueAfterAuth({ ...base, mfaVerificationRequired: true }), false);
+    assert.equal(shouldContinueAfterAuth(null), false);
   });
 });
 
