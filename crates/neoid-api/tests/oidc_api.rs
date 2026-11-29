@@ -28,6 +28,10 @@ use uuid::Uuid;
 const MASTER_KEY: &str = "test-master-key-for-oidc";
 const NEW_MASTER_KEY: &str = "test-master-key-for-oidc-rotated";
 
+// The signing keys are a singleton table and these tests rotate or reset them.
+// Serialize the binary so they do not race with each other.
+static OIDC_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn pool() -> PgPool {
     let url = std::env::var("TEST_DATABASE_URL")
         .expect("TEST_DATABASE_URL must point to a migrated PostgreSQL database");
@@ -335,6 +339,7 @@ async fn exchange(
 #[ignore = "requires PostgreSQL"]
 #[allow(clippy::too_many_lines)]
 async fn oidc_flow_supports_multiple_applications() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
     let pool = pool().await;
     // Signing keys are encrypted with a test master key. Remove any key left
     // by another run so the shared CI database can start the server later.
@@ -1008,6 +1013,7 @@ struct IdClaims {
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
 async fn authorize_denies_a_password_only_session_for_an_mfa_organization() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
     let pool = pool().await;
     sqlx::query("DELETE FROM signing_keys")
         .execute(&pool)
@@ -1249,6 +1255,7 @@ async fn oidc_fixture(pool: &PgPool, mfa_required: bool) -> (String, Uuid, Uuid,
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
 async fn authorize_without_organization_denies_a_null_org_session() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
     let pool = pool().await;
     sqlx::query("DELETE FROM signing_keys")
         .execute(&pool)
@@ -1286,6 +1293,7 @@ async fn authorize_without_organization_denies_a_null_org_session() {
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
 async fn consent_rechecks_the_mfa_policy() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
     let pool = pool().await;
     sqlx::query("DELETE FROM signing_keys")
         .execute(&pool)
@@ -1335,6 +1343,7 @@ async fn consent_rechecks_the_mfa_policy() {
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
 async fn token_exchange_rechecks_the_mfa_policy() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
     let pool = pool().await;
     sqlx::query("DELETE FROM signing_keys")
         .execute(&pool)
