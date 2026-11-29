@@ -90,6 +90,9 @@ fn invitation_error(error: MembershipError) -> ApiError {
         }
         MembershipError::RateLimited => ApiError::TooMany(3600),
         MembershipError::AlreadyMember => ApiError::Conflict("already a member".to_owned()),
+        MembershipError::InactiveMembership => {
+            ApiError::Conflict("the membership needs an explicit readmission".to_owned())
+        }
         other => ApiError::Internal(anyhow::Error::new(other)),
     }
 }

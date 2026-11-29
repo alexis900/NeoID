@@ -186,6 +186,9 @@ fn membership_error(error: MembershipError) -> ApiError {
         MembershipError::AlreadyInvited | MembershipError::AlreadyMember => {
             ApiError::Conflict("already exists".to_owned())
         }
+        MembershipError::InactiveMembership => {
+            ApiError::Conflict("the membership needs an explicit readmission".to_owned())
+        }
         MembershipError::InvalidInvitation | MembershipError::EmailMismatch => {
             ApiError::Validation("invalid invitation".to_owned())
         }

@@ -132,6 +132,9 @@ pub enum MembershipError {
     /// The identity is already an active member.
     #[error("identity is already a member")]
     AlreadyMember,
+    /// The membership is suspended or removed and needs an explicit readmission.
+    #[error("the membership is not eligible for invitation acceptance")]
+    InactiveMembership,
     /// The invitation does not exist for this organization.
     #[error("invitation not found")]
     InvitationNotFound,
@@ -191,7 +194,16 @@ impl MembershipService {
             return Err(MembershipError::OrganizationNotFound);
         };
 
+        let invitation_id = Uuid::now_v7();
+        let plaintext = PlainToken::generate()?;
+        let token_hash = token::hash(plaintext.expose());
+
+        let mut transaction = self.pool.begin().await?;
         if let Some(actor) = invited_by {
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                .bind(format!("invite:{organization_id}:{actor}"))
+                .execute(&mut *transaction)
+                .await?;
             let recent: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM organization_invitations
                   WHERE organization_id = $1
@@ -200,18 +212,12 @@ impl MembershipService {
             )
             .bind(organization_id)
             .bind(actor)
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *transaction)
             .await?;
             if recent >= INVITATION_LIMIT_PER_HOUR {
                 return Err(MembershipError::RateLimited);
             }
         }
-
-        let invitation_id = Uuid::now_v7();
-        let plaintext = PlainToken::generate()?;
-        let token_hash = token::hash(plaintext.expose());
-
-        let mut transaction = self.pool.begin().await?;
         sqlx::query(
             "UPDATE organization_invitations
                 SET revoked_at = now()
@@ -340,7 +346,7 @@ impl MembershipService {
 
         let membership_id = match existing.as_deref() {
             Some("active") => return Err(MembershipError::AlreadyMember),
-            Some(_) => {
+            Some("invited") => {
                 sqlx::query_scalar(
                     "UPDATE memberships
                         SET status = 'active',
@@ -353,6 +359,7 @@ impl MembershipService {
                 .fetch_one(&mut *transaction)
                 .await?
             }
+            Some(_) => return Err(MembershipError::InactiveMembership),
             None => {
                 let id = Uuid::now_v7();
                 sqlx::query(
