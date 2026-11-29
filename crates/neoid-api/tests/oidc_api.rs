@@ -2199,6 +2199,87 @@ async fn idle_sessions_cannot_refresh_or_use_userinfo() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn prompt_and_max_age_force_a_fresh_login() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session(&pool, identity_id, organization_id).await;
+    sqlx::query(
+        "UPDATE sessions SET created_at = now() - interval '1 hour',
+                             last_authenticated_at = now() - interval '1 hour'
+          WHERE identity_id = $1",
+    )
+    .bind(identity_id)
+    .execute(&pool)
+    .await
+    .expect("age session");
+    let verifier = "verifier-123456789012345678901234567890123456789012345678901234567890";
+    let query = form(&[
+        ("client_id", app_config.client_id.as_str()),
+        ("redirect_uri", app_config.redirect_uri.as_str()),
+        ("response_type", "code"),
+        ("scope", "openid"),
+        ("state", "state-148"),
+        ("nonce", "nonce-148"),
+        (
+            "code_challenge",
+            neoid_oidc::code_challenge(verifier).as_str(),
+        ),
+        ("code_challenge_method", "S256"),
+        ("neoid_organization", slug.as_str()),
+        ("max_age", "1"),
+    ]);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get(format!("/oauth2/authorize?{query}"))
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let location = response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .expect("location");
+    assert!(location.contains("login_required"), "{location}");
+
+    let prompt_none = format!("{query}&prompt=none");
+    let response = app
+        .oneshot(
+            Request::get(format!("/oauth2/authorize?{prompt_none}"))
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let location = response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .expect("location");
+    assert!(location.starts_with(&app_config.redirect_uri), "{location}");
+    assert!(location.contains("error=login_required"), "{location}");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn admin_mfa_reset_invalidates_oidc_tokens() {
     let _guard = OIDC_TEST_LOCK.lock().await;
     let pool = pool().await;
