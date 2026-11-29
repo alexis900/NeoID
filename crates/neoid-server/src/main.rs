@@ -137,6 +137,64 @@ async fn check_key_versions(pool: &sqlx::PgPool, ring: &neoid_core::MasterKeyRin
     Ok(())
 }
 
+async fn probe_key_material(pool: &sqlx::PgPool, ring: &neoid_core::MasterKeyRing) -> Result<()> {
+    // Version checks catch a missing previous key. They cannot catch a wrong
+    // key material with the same version, so decrypt a sample of every store
+    // before opening the listener. Rows in a legacy format are skipped: they
+    // are covered by `keys reencrypt` and later by `keys verify`.
+    let active = ring.active_version();
+    let current = CURRENT_CRYPTO_VERSION;
+    let pending: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM totp_factors
+             WHERE secret_ciphertext IS NOT NULL
+               AND (secret_key_version <> $1 OR secret_crypto_version <> $2)
+            UNION ALL
+            SELECT 1 FROM email_settings
+             WHERE (password_ciphertext IS NOT NULL
+                    AND (password_key_version <> $1 OR password_crypto_version <> $2))
+                OR (oauth2_refresh_ciphertext IS NOT NULL
+                    AND (oauth2_refresh_key_version <> $1
+                         OR oauth2_refresh_crypto_version <> $2))
+            UNION ALL
+            SELECT 1 FROM signing_keys
+             WHERE private_key_ciphertext IS NOT NULL
+               AND (key_version <> $1 OR crypto_version <> $2)
+        )",
+    )
+    .bind(active)
+    .bind(current)
+    .fetch_one(pool)
+    .await
+    .context("cannot inspect the encrypted stores")?;
+    if pending {
+        tracing::warn!(
+            "encrypted rows are not at the active key and format; \
+             skipping the decryption probe (run `keys reencrypt`)"
+        );
+        return Ok(());
+    }
+    if let Some(identity_id) = sqlx::query_scalar::<_, sqlx::types::Uuid>(
+        "SELECT identity_id FROM totp_factors
+          WHERE secret_ciphertext IS NOT NULL LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .context("cannot read a TOTP sample")?
+    {
+        neoid_authn::verify_totp_secrets_for_identity(pool, ring, identity_id)
+            .await
+            .context("the configured master key cannot decrypt the TOTP sample")?;
+    }
+    neoid_email::verify_credentials(pool, ring)
+        .await
+        .context("the configured master key cannot decrypt the email credentials")?;
+    neoid_oidc::verify_signing_keys(pool.clone(), ring.clone())
+        .await
+        .context("the configured master key cannot decrypt the signing keys")?;
+    Ok(())
+}
+
 async fn serve() -> Result<()> {
     telemetry::init();
     let config = load_config()?;
@@ -145,6 +203,9 @@ async fn serve() -> Result<()> {
     check_key_versions(&pool, &ring)
         .await
         .context("cannot resolve encrypted data with the configured master keys")?;
+    probe_key_material(&pool, &ring)
+        .await
+        .context("the configured master keys cannot decrypt the stored data")?;
     let email_settings = neoid_email::EmailSettingsService::new(pool.clone(), ring.clone());
     let mailer: Arc<dyn neoid_identity::mailer::Mailer> =
         Arc::new(neoid_email::DynamicMailer::new(
