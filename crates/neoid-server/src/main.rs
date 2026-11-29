@@ -308,6 +308,25 @@ async fn rotate_master_key(
 
     match result {
         Ok((signing, totp, email)) => {
+            // SKIP LOCKED may leave a row locked by a concurrent request. Do
+            // not report success until every store verifies at the target.
+            let verification_ring = if target_version == ring.active_version() {
+                ring.clone()
+            } else {
+                neoid_core::MasterKeyRing::single(
+                    target_version,
+                    ring.key_for(target_version)?.to_owned(),
+                )
+            };
+            neoid_oidc::verify_signing_keys(pool.clone(), verification_ring.clone())
+                .await
+                .context("rotation left signing keys pending")?;
+            neoid_authn::verify_totp_secrets(pool, &verification_ring)
+                .await
+                .context("rotation left TOTP secrets pending")?;
+            neoid_email::verify_credentials(pool, &verification_ring)
+                .await
+                .context("rotation left email credentials pending")?;
             let completed = serde_json::json!({
                 "from_version": from_version,
                 "to_version": target_version,
