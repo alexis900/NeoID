@@ -39,13 +39,17 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Algoritmo | TOTP RFC 6238 |
 | Periodo / dígitos | 30 s / 6 |
 | Ventana | ±1 paso |
-| Secreto | Cifrado AES-256-GCM con AAD del factor |
+| Secreto | AES-256-GCM; v2 con HKDF-SHA-256 y AAD=`factor_id ‖ identity_id` |
 | Replay | Rechazo si `step <= last_used_step` |
 | Recovery codes | 10 códigos de 128 bits, hash SHA-256, un solo uso |
 | Challenge de login | 5 min, un solo uso, máximo 5 intentos |
 | Step-up | 5 min, rota el token de sesión |
 | Intentos | Rate limit y bloqueo temporal por cuenta/IP; login MFA cuenta fallos entre challenges |
 | Desactivación | Requiere contraseña y step-up |
+| Política de organización | `mfa_required` exige inscribir un factor; la sesión intermedia solo permite inscripción, estado y logout |
+| Puerta de sesión | `ensure_enrollment` se aplica en `CurrentSession`, `TenantScope`, permisos, OIDC y handlers con token directo |
+| Reset administrativo | Factor, recovery codes, challenges, sesiones y evento de auditoría en una sola transacción |
+| Fallo criptográfico | Se intentan los recovery codes y no consume intentos de throttle |
 
 ## Recuperación
 - Token de 256 bits, hash en BD, un solo uso, 30 min.
@@ -82,15 +86,17 @@ A escala multi-instancia, los contadores viven en PostgreSQL (`throttle_entries`
 
 - Taxonomía y reglas de emisión en [audit-events.md](audit-events.md).
 - Toda acción sensible emite un evento con actor, organización, recurso, resultado y `request_id`.
-- `audit_events` es append-only; ni siquiera los administradores pueden modificarlo desde la aplicación.
+- `audit_events` es append-only; ni siquiera los administradores pueden modificarlo desde la aplicación. Los identificadores de actor y organización son referencias históricas sin FK mutable: borrar la entidad no altera el evento ni rompe la cadena.
 - La cadena SHA-256 se verifica con `neoid-server audit verify`; una manipulación, borrado o reordenación hace fallar el comando.
 - La consulta usa `org.audit.read` o `platform.audit.read`, con filtros, cursor y exportación JSONL/CSV limitada y auditada.
 
 ## Claves de firma
 
-- RS256 con `kid`; claves privadas cifradas con AES-256-GCM y la master key.
-- Rotación sin downtime con `keys rotate`, solapamiento JWKS de 1 día y verificación por `kid`.
-- Rotación de master key transaccional con `keys reencrypt` y rolling restart.
+- RS256 con `kid`; claves privadas cifradas con AES-256-GCM, HKDF-SHA-256 y AAD=`kid` en el formato v2.
+- Estados `next`, `current` y `retired`.
+- JWKS publica `current`, `next` y las retiradas durante 1 día; la verificación es por `kid`.
+- Rotación de material sin downtime con `keys rotate`.
+- Rotación de master key versionada: cada fila guarda `key_version`, `keys reencrypt` recifra firma, TOTP y correo, y `keys verify` comprueba que no queda ninguna fila antigua. Ver [ADR-0018](../adr/0018-master-key-versioning.md).
 
 ## Tokens OAuth
 | Token | Formato | TTL | Revocación |
@@ -141,13 +147,18 @@ Sin `unsafe-inline` ni `unsafe-eval`. Si se necesita un nonce, se genera por res
 - JWKS publica `current` y `next`.
 - Rotación sin downtime; retirada tras el mayor TTL + skew (5 min).
 - Clave privada cifrada con `NEOID_MASTER_KEY` (32 bytes).
-- Master key desde fichero 0400 o Docker secret; nunca en BD ni en logs.
-- Backup de claves cifrado y probado.
+- Master key desde fichero o Docker secret; nunca en BD ni en logs. En desarrollo
+  `deploy/secrets/` queda en 0700 y los ficheros en 0644 porque el contenedor corre
+  con UID 65532; en producción usa el gestor de secretos o 0400 con el montaje
+  adecuado.
+- Backup de PostgreSQL y de la master key por separado; el drill de restauración
+  debe ejecutar `keys verify` con la clave del backup.
 
 ## Secretos y configuración
 
-- `secrecy` y `zeroize` para material sensible en memoria.
 - Redacción automática de tokens, contraseñas, TOTP y secretos en logs.
+- `zeroize` para material sensible en memoria: pendiente de endurecimiento; no se
+  afirma como control implementado.
 - Configuración validada al arrancar: issuer, cookies seguras, longitud de master key, URL de BD, proxies de confianza.
 - Fallo rápido ante configuración insegura en producción.
 
@@ -156,8 +167,8 @@ Sin `unsafe-inline` ni `unsafe-eval`. Si se necesita un nonce, se genera por res
 | Control | Valor |
 |---|---|
 | Autenticación | `password` (`AUTH PLAIN`/`LOGIN`) u `oauth2` (`AUTH XOAUTH2`) |
-| Contraseña SMTP | AES-256-GCM con clave derivada de `master_key`; nunca en claro |
-| Refresh token OAuth2 | AES-256-GCM en `email_settings`; nunca en configuración, logs ni respuestas |
+| Contraseña SMTP | AES-256-GCM con HKDF-SHA-256 y AAD de columna; nunca en claro. Un par sin ciphertext no exige clave |
+| Refresh token OAuth2 | AES-256-GCM con HKDF-SHA-256 y AAD de columna en `email_settings`; nunca en configuración, logs ni respuestas |
 | Access token | Solo en memoria, renovado 60 s antes de caducar |
 | Scopes OAuth2 | `https://outlook.office.com/SMTP.Send offline_access` (mínimo) |
 | Client secret | Fichero o entorno (`NEOID_EMAIL_OAUTH2_CLIENT_SECRET_FILE`), nunca en BD ni logs |

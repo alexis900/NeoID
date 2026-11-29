@@ -58,7 +58,8 @@ PostgreSQL  ── red privada, sin exposición pública
 | Escalada de privilegios | Roles y grupos | Permisos en backend, no amplificación, step-up, último owner | Error de implementación; matriz de tests |
 | IDOR cross-tenant | IDs en rutas | `TenantScope`, FKs compuestas, 404 uniforme, tests | Consulta nueva sin test |
 | Insider admin | Consola | Auditoría inmutable, separación de roles, step-up, revisión | Administrador de plataforma es root por diseño |
-| Robo de claves | Disco, backup | Envelope encryption, master key externa, rotación, permisos 0400 | Compromiso del host |
+| Robo de claves | Disco, backup | AES-256-GCM, HKDF-SHA-256, AAD ligado a fila, generaciones por fila, rotación verificada y permisos restringidos | Compromiso del host |
+| Borrado de entidad auditada | Identidad u organización eliminada | Referencias históricas sin FK mutable; el borrado no altera el evento ni la cadena | Manipulación por el owner de la base |
 | Fuga en logs | Errores y tracing | Redacción, `secrecy`, sin PII innecesaria | Logs de proxy mal configurados |
 | Supply chain | Dependencias e imagen | Lockfiles, `cargo-deny`, `cargo-audit`, imagen mínima, SBOM | Vulnerabilidad desconocida |
 | Denegación de servicio | Endpoints costosos | Límites de cuerpo, rate limit, Argon2 calibrado, timeouts | Ataque volumétrico; mitiga el proxy |

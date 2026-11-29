@@ -94,7 +94,7 @@ Cada variable admite un compañero `_FILE` que apunta a un fichero, útil para s
 export NEOID_DATABASE_URL_FILE=/run/secrets/database_url
 ```
 
-La configuración se valida al arrancar. En `production` falla si el issuer no es HTTPS, si las cookies no son seguras o si `master_key` tiene menos de 32 bytes. Los secretos nunca aparecen en logs ni en `Debug`.
+La configuración se valida al arrancar. En `production` falla si el issuer no es HTTPS, si las cookies no son seguras o si `master_key`/`master_key_previous` tienen menos de 32 bytes. La generación activa se declara con `NEOID_MASTER_KEY_VERSION`; la anterior solo se configura durante una rotación. Los secretos nunca aparecen en logs ni en `Debug`.
 
 ## Ejecutar
 
@@ -185,7 +185,8 @@ Detalle completo en [AGENTS.md](../AGENTS.md).
 | `linker cc not found` | Falta un compilador C; usa el contenedor de arriba |
 | `cannot connect to PostgreSQL` | Contenedor parado, puerto ocupado o URL incorrecta |
 | `readyz` responde 500 | Base inaccesible o migración fallida; revisa el log |
-| `invalid configuration ... must be at least 32 bytes` | `master_key` corta en producción |
+| `invalid configuration ... must be at least 32 bytes` | `master_key` o `master_key_previous` corta en producción |
+| `previous master key is not configured` | Quedan filas de la generación anterior y falta `NEOID_MASTER_KEY_PREVIOUS` |
 | `cargo xtask check-arch` falla | Arista no declarada en `modules.toml` o ciclo real |
 | `cargo deny check` falla por licencia | Añade la licencia a `deny.toml` solo tras revisarla |
 

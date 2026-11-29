@@ -41,7 +41,7 @@ Las contraseñas de aplicación de Gmail siguen funcionando, pero no son una sol
 ## Consecuencias
 
 - Un operador con Microsoft necesita registrar una aplicación en Entra ID, habilitar el flujo de cliente público y conceder `SMTP.Send`; está documentado en `docs/deployment.md`.
-- El refresh token queda ligado a `master_key`: rotar la clave lo invalida y hay que repetir `email-oauth2`.
+- El refresh token está cifrado con la `master_key`. El runbook de rotación de [ADR-0018](0018-master-key-versioning.md) lo recifra con la generación nueva, así que no hay que repetir `email-oauth2`; solo si se restaura un backup de una generación cuya clave ya no se posee.
 - El envío depende de `login.microsoftonline.com`; un fallo del endpoint devuelve error y no cae a contraseña, para no degradar la seguridad en silencio.
 - La consola no muestra el código de dispositivo ni permite elegir el método todavía: el flujo es de operador, el comando deja `auth = oauth2` y guardar desde la pantalla de correo conserva el método. La pantalla completa (selector, estado del token y desconexión) llega en M8.
 - Google OAuth2 (mismo `XOAUTH2`) necesita otra autoridad y otro scope; se evaluará en un ADR posterior si se pide.

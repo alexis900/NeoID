@@ -8,10 +8,36 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Added
 
-- Rotación de claves de firma con solapamiento JWKS y rotación transaccional de la master key (`keys rotate`, `keys reencrypt`), con recarga en caliente.
+- Rotación de claves de firma con solapamiento JWKS y rotación de la master key con generaciones por fila, lectura dual y recifrado de firma, TOTP y correo (`keys rotate`, `keys reencrypt`, `keys verify`).
+- Migración `0022_master_key_versions.sql` con `key_version` en `signing_keys`, `totp_factors` y `email_settings`, y restricciones de integridad de los pares ciphertext/nonce.
+- Migración `0023_crypto_format_versions.sql` con `crypto_version`, formato v2 con HKDF-SHA-256 y AAD ligado a fila, y sesiones de inscripción obligatoria de MFA.
+- La política `mfa_required` de una organización obliga a inscribir un factor; la sesión intermedia solo permite inscripción, sesión y logout.
+- `cleanup` purga factores TOTP desactivados y claves de firma retiradas con más de 30 días.
+- Endpoint `DELETE /v1/admin/users/{user_id}/mfa` para que un administrador con step-up desactive el segundo factor y revoque las sesiones del usuario, auditado como `admin.user.mfa.reset`, con acción **Restablecer segundo factor** en la consola de usuarios.
 - Cadena de integridad SHA-256 en `audit_events`, relleno en `migrate`, comandos `audit verify`/`audit backfill` y trigger que exige hash.
 - Consulta de auditoría con filtros, cursor, exportación JSONL/CSV y permisos `org.audit.read`/`platform.audit.read`.
 - Taxonomía de eventos de auditoría en `docs/security/audit-events.md` y emisión de consentimiento, código y tokens OIDC.
+
+### Changed
+
+- `keys reencrypt` recifra los tres almacenes cifrados y es idempotente y reanudable; `keys verify` es la puerta para retirar la clave anterior.
+- `NEOID_MASTER_KEY_NEW[_FILE]` se elimina: la rotación usa `NEOID_MASTER_KEY`, `NEOID_MASTER_KEY_VERSION` y `NEOID_MASTER_KEY_PREVIOUS` en la misma configuración que el servidor.
+- La documentación de rotación (ADR-0017, ADR-0018, controles, despliegue y perfil OIDC) refleja el alcance real y el runbook.
+
+### Fixed
+
+- Rotar la master key ya no deja inaccesibles los secretos TOTP ni las credenciales SMTP/OAuth2.
+- La confirmación de enrollment rechaza un código inválido en lugar de activar el factor.
+- Los recovery codes siguen siendo utilizables cuando el secreto TOTP no se puede descifrar, y un fallo criptográfico no consume intentos de throttle.
+- El correo falla cerrado y registra el error en lugar de convertir un fallo de descifrado en credenciales vacías.
+- Se valida la longitud del nonce antes de pasarlo a AES-GCM.
+- El material sensible en memoria se borra con `zeroize` (`Secret` y claves derivadas).
+- La restricción de inscripción MFA se aplica también a `TenantScope`, al guard de permisos, a la autorización OIDC y a los handlers que leen la sesión directamente.
+- Los pares de correo sin ciphertext ya no exigen la clave anterior al arrancar y el recifrado normaliza sus versiones.
+- El correo heredado (formato v1) se descifra con su AAD vacío original; el formato v2 mantiene el AAD de columna.
+- La inscripción MFA muestra los códigos de recuperación y exige confirmar que se han guardado antes de continuar.
+- El reset administrativo de MFA, la revocación de sesiones y el evento de auditoría se confirman en una sola transacción; un usuario inexistente devuelve 404 y el auto-reset 409.
+- Los eventos de auditoría conservan las referencias históricas al borrar identidades u organizaciones; la cadena sigue verificable.
 
 ## [0.5.0] - 2026-11-28
 
