@@ -79,7 +79,7 @@ async fn fixture_with_admin_mfa(required: bool) -> (PgPool, Router, String, Uuid
         .expect("platform admin");
 
     let octets = identity_id.as_bytes();
-    let ip = IpAddr::V4(Ipv4Addr::new(10, octets[0], octets[1], octets[2]));
+    let ip = IpAddr::V4(Ipv4Addr::new(10, octets[10], octets[11], octets[12]));
     let app = app_for(&pool, required, ip);
     (pool, app, email.normalized().to_owned(), identity_id)
 }
