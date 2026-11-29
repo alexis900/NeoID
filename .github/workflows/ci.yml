@@ -144,5 +144,9 @@ jobs:
         working-directory: web
       - run: pnpm build
         working-directory: web
+      - run: VITE_API_MODE=http VITE_BASE=/app/ pnpm build
+        working-directory: web
+      - run: node scripts/smoke-dist.mjs
+        working-directory: web
       - run: pnpm test
         working-directory: web
