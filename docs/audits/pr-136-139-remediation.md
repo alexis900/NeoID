@@ -135,9 +135,9 @@ nuevo y ocultaban el defecto.
 | `mfa_api` (gate, 403/404/409/204, reset) | 6 passed |
 | `audit_chain` (tamper, concurrencia, borrado de identidad/organización, FK) | 5 passed |
 | `neoid-email` legacy v1 (AAD vacío) y recifrado | OK |
-| `tsc -p web/tsconfig.json --noEmit` | OK |
-| `node --test web/test/**/*.test.mjs` | 13 passed |
-| `VITE_API_MODE=http VITE_BASE=/app/ vite build` | OK |
+| `tsc -p web/tsconfig.json --noEmit` en #137 | OK |
+| `node --test web/test/**/*.test.mjs` en #137 | 13 passed |
+| `VITE_API_MODE=http VITE_BASE=/app/ vite build` en #137 | OK |
 
 No se ejecutaron `cargo deny` ni `cargo audit` porque no están instalados en el
 entorno. No se modificó `main` ni se fusionó ninguna PR.
