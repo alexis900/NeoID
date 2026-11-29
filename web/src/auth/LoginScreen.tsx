@@ -283,11 +283,21 @@ export function LoginScreen({
           >
             {t('Volver al inicio de sesión')}
           </Button>
-        ) : !enrollmentRequired ? (
+        ) : enrollmentRequired ? (
+          <Button
+            variant="tertiary"
+            onClick={async () => {
+              await client.logout();
+              onAuthenticated();
+            }}
+          >
+            {t('Cerrar sesión')}
+          </Button>
+        ) : (
           <Button variant="tertiary" onClick={() => setMode(mode === 'login' ? 'reset' : 'login')}>
             {mode === 'login' ? t('He olvidado mi contraseña') : t('Volver al inicio de sesión')}
           </Button>
-        ) : null}
+        )}
         {mode === 'login' && !challenge && !enrollmentRequired ? (
           <Button variant="tertiary" onClick={resendVerification}>
             {t('Reenviar verificación de correo')}

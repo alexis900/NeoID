@@ -111,6 +111,7 @@ describe('login', () => {
     );
     assert.match(html, /Segundo factor obligatorio/);
     assert.match(html, /Configurar segundo factor/);
+    assert.match(html, /Cerrar sesión/);
   });
 });
 
