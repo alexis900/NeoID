@@ -155,8 +155,38 @@ pub(crate) async fn enforce_tenant_mfa(
         .map_err(crate::auth::auth_error)?
     {
         MfaRequirement::None => Ok(()),
-        MfaRequirement::Enrollment => Err(ApiError::Forbidden),
-        MfaRequirement::Verification => Err(ApiError::StepUpRequired),
+        MfaRequirement::Enrollment => {
+            if let Err(error) = state
+                .audit()
+                .record_denied(
+                    Some(session.identity_id),
+                    Some(organization_id),
+                    "auth.mfa.failed",
+                    Some("tenant"),
+                    None,
+                )
+                .await
+            {
+                tracing::error!(%error, "cannot audit tenant MFA denial");
+            }
+            Err(ApiError::Forbidden)
+        }
+        MfaRequirement::Verification => {
+            if let Err(error) = state
+                .audit()
+                .record_denied(
+                    Some(session.identity_id),
+                    Some(organization_id),
+                    "auth.mfa.failed",
+                    Some("tenant"),
+                    None,
+                )
+                .await
+            {
+                tracing::error!(%error, "cannot audit tenant MFA denial");
+            }
+            Err(ApiError::StepUpRequired)
+        }
     }
 }
 

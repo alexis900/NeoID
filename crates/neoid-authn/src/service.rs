@@ -1448,7 +1448,28 @@ impl AuthnService {
     /// returned context instead of keeping a stale tenant selected. The stored
     /// flag is not mutated; the next switch or login resolves the real state.
     pub async fn session(&self, token: &str) -> Result<crate::session::SessionContext, AuthnError> {
-        let mut context = self.sessions.validate(token).await?;
+        let context = self.sessions.validate(token).await;
+        let mut context = match context {
+            Ok(context) => context,
+            Err(error) => {
+                if matches!(error, crate::session::SessionError::Invalid) {
+                    let hash = token::hash(token);
+                    let expired: Option<Uuid> = sqlx::query_scalar(
+                        "SELECT identity_id FROM sessions
+                          WHERE token_hash = $1
+                            AND (idle_expires_at <= now() OR absolute_expires_at <= now())",
+                    )
+                    .bind(hash.as_slice())
+                    .fetch_optional(&self.pool)
+                    .await?;
+                    if let Some(identity_id) = expired {
+                        self.audit_allowed(identity_id, "session.expired", None, None)
+                            .await;
+                    }
+                }
+                return Err(error.into());
+            }
+        };
         if let Some(organization_id) = context.organization_id {
             let membership = self
                 .membership

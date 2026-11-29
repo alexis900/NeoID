@@ -36,6 +36,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Fixed
 
+- Las denegaciones MFA de tenant y las sesiones expiradas emiten `auth.mfa.failed` y `session.expired`; los errores de auditoría se registran.
 - Aceptar una invitación asigna el rol de la invitación, el `default_role_id` de la organización o `member`; el rol por defecto tiene FK y trigger de misma organización.
 - `compose.lan.yaml` usa el host público como issuer y declara proxies de confianza; la CA de PostgreSQL se conserva y hay runbook de renovación a 397 días.
 - El arranque descifra siempre una muestra de TOTP, correo y claves de firma; las filas en formato cripto legacy fallan salvo `NEOID_ALLOW_LEGACY_CRYPTO=1`.

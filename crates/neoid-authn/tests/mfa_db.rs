@@ -1276,3 +1276,38 @@ async fn operator_cli_reset_rejects_an_unknown_identity() {
     .await;
     assert!(matches!(result, Err(AuthnError::NotFound)));
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn expired_sessions_emit_an_audit_event() {
+    let fixture = fixture().await;
+    let login = fixture
+        .auth
+        .login(&fixture.email, PASSWORD, None)
+        .await
+        .expect("login");
+    let Login::Session { token, .. } = login else {
+        panic!("expected a session");
+    };
+    sqlx::query(
+        "UPDATE sessions SET idle_expires_at = now() - interval '1 minute' WHERE token_hash = $1",
+    )
+    .bind(neoid_identity::token::hash(token.expose()).as_slice())
+    .execute(&fixture.pool)
+    .await
+    .expect("expire");
+    fixture
+        .auth
+        .session(token.expose())
+        .await
+        .expect_err("expired session");
+    let audited: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM audit_events
+                         WHERE action = 'session.expired' AND actor_identity_id = $1)",
+    )
+    .bind(fixture.identity_id)
+    .fetch_one(&fixture.pool)
+    .await
+    .expect("audit");
+    assert!(audited);
+}
