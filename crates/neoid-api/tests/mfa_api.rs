@@ -208,6 +208,7 @@ async fn platform_admins_must_enroll_mfa_before_using_admin_endpoints() {
     )
     .await;
     assert_eq!(confirm.status(), StatusCode::OK);
+    let cookie = cookie_of(&confirm);
 
     let session = get(&app, "/v1/auth/session", Some(&cookie)).await;
     let session: Value = serde_json::from_str(&body_of(session).await).expect("json");
@@ -361,6 +362,7 @@ async fn reset_invalidates_admin_sessions_and_requires_enrollment() {
     )
     .await;
     assert_eq!(confirm.status(), StatusCode::OK);
+    let cookie = cookie_of(&confirm);
     assert_eq!(
         get(&app, "/v1/admin/users", Some(&cookie)).await.status(),
         StatusCode::OK
@@ -727,6 +729,7 @@ async fn admin_listing_reports_whether_mfa_is_configured() {
     )
     .await;
     assert_eq!(confirm.status(), StatusCode::OK);
+    let cookie = cookie_of(&confirm);
 
     let users = get(&app, "/v1/admin/users", Some(&cookie)).await;
     let users: Value = serde_json::from_str(&body_of(users).await).expect("json");
@@ -853,6 +856,7 @@ async fn required_mfa_login_only_allows_enrollment() {
     )
     .await;
     assert_eq!(confirm.status(), StatusCode::OK);
+    let cookie = cookie_of(&confirm);
     assert_eq!(
         get(&app, "/v1/auth/sessions", Some(&cookie)).await.status(),
         StatusCode::OK
@@ -927,6 +931,7 @@ async fn administrator_can_reset_another_users_mfa() {
     )
     .await;
     assert_eq!(confirm.status(), StatusCode::OK);
+    let target_cookie = cookie_of(&confirm);
 
     let admin_login = post_json(
         &app,

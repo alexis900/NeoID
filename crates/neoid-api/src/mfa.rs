@@ -166,31 +166,32 @@ pub async fn confirm(
     headers: HeaderMap,
     session: CurrentSession,
     Json(request): Json<ConfirmEnrollmentRequest>,
-) -> ApiResult<Json<RecoveryCodesResponse>> {
+) -> ApiResult<Response> {
     let code = non_empty(&request.code)?;
     let password = request.password.as_str();
     if password.is_empty() {
         return Err(ApiError::Validation("password is required".to_owned()));
     }
+    let current = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
     let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
     state
         .auth()
         .verify_password(session.identity_id, password, Some(&ip))
         .await
         .map_err(auth_error)?;
-    let codes = state
+    let (codes, next) = state
         .auth()
-        .confirm_mfa_enrollment_for_session(
-            session.identity_id,
-            request.factor_id,
-            code,
-            session.session_id,
-        )
+        .confirm_mfa_enrollment_for_token(session.identity_id, request.factor_id, code, &current)
         .await
         .map_err(auth_error)?;
-    Ok(Json(RecoveryCodesResponse {
+    let mut response = Json(RecoveryCodesResponse {
         recovery_codes: codes,
-    }))
+    })
+    .into_response();
+    response
+        .headers_mut()
+        .insert(header::SET_COOKIE, session_cookie(&state, next.expose()));
+    Ok(response)
 }
 
 /// Completes a login challenge and sets the session cookie.
