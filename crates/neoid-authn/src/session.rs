@@ -82,6 +82,8 @@ pub struct SessionContext {
     pub amr: Vec<String>,
     /// Authentication assurance level: 1 without MFA, 2 with it.
     pub aal: i16,
+    /// Unix timestamp when the session authenticated.
+    pub auth_time: i64,
     /// Whether the last step-up is still inside the configured window.
     pub step_up_fresh: bool,
     /// Whether the session was created only to enroll a required second factor.
@@ -238,6 +240,7 @@ impl SessionService {
         let hash = token::hash(token);
         let row = sqlx::query(
             "SELECT s.id, s.identity_id, s.organization_id, s.amr, s.aal,
+                    EXTRACT(EPOCH FROM s.created_at)::bigint AS auth_time,
                     s.mfa_enrollment_required,
                     (s.step_up_at IS NOT NULL
                      AND s.step_up_at > now() - make_interval(secs => $2))
@@ -263,6 +266,7 @@ impl SessionService {
             organization_id: row.try_get("organization_id")?,
             amr: row.try_get("amr")?,
             aal: row.try_get("aal")?,
+            auth_time: row.try_get("auth_time")?,
             step_up_fresh: row.try_get("step_up_fresh")?,
             mfa_enrollment_required: row.try_get("mfa_enrollment_required")?,
             mfa_verification_required: false,

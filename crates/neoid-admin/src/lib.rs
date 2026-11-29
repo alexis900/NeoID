@@ -127,6 +127,9 @@ pub enum AdminError {
     /// Session revocation failed.
     #[error(transparent)]
     Session(#[from] neoid_authn::SessionError),
+    /// Audit append failed.
+    #[error(transparent)]
+    Audit(#[from] neoid_audit::AuditError),
 }
 
 /// Administration use cases.
@@ -274,23 +277,30 @@ impl AdminService {
                 .bind(identity_id)
                 .execute(&mut *transaction)
                 .await?;
+            sqlx::query("DELETE FROM platform_role_assignments WHERE identity_id = $1")
+                .bind(identity_id)
+                .execute(&mut *transaction)
+                .await?;
             self.sessions
                 .revoke_all_in(&mut transaction, identity_id, "platform admin revoked")
                 .await?;
         }
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(actor),
+                None,
+                if enabled {
+                    "admin.user.grant"
+                } else {
+                    "admin.user.revoke"
+                },
+                Some(&identity_id.to_string()),
+                request_id,
+                &serde_json::json!({ "enabled": enabled }),
+            )
+            .await?;
         transaction.commit().await?;
-        self.record(
-            actor,
-            identity_id,
-            if enabled {
-                "admin.user.grant"
-            } else {
-                "admin.user.revoke"
-            },
-            "identity",
-            request_id,
-        )
-        .await;
         Ok(())
     }
 
@@ -311,20 +321,30 @@ impl AdminService {
     /// silently undone after a restart. To re-seed deliberately, an operator
     /// deletes `platform_admin_bootstrap` and restarts.
     pub async fn ensure_admins(&self, identities: &[Uuid]) -> Result<(), AdminError> {
+        let mut transaction = self.pool.begin().await?;
+        // Serialize concurrent instances: the marker check, the seed and the
+        // marker insert must commit or roll back together.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtext('neoid:platform_admin_bootstrap')::bigint)",
+        )
+        .execute(&mut *transaction)
+        .await?;
         let seeded: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform_admin_bootstrap)")
-                .fetch_one(&self.pool)
+                .fetch_one(&mut *transaction)
                 .await?;
         if seeded {
+            transaction.commit().await?;
             return Ok(());
         }
         let existing: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_admins")
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *transaction)
             .await?;
         if existing == 0 {
             if identities.is_empty() {
                 // Do not burn the one-shot marker when no administrator was
                 // configured: a later deployment can still seed the variable.
+                transaction.rollback().await?;
                 return Ok(());
             }
             for identity in identities {
@@ -333,15 +353,16 @@ impl AdminService {
                      VALUES ($1) ON CONFLICT (identity_id) DO NOTHING",
                 )
                 .bind(identity)
-                .execute(&self.pool)
+                .execute(&mut *transaction)
                 .await?;
             }
         }
         sqlx::query(
             "INSERT INTO platform_admin_bootstrap (id) VALUES (true) ON CONFLICT DO NOTHING",
         )
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
+        transaction.commit().await?;
         Ok(())
     }
 

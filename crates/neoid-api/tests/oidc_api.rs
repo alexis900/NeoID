@@ -1652,6 +1652,184 @@ async fn admin_with_factor_completes_authorize_and_refresh() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn concurrent_refresh_allows_one_rotation_and_revokes_reuse() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session(&pool, identity_id, organization_id).await;
+    let verifier = "verifier-123456789012345678901234567890123456789012345678901234567890";
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        &format!("openid offline_access {}", app_config.permission),
+        &slug,
+        verifier,
+    )
+    .await;
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let code = code_of(&redirect);
+    let response = exchange(
+        &app,
+        &app_config.client_id,
+        &code,
+        &app_config.redirect_uri,
+        verifier,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let tokens: Value = serde_json::from_str(&body_of(response).await).expect("tokens");
+    let refresh = tokens["refresh_token"]
+        .as_str()
+        .expect("refresh")
+        .to_owned();
+
+    let pairs = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", refresh.as_str()),
+        ("client_id", app_config.client_id.as_str()),
+    ];
+    let (first, second) = tokio::join!(
+        post_form(&app, "/oauth2/token", &pairs),
+        post_form(&app, "/oauth2/token", &pairs),
+    );
+    let statuses = [first.status(), second.status()];
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::OK)
+            .count(),
+        1,
+        "only one concurrent refresh may rotate the token: {statuses:?}"
+    );
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::BAD_REQUEST)
+            .count(),
+        1,
+        "the losing refresh must be rejected: {statuses:?}"
+    );
+
+    let winner = if first.status() == StatusCode::OK {
+        first
+    } else {
+        second
+    };
+    let winner: Value = serde_json::from_str(&body_of(winner).await).expect("winner");
+    let new_refresh = winner["refresh_token"].as_str().expect("new refresh");
+    let after_reuse = post_form(
+        &app,
+        "/oauth2/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", new_refresh),
+            ("client_id", &app_config.client_id),
+        ],
+    )
+    .await;
+    assert_eq!(
+        after_reuse.status(),
+        StatusCode::BAD_REQUEST,
+        "reuse must revoke the family and its new token"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn authorization_code_uses_session_auth_time() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let token = format!("session-{}", Uuid::now_v7());
+    let hash = neoid_identity::token::hash(&token);
+    let auth_time: i64 = sqlx::query_scalar(
+        "INSERT INTO sessions
+            (id, identity_id, organization_id, token_hash, amr, aal,
+             created_at, idle_expires_at, absolute_expires_at, idle_seconds, absolute_seconds)
+         VALUES ($1, $2, $3, $4, ARRAY['pwd'], 1,
+                 now() - interval '10 minutes', now() + interval '1 hour',
+                 now() + interval '2 hours', 3600, 7200)
+         RETURNING EXTRACT(EPOCH FROM created_at)::bigint",
+    )
+    .bind(Uuid::now_v7())
+    .bind(identity_id)
+    .bind(organization_id)
+    .bind(hash.as_slice())
+    .fetch_one(&pool)
+    .await
+    .expect("aged session");
+    let cookie = format!("neoid_session={token}");
+    let verifier = "verifier-123456789012345678901234567890123456789012345678901234567890";
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        &format!("openid {}", app_config.permission),
+        &slug,
+        verifier,
+    )
+    .await;
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let code = code_of(&redirect);
+    let response = exchange(
+        &app,
+        &app_config.client_id,
+        &code,
+        &app_config.redirect_uri,
+        verifier,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let tokens: Value = serde_json::from_str(&body_of(response).await).expect("tokens");
+    let access = tokens["access_token"].as_str().expect("access");
+    let (key, _) = jwks_key(&app).await;
+    let claims: AccessTokenClaims = decode_claims(access, &key);
+    let expected = usize::try_from(auth_time).expect("auth_time");
+    assert!(
+        claims.auth_time >= expected && claims.auth_time <= expected + 5,
+        "auth_time {} should match the session authentication time {}",
+        claims.auth_time,
+        expected
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn admin_mfa_reset_invalidates_oidc_tokens() {
     let _guard = OIDC_TEST_LOCK.lock().await;
     let pool = pool().await;

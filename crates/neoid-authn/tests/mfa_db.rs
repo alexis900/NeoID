@@ -397,6 +397,113 @@ async fn session_creation_waits_for_the_identity_lock() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn reauthentication_throttle_is_per_address() {
+    let fixture = fixture().await;
+    for _ in 0..10 {
+        let error = fixture
+            .auth
+            .verify_password(
+                fixture.identity_id,
+                "wrong password value",
+                Some("10.0.0.1"),
+            )
+            .await
+            .expect_err("wrong password");
+        assert!(matches!(error, AuthnError::InvalidCredentials));
+    }
+    let locked = fixture
+        .auth
+        .verify_password(fixture.identity_id, PASSWORD, Some("10.0.0.1"))
+        .await
+        .expect_err("locked address");
+    assert!(matches!(locked, AuthnError::Locked(_)));
+    fixture
+        .auth
+        .verify_password(fixture.identity_id, PASSWORD, Some("10.0.0.2"))
+        .await
+        .expect("another address is not locked");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn password_change_attempts_are_throttled() {
+    let fixture = fixture().await;
+    let first = "a different long passphrase one";
+    for _ in 0..10 {
+        let error = fixture
+            .auth
+            .change_password_with_ip(
+                fixture.identity_id,
+                "wrong password value",
+                first,
+                Some("10.0.0.3"),
+            )
+            .await
+            .expect_err("wrong password");
+        assert!(matches!(error, AuthnError::InvalidCredentials));
+    }
+    let locked = fixture
+        .auth
+        .change_password_with_ip(fixture.identity_id, PASSWORD, first, Some("10.0.0.3"))
+        .await
+        .expect_err("locked address");
+    assert!(matches!(locked, AuthnError::Locked(_)));
+    fixture
+        .auth
+        .change_password_with_ip(
+            fixture.identity_id,
+            PASSWORD,
+            "a different long passphrase two",
+            Some("10.0.0.4"),
+        )
+        .await
+        .expect("correct password from another address");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn login_waits_for_a_password_change_lock() {
+    let fixture = fixture().await;
+    let new_password = "a different long passphrase";
+    let mut transaction = fixture.pool.begin().await.expect("transaction");
+    sqlx::query("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+        .bind(fixture.identity_id)
+        .execute(&mut *transaction)
+        .await
+        .expect("identity lock");
+
+    let auth = fixture.auth.clone();
+    let email = fixture.email.clone();
+    let login = tokio::spawn(async move { auth.login(&email, PASSWORD, None).await });
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !login.is_finished(),
+        "login must wait for the identity lock before verifying the password"
+    );
+    let phc = hash_password(new_password).expect("hash");
+    sqlx::query("UPDATE password_credentials SET password_hash = $2 WHERE identity_id = $1")
+        .bind(fixture.identity_id)
+        .bind(phc)
+        .execute(&mut *transaction)
+        .await
+        .expect("change password in the locked transaction");
+    transaction.commit().await.expect("commit");
+
+    let result = login.await.expect("join");
+    assert!(
+        matches!(result, Err(AuthnError::InvalidCredentials)),
+        "the old password must fail after the change commits"
+    );
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    fixture
+        .auth
+        .login(&fixture.email, new_password, None)
+        .await
+        .expect("new password");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn concurrent_password_changes_accept_only_one_old_password() {
     let fixture = fixture().await;
     let first_new = "a different long passphrase one";

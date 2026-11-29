@@ -261,6 +261,13 @@ impl AuthnService {
         })
     }
 
+    fn reauth_account(identity_id: Uuid, ip: Option<&str>) -> String {
+        // Keep the account counter per address: a remote attacker with a
+        // stolen cookie must not be able to lock the victim's reauthentication
+        // from another address. The IP counter still slows distributed guessing.
+        format!("reauth:{identity_id}:{}", ip.unwrap_or("unknown"))
+    }
+
     async fn password_policy(&self, identity_id: Uuid) -> Result<PasswordPolicy, AuthnError> {
         Ok(PasswordPolicy::new(
             self.effective_policy(identity_id)
@@ -334,10 +341,9 @@ impl AuthnService {
         }
 
         let row = sqlx::query(
-            "SELECT i.id, i.display_name, i.status, c.password_hash
+            "SELECT i.id
                FROM identity_emails e
                JOIN identities i ON i.id = e.identity_id
-               LEFT JOIN password_credentials c ON c.identity_id = i.id
               WHERE e.email_normalized = $1
                 AND e.verified_at IS NOT NULL
               LIMIT 1",
@@ -353,25 +359,71 @@ impl AuthnService {
                 .await;
             return Err(AuthnError::InvalidCredentials);
         };
-
         let identity_id: Uuid = row.try_get("id")?;
-        let status: String = row.try_get("status")?;
-        let stored: Option<String> = row.try_get("password_hash")?;
-        let Some(stored) = stored else {
+
+        // Resolve policy before taking the identity lock so the whole login
+        // uses one connection. A policy change during login is not a
+        // credential race and is re-evaluated on the next request.
+        let policy = self.effective_policy(identity_id).await?;
+        let limits = SessionLimits {
+            idle_seconds: policy.session_idle_seconds,
+            absolute_seconds: policy.session_absolute_seconds,
+        };
+
+        // Verify the password under a shared identity lock and create the
+        // challenge or session in the same transaction. change_password and
+        // reset/disable take FOR UPDATE, so an in-flight login cannot create a
+        // session after their revocation sweep.
+        let mut transaction = self.pool.begin().await?;
+        let locked: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR SHARE")
+                .bind(identity_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        if locked.is_none() {
+            transaction.rollback().await?;
+            let _ = password::verify(&self.dummy_hash, password);
+            self.throttle.record_failure(account, ip_key).await?;
+            self.audit_denied(Some(identity_id), "auth.login.failed", None, request_id)
+                .await;
+            return Err(AuthnError::InvalidCredentials);
+        }
+        let row = sqlx::query(
+            "SELECT i.status, c.password_hash
+               FROM identities i
+               LEFT JOIN password_credentials c ON c.identity_id = i.id
+              WHERE i.id = $1",
+        )
+        .bind(identity_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some(row) = row else {
+            transaction.rollback().await?;
             let _ = password::verify(&self.dummy_hash, password);
             self.throttle.record_failure(account, ip_key).await?;
             self.audit_denied(Some(identity_id), "auth.login.failed", None, request_id)
                 .await;
             return Err(AuthnError::InvalidCredentials);
         };
-
+        let status: String = row.try_get("status")?;
+        let stored: Option<String> = row.try_get("password_hash")?;
+        let Some(stored) = stored else {
+            transaction.rollback().await?;
+            let _ = password::verify(&self.dummy_hash, password);
+            self.throttle.record_failure(account, ip_key).await?;
+            self.audit_denied(Some(identity_id), "auth.login.failed", None, request_id)
+                .await;
+            return Err(AuthnError::InvalidCredentials);
+        };
         if !password::verify(&stored, password) {
+            transaction.rollback().await?;
             self.throttle.record_failure(account, ip_key).await?;
             self.audit_denied(Some(identity_id), "auth.login.failed", None, request_id)
                 .await;
             return Err(AuthnError::InvalidCredentials);
         }
         if status != "active" {
+            transaction.rollback().await?;
             self.audit_denied(
                 Some(identity_id),
                 "auth.login.failed",
@@ -390,33 +442,43 @@ impl AuthnService {
             )
             .bind(identity_id)
             .bind(rehashed)
-            .execute(&self.pool)
+            .execute(&mut *transaction)
             .await?;
         }
 
-        self.throttle.record_success(account).await?;
         if let Some(mfa) = &self.mfa
-            && mfa.has_active_factor(identity_id).await?
+            && mfa
+                .has_active_factor_in(&mut transaction, identity_id)
+                .await?
         {
-            let challenge = mfa.create_challenge(identity_id, ip).await?;
+            let challenge = mfa
+                .create_challenge_in(&mut transaction, identity_id, ip)
+                .await?;
+            transaction.commit().await?;
+            self.throttle.record_success(account).await?;
             return Ok(Login::MfaRequired {
                 challenge,
                 identity_id,
             });
         }
-        let policy = self.effective_policy(identity_id).await?;
-        let limits = SessionLimits {
-            idle_seconds: policy.session_idle_seconds,
-            absolute_seconds: policy.session_absolute_seconds,
-        };
         if policy.mfa_required {
             if self.mfa.is_none() {
+                transaction.rollback().await?;
                 return Err(AuthnError::MfaNotConfigured);
             }
-            let token = self
-                .sessions
-                .create_authenticated(identity_id, ip, None, &["pwd"], 1, limits, true)
-                .await?;
+            let token = SessionService::create_authenticated_in(
+                &mut transaction,
+                identity_id,
+                ip,
+                None,
+                &["pwd"],
+                1,
+                limits,
+                true,
+            )
+            .await?;
+            transaction.commit().await?;
+            self.throttle.record_success(account).await?;
             self.audit_allowed(
                 identity_id,
                 "auth.mfa.enrollment_required",
@@ -428,10 +490,19 @@ impl AuthnService {
                 .await;
             return Ok(Login::MfaEnrollmentRequired { token, identity_id });
         }
-        let token = self
-            .sessions
-            .create_authenticated(identity_id, ip, None, &["pwd"], 1, limits, false)
-            .await?;
+        let token = SessionService::create_authenticated_in(
+            &mut transaction,
+            identity_id,
+            ip,
+            None,
+            &["pwd"],
+            1,
+            limits,
+            false,
+        )
+        .await?;
+        transaction.commit().await?;
+        self.throttle.record_success(account).await?;
         self.audit_allowed(identity_id, "auth.login.succeeded", None, request_id)
             .await;
         self.audit_allowed(identity_id, "session.created", None, request_id)
@@ -672,7 +743,7 @@ impl AuthnService {
         password: &str,
         ip: Option<&str>,
     ) -> Result<(), AuthnError> {
-        let account = format!("reauth:{identity_id}");
+        let account = Self::reauth_account(identity_id, ip);
         let ip_key = ip.unwrap_or("unknown");
         if let Some(retry_after) = self.reauth_throttle.check(&account, ip_key).await? {
             return Err(AuthnError::Locked(retry_after));
@@ -811,6 +882,23 @@ impl AuthnService {
         current_password: &str,
         new_password: &str,
     ) -> Result<(), AuthnError> {
+        self.change_password_with_ip(identity_id, current_password, new_password, None)
+            .await
+    }
+
+    /// Changes the password, throttling attempts by identity and address.
+    pub async fn change_password_with_ip(
+        &self,
+        identity_id: Uuid,
+        current_password: &str,
+        new_password: &str,
+        ip: Option<&str>,
+    ) -> Result<(), AuthnError> {
+        let account = Self::reauth_account(identity_id, ip);
+        let ip_key = ip.unwrap_or("unknown");
+        if let Some(retry_after) = self.reauth_throttle.check(&account, ip_key).await? {
+            return Err(AuthnError::Locked(retry_after));
+        }
         let policy = self.password_policy(identity_id).await?;
         let mut transaction = self.pool.begin().await?;
         let locked: Option<Uuid> =
@@ -840,6 +928,17 @@ impl AuthnService {
         let display_name: String = row.try_get("display_name")?;
         let email: String = row.try_get("email")?;
         if !password::verify(&stored, current_password) {
+            transaction.rollback().await?;
+            self.reauth_throttle
+                .record_failure(&account, ip_key)
+                .await?;
+            self.audit_denied(
+                Some(identity_id),
+                "auth.password.reauth.failed",
+                Some("password"),
+                None,
+            )
+            .await;
             return Err(AuthnError::InvalidCredentials);
         }
         policy
@@ -867,6 +966,7 @@ impl AuthnService {
             .revoke_all_in(&mut transaction, identity_id, "password changed")
             .await?;
         transaction.commit().await?;
+        self.reauth_throttle.record_success(&account).await?;
         self.audit_allowed(identity_id, "auth.password.changed", None, None)
             .await;
         self.audit_allowed(identity_id, "session.revoked", Some("all"), None)

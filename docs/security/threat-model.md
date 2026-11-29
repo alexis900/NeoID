@@ -105,8 +105,19 @@ PostgreSQL  ── red privada, sin exposición pública
   ya no quedan sesiones `aal=2` vivas tras la desactivación. Si alguna
   organización activa exige MFA, el usuario deberá volver a inscribir un factor
   antes de operar en ella.
+- Login, `verify_mfa`, cambio de contraseña y reset/desactivación de MFA
+  serializan por identidad. Un login que ya verificó la contraseña anterior no
+  puede crear una sesión después del barrido de `change_password`.
+- La rotación de refresh usa un `UPDATE` condicional: dos refresh concurrentes
+  solo rotan una vez y el perdedor revoca la familia y la sesión. Un fallo al
+  emitir el token nuevo deja el refresh consumido y obliga a reautorizar.
 - Un cambio de organización no revoca access tokens ni familias de refresh OIDC
   ya emitidos para el tenant anterior; siguen vigentes hasta su expiración.
+- Los access tokens son JWT validables offline hasta su `exp` (10 min por
+  defecto). UserInfo comprueba revocación, sesión y política, pero un recurso
+  que solo valide la firma no ve una revocación previa; para tiempo real debe
+  usar introspección o UserInfo. Es una propiedad del modelo JWT, no una puerta
+  de MFA.
 - La aplicación es un único proceso en 0.x; la alta disponibilidad no forma parte del alcance.
 - El throttle persiste en PostgreSQL y se comparte entre réplicas; si la base no está disponible, la autenticación falla cerrada.
 - La verificación de email depende del proveedor SMTP configurado.

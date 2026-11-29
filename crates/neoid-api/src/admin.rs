@@ -154,7 +154,7 @@ fn admin_error(error: AdminError) -> ApiError {
         AdminError::SelfModification => {
             ApiError::Conflict("cannot modify your own administrator account".to_owned())
         }
-        other @ (AdminError::Database(_) | AdminError::Session(_)) => {
+        other @ (AdminError::Database(_) | AdminError::Session(_) | AdminError::Audit(_)) => {
             ApiError::Internal(anyhow::Error::new(other))
         }
     }

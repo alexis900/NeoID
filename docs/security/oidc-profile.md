@@ -82,7 +82,7 @@ El código se consume de forma atómica. Un segundo canje, un `code_verifier` in
 
 Antes de emitir un código, `/oauth2/authorize` evalúa `mfa_required` de la organización que el flujo resolverá: el slug `neoid_organization`, la organización activa o la única membresía activa. Una sesión `aal=1` recibe `access_denied`/403 en lugar de un código para una organización que exige segundo factor. El consentimiento y el canje (incluido refresh) vuelven a comprobar membresía y política, de modo que un cambio durante la ventana de 10 minutos no emite tokens `aal1`.
 
-La política global de `platform_admin` se aplica con la misma puerta: un administrador sin factor no obtiene código, no puede canjearlo y no puede refrescar; con factor y `aal=1` recibe `step-up required`. La familia de refresh persiste `auth_time`, `amr` y `aal` del código, pero el refresh usa el `aal`/`amr` actuales de la sesión y revoca la familia y la sesión si la política deja de cumplirse. UserInfo reevalúa la política de admin y rechaza tokens de una sesión restringida.
+La política global de `platform_admin` se aplica con la misma puerta: un administrador sin factor no obtiene código, no puede canjearlo y no puede refrescar; con factor y `aal=1` recibe `step-up required`. La familia de refresh persiste `auth_time`, `amr` y `aal` del código; `auth_time` procede de la sesión autenticada, no del instante de emisión. El refresh usa el `aal`/`amr` actuales de la sesión y revoca la familia y la sesión si la política deja de cumplirse. Dos refresh concurrentes reclaman el token con un `UPDATE` condicional: solo uno rota y el perdedor se trata como reutilización. UserInfo reevalúa la política de admin y rechaza tokens de una sesión restringida.
 
 Los claims de organización (`org`, `org_id`) se incluyen siempre que haya una organización activa. Los permisos y roles solo se incluyen si el cliente pidió el scope correspondiente.
 
@@ -119,6 +119,7 @@ Claims obligatorios: `iss`, `sub`, `aud`, `exp`, `iat`. Añadidos: `auth_time`, 
 - Opaco, 256 bits, hash en BD, rotación en cada uso.
 - Familia por cliente + identidad + organización + sesión.
 - Reutilización de un token ya usado → revoca la familia, la sesión y el acceso derivado; evento `oidc.refresh.reused`.
+- La reclamación del refresh es un `UPDATE ... WHERE used_at IS NULL ... RETURNING`; dos peticiones concurrentes no generan dos ramas.
 - Vida 30 días, renovable mientras la sesión y la membresía sigan activas.
 - `offline_access` obligatorio para emitirlo.
 

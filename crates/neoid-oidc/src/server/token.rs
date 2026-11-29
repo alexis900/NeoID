@@ -169,33 +169,16 @@ impl OidcService {
         .fetch_optional(&self.pool)
         .await?
         .ok_or(ServerError::InvalidGrant)?;
+
+        let token_id: Uuid = row.try_get("id")?;
+        let family_id: Uuid = row.try_get("family_id")?;
+        let session_id: Option<Uuid> = row.try_get("session_id")?;
+        let identity_id: Uuid = row.try_get("identity_id")?;
+        let organization_id: Uuid = row.try_get("organization_id")?;
+
         if row.try_get::<bool, _>("used")? {
-            let family_id: Uuid = row.try_get("family_id")?;
-            let session_id: Option<Uuid> = row.try_get("session_id")?;
-            sqlx::query("UPDATE refresh_token_families SET revoked_at = now(), revoke_reason = 'reuse' WHERE id = $1")
-                .bind(family_id)
-                .execute(&self.pool)
+            self.revoke_refresh_reuse(family_id, session_id, identity_id, organization_id)
                 .await?;
-            if let Some(session_id) = session_id {
-                sqlx::query(
-                    "UPDATE sessions
-                        SET revoked_at = now(), revoke_reason = 'refresh reuse'
-                      WHERE id = $1 AND revoked_at IS NULL",
-                )
-                .bind(session_id)
-                .execute(&self.pool)
-                .await?;
-            }
-            self.audit
-                .record_denied(
-                    Some(row.try_get("identity_id")?),
-                    Some(row.try_get("organization_id")?),
-                    "oidc.refresh.reused",
-                    Some(&family_id.to_string()),
-                    None,
-                )
-                .await
-                .ok();
             return Err(ServerError::InvalidGrant);
         }
         if row.try_get::<bool, _>("expired")?
@@ -207,10 +190,6 @@ impl OidcService {
         if row.try_get::<Uuid, _>("client_id")? != client.id {
             return Err(ServerError::InvalidGrant);
         }
-        let token_id: Uuid = row.try_get("id")?;
-        let family_id: Uuid = row.try_get("family_id")?;
-        let session_id: Option<Uuid> = row.try_get("session_id")?;
-        let identity_id: Uuid = row.try_get("identity_id")?;
         let session: Option<(i16, Vec<String>)> = sqlx::query_as(
             "SELECT s.aal, s.amr
                FROM sessions s
@@ -228,7 +207,6 @@ impl OidcService {
         let Some((session_aal, session_amr)) = session else {
             return Err(ServerError::InvalidGrant);
         };
-        let organization_id: Uuid = row.try_get("organization_id")?;
         let application = self
             .applications
             .application_by_id(client.application_id)
@@ -251,10 +229,28 @@ impl OidcService {
             .await?;
             return Err(ServerError::InvalidGrant);
         }
-        sqlx::query("UPDATE refresh_tokens SET used_at = now() WHERE id = $1")
-            .bind(token_id)
-            .execute(&self.pool)
-            .await?;
+
+        // Claim the token atomically: two concurrent refreshes can read the
+        // same unused row, but only one conditional UPDATE can win. The loser
+        // is treated as reuse and its family is revoked.
+        let claimed: Option<Uuid> = sqlx::query_scalar(
+            "UPDATE refresh_tokens
+                SET used_at = now()
+              WHERE id = $1
+                AND used_at IS NULL
+                AND revoked_at IS NULL
+                AND expires_at > now()
+              RETURNING id",
+        )
+        .bind(token_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        if claimed.is_none() {
+            self.revoke_refresh_reuse(family_id, session_id, identity_id, organization_id)
+                .await?;
+            return Err(ServerError::InvalidGrant);
+        }
+
         let result = self
             .issue_tokens(
                 client,
@@ -275,6 +271,40 @@ impl OidcService {
                 .await?;
         }
         result
+    }
+
+    async fn revoke_refresh_reuse(
+        &self,
+        family_id: Uuid,
+        session_id: Option<Uuid>,
+        identity_id: Uuid,
+        organization_id: Uuid,
+    ) -> Result<(), ServerError> {
+        sqlx::query("UPDATE refresh_token_families SET revoked_at = now(), revoke_reason = 'reuse' WHERE id = $1")
+            .bind(family_id)
+            .execute(&self.pool)
+            .await?;
+        if let Some(session_id) = session_id {
+            sqlx::query(
+                "UPDATE sessions
+                    SET revoked_at = now(), revoke_reason = 'refresh reuse'
+                  WHERE id = $1 AND revoked_at IS NULL",
+            )
+            .bind(session_id)
+            .execute(&self.pool)
+            .await?;
+        }
+        self.audit
+            .record_denied(
+                Some(identity_id),
+                Some(organization_id),
+                "oidc.refresh.reused",
+                Some(&family_id.to_string()),
+                None,
+            )
+            .await
+            .ok();
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]

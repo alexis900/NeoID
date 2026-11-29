@@ -387,8 +387,11 @@ pub struct ChangePasswordRequest {
 pub async fn change_password(
     session: CurrentSession,
     State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(request): Json<ChangePasswordRequest>,
 ) -> ApiResult<StatusCode> {
+    let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
     state
         .auth()
         .require_step_up(&session)
@@ -396,10 +399,11 @@ pub async fn change_password(
         .map_err(auth_error)?;
     state
         .auth()
-        .change_password(
+        .change_password_with_ip(
             session.identity_id,
             &request.current_password,
             &request.new_password,
+            Some(&ip),
         )
         .await
         .map_err(auth_error)?;

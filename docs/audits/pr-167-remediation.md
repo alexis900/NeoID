@@ -21,12 +21,12 @@ resuelven sesión o emiten tokens. El refresh usa la evidencia actual de la sesi
 revoca familia y sesión cuando la política deja de cumplirse. El break-glass registra
 host, entorno, motivo, `operation_id`, resultado y usuario afectado.
 
-Tras la revisión adversarial se corrigieron también la inscripción TOTP con cookie
-robada, la carrera reset↔`verify_mfa`, la falta de throttle en la reautenticación de
-contraseña, la atomicidad de la retirada de administrador y el re-seed del bootstrap.
-Quedan riesgos residuales documentados: contraseña comprometida, rotación de refresh
-(#140), tokens de acceso validados offline y el propio throttle como vector de DoS
-dirigido.
+Tras las revisiones adversariales se corrigieron también la inscripción TOTP con cookie
+robada, las carreras reset/disable↔`verify_mfa` y login↔cambio de contraseña, el
+agotamiento del pool, la atomicidad de `set_admin` y del bootstrap, la rotación de
+refresh, `auth_time` y el throttle de reautenticación. Quedan límites inherentes del
+modelo: contraseña/email comprometidos, JWT validables offline hasta `exp`, throttle
+compartido en NAT y break-glass sin rotación de contraseña.
 
 ## 2. Hallazgos y estado
 
@@ -142,7 +142,13 @@ dirigido.
 | DB167-08 | `verify_mfa` retenía una conexión y pedía otras, con riesgo de agotar el pool | Corregido: lock, consumo del challenge, comprobación de estado e inserción de sesión comparten una transacción |
 | AUTH167-10 | `change_password` podía revocar sesiones mientras `verify_mfa` creaba otra | Corregido: bloqueo de identidad, invalidación de challenges y revocación en la misma transacción |
 | AUTH167-11 | Dos cambios de contraseña concurrentes verificaban la misma contraseña antigua fuera del lock | Corregido: el hash se lee y verifica dentro de la transacción con `FOR UPDATE` |
-| DB167-06 | Rotación de refresh no atómica | **Preexistente, #140** |
+| DB167-06 | Rotación de refresh no atómica | Corregido: `UPDATE ... WHERE used_at IS NULL RETURNING`; el perdedor se trata como reutilización y revoca familia y sesión |
+| AUTH167-12 | Un login en vuelo podía crear sesión después de `change_password` | Corregido: el login verifica la contraseña y crea challenge/sesión bajo el bloqueo compartido de identidad |
+| AUTH167-13 | El throttle de reautenticación bloqueaba la cuenta globalmente | Corregido: cuenta por identidad y dirección; la IP sigue contando |
+| AUTH167-14 | `change_password` no tenía throttle | Corregido: mismo throttle de reautenticación por identidad y dirección |
+| DB167-09 | La siembra del bootstrap y el marcador no eran atómicos | Corregido: lock de asesoría y una sola transacción; test con esquema aislado y tabla vacía |
+| DB167-10 | La auditoría de `set_admin` iba después del commit y no retiraba roles de plataforma | Corregido: evento en la misma transacción y `DELETE FROM platform_role_assignments` |
+| OIDC167-06 | `auth_time` usaba el instante de emisión del código | Corregido: se toma `sessions.created_at` y se propaga al código, refresh y claims |
 | B5 | `platform_auditor` (`platform.audit.read`) no está cubierto por la definición de admin | Corregido: la política incluye roles de plataforma con permisos `platform.*` y exige `roles.organization_id IS NULL` |
 
 ## 4. Cambios principales
@@ -151,18 +157,22 @@ dirigido.
   metadatos de break-glass.
 - `crates/neoid-api/src/{tenant,auth,oidc,authz,mfa,state}.rs`: puerta en todas las
   resoluciones directas y eliminación de la caché de administradores.
-- `crates/neoid-oidc/src/server/token.rs`: política en emisión, refresh, UserInfo y
-  revocación; persistencia del contexto de autenticación.
+- `crates/neoid-oidc/src/server/token.rs`: política en emisión, refresh atómico, UserInfo
+  y revocación; persistencia del contexto de autenticación.
+- `crates/neoid-oidc/src/server/authorize.rs` y `crates/neoid-authn/src/session.rs`:
+  `auth_time` desde la sesión autenticada.
 - `crates/neoid-admin/src/lib.rs`: bootstrap solo con tabla vacía.
 - `crates/neoid-server/src/main.rs`: CLI `admin reset-mfa` con `--reason` y
   `--request-id`; sin precarga de administradores.
 - `crates/neoid-api/src/mfa.rs`: inscripción/confirmación TOTP con contraseña actual y
   throttle por identidad + IP; `disable_mfa` revoca sesiones.
-- `crates/neoid-admin/src/lib.rs`: retirar `platform_admin` borra la fila y revoca
-  sesiones en una transacción; bootstrap con marcador de siembra única.
+- `crates/neoid-admin/src/lib.rs`: retirar `platform_admin` borra la fila y los roles de
+  plataforma, revoca sesiones y audita en una transacción; bootstrap con lock de asesoría
+  y marcador de siembra única.
 - `crates/neoid-authn/src/service.rs`: `platform.*` por rol de plataforma también exige
-  MFA; contexto de break-glass; `disable_mfa`, `change_password` y `verify_mfa`
-  transaccionales con bloqueo de identidad; `verify_mfa` usa una sola conexión.
+  MFA; contexto de break-glass; login, `disable_mfa`, `change_password` y `verify_mfa`
+  transaccionales con bloqueo de identidad; throttle de reautenticación por identidad e
+  IP; una sola conexión en `verify_mfa`.
 - `migrations/0025_platform_admin_bootstrap.sql`: marcador de siembra única.
 - Tests nuevos/ampliados en `mfa_api`, `oidc_api`, `tenant_switch_api`, `mfa_db`.
 - Documentación: controles, threat model, perfil OIDC, eventos de auditoría, despliegue,
@@ -176,8 +186,8 @@ dirigido.
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | OK |
 | `cargo test --workspace --all-features` | **101 unitarias, 0 failed** |
 | PostgreSQL 17 desechable + `migrate` (incluye `0025`) | OK |
-| **121 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **121 passed, 0 failed** |
-| `neoid-server audit verify` tras la suite | `audit chain ok: 451 events` |
+| **127 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **127 passed, 0 failed** |
+| `neoid-server audit verify` tras la suite | `audit chain ok: 495 events` |
 | `cargo xtask check-arch` | OK |
 | OpenAPI regenerado y comparado | Sin deriva |
 | `node --test "web/test/**/*.test.mjs"` | 15 passed |
@@ -185,6 +195,12 @@ dirigido.
 | `session_creation_waits_for_the_identity_lock` | OK: `verify_mfa` espera al `FOR UPDATE` de reset/disable |
 | `concurrent_verify_mfa_does_not_exhaust_the_pool` | OK: dos `verify_mfa` concurrentes con un pool de dos conexiones |
 | `concurrent_password_changes_accept_only_one_old_password` | OK: dos cambios con la contraseña antigua; solo uno gana |
+| `login_waits_for_a_password_change_lock` | OK: el login espera y la contraseña antigua falla |
+| `concurrent_refresh_allows_one_rotation_and_revokes_reuse` | OK: solo una rotación; el perdedor revoca la familia |
+| `authorization_code_uses_session_auth_time` | OK: `auth_time` coincide con la sesión |
+| `bootstrap_marker_prevents_reseeding_an_empty_table` | OK: esquema aislado, tabla vacía y marcador |
+| `revoking_platform_admin_revokes_existing_sessions` | OK: roles de plataforma y auditoría en la transacción |
+| `reauthentication_throttle_is_per_address` / `password_change_attempts_are_throttled` | OK: el bloqueo no cruza direcciones |
 | `platform_auditor_roles_require_mfa` | OK: rol `platform_auditor` sin factor recibe 403 |
 | Confirmación TOTP con contraseña incorrecta | 401, sin activar el factor |
 | GitHub Actions de la PR #167 (`architecture`, `backend`, `dependencies`, `database`, `commits`, `web`, GitGuardian) | **pass** |
@@ -195,7 +211,6 @@ dirigido.
 - `pnpm build` con `VITE_API_MODE=http VITE_BASE=/app/`: `pnpm` no instalado; el frontend
   no se modificó en esta corrección.
 - Playwright/E2E, carga, fuzzing y conformidad OIDC externa.
-- Pruebas de doble refresh concurrente (#140); queda como residual.
 - Pruebas de carga, fuzzing y pentest.
 - El pipeline de GitHub se ejecutó al publicar la corrección en la PR #167 y pasó
   (`architecture`, `backend`, `dependencies`, `database`, `commits`, `web` y
@@ -203,63 +218,41 @@ dirigido.
 
 ## 7. Riesgos residuales y decisiones pendientes
 
-1. **Inscripción TOTP con contraseña comprometida (B3):** la cookie robada ya no basta
-   porque se exige la contraseña; si la contraseña también está comprometida, MFA no
-   puede impedir que el atacante inscriba su factor. El break-glass debe acompañarse de
-   cambio de contraseña y revisión de la cuenta.
-2. **Rotación de refresh no atómica (DB167-06 / #140):** dos canjes concurrentes pueden
-   emitir dos ramas. Debe corregirse antes de 1.0.
-3. **Login en vuelo vs cambio de contraseña:** un `login` que ya verificó la contraseña
-   anterior puede insertar su sesión después del barrido de `change_password`. No permite
-   operar como admin sin MFA (la sesión es `aal=1` o requiere segundo factor), pero puede
-   conservar una sesión que el cambio de contraseña pretendía cerrar. Cerrarlo exige que
-   `login` verifique la contraseña y cree la sesión bajo el mismo bloqueo de identidad.
-4. **Revocación de admin y tokens:** retirar `platform_admin` revoca las sesiones, pero las
-   familias de refresh se invalidan de forma indirecta y un JWT ya firmado sigue válido
-   hasta su `exp`. No hay introspección RFC 7662.
-5. **Throttle de reautenticación:** 10 fallos bloquean la cuenta 15 minutos; un atacante
-   con la cookie puede provocar un DoS temporal de inscripción/desactivación. La IP
-   también cuenta, pero el umbral por cuenta sigue siendo el control principal. Un proxy
-   que añada `X-Forwarded-For` y no esté en `trusted_proxies` no permite falsificar la IP
-   observada por el servidor.
-6. **Access tokens offline:** un JWT ya emitido sigue válido hasta 10 min.
-7. **`auth_time`:** el código sigue usando el instante de emisión, no el de autenticación
-   de la sesión; es deuda OIDC separada.
-8. **Familias de refresh en reset:** la invalidación es indirecta por la sesión revocada;
+1. **Contraseña/email comprometidos (B3):** la cookie robada ya no basta porque se exige
+   la contraseña; si la contraseña también está comprometida, MFA no puede impedir que el
+   atacante inscriba su factor. Es un límite del modelo contraseña + TOTP. Mitigación
+   operativa: cambio de contraseña, revisión de sesiones y aviso al usuario.
+2. **Access tokens JWT offline:** un token ya firmado es válido hasta su `exp` (10 min por
+   defecto) para un recurso que solo compruebe la firma. UserInfo comprueba revocación,
+   sesión y política; un validador offline no. Eliminarlo exige introspección opaca o
+   validación online en todos los recursos, decisión de arquitectura fuera de esta PR.
+3. **Throttle de reautenticación:** el contador es por identidad y dirección; un atacante
+   en la misma IP/NAT que la víctima aún puede provocar un bloqueo temporal. El umbral de
+   IP también puede afectar a una NAT compartida. Es un compromiso entre disponibilidad y
+   fuerza bruta.
+4. **Familias de refresh en reset:** la invalidación es indirecta por la sesión revocada;
    no se escribe `refresh_token_families.revoked_at` desde `neoid-authn` para respetar la
-   frontera de módulos.
-9. **Auditoría de `set_admin`:** la revocación es atómica, pero el evento se escribe
-   después del commit; si la auditoría falla, la revocación ya está aplicada y el evento
-   puede faltar. La cadena de auditoría sigue siendo la fuente de detección.
-10. **Re-seed del bootstrap:** exige borrar `platform_admin_bootstrap`; está documentado,
-   pero es una operación manual con acceso a BD. La prueba de integración no aísla una
-   tabla vacía con marcador; la semántica one-shot se apoya en el código y la migración.
-11. **`change_password` sin throttle:** un usuario normal puede intentar contraseñas
-    actuales sin el throttle de reautenticación MFA; es preexistente y no es una ruta de
-    administrador.
+   frontera de módulos. Un refresh en vuelo puede consumir su token y fallar; el cliente
+   debe reautorizar.
+5. **Break-glass sin cambio de contraseña:** `admin reset-mfa` no rota la contraseña. Si el
+   reset responde a un compromiso, el operador debe cambiarla por otro canal. Añadir un
+   comando de contraseña es una decisión de producto separada.
+6. **Re-seed del bootstrap:** exige borrar `platform_admin_bootstrap`; está documentado y
+   protegido por lock, pero es una operación manual con acceso a BD.
 
 ## 8. Revisión independiente
 
-El revisor adversarial revisó el diff sin ejecutar pruebas propias. Veredicto final:
-**PASS WITH FINDINGS** sobre `9f78d07`. Confirmó que una cookie robada ya no inscribe
-TOTP, que las sesiones se revocan al desactivar MFA/retirar admin/reset y que OIDC,
-switch, guard y `platform.*` aplican la política. No encontró un bypass remoto confirmado
-para operar como administrador sin MFA. Los hallazgos de esa revisión —carrera
-reset/`verify_mfa`, throttle solo por identidad y `set_admin` no atómico— se corrigieron
-después, igual que el agotamiento del pool y la carrera de `change_password` detectados
-en las revisiones siguientes (ahora `verify_mfa` usa una única conexión y el cambio de
-contraseña verifica el hash bajo el lock). La tercera revisión confirmó el cierre de esas
-dos carreras y mantuvo **PASS WITH FINDINGS** por el login en vuelo frente a
-`change_password` y los límites ya aceptados; la sección 7 refleja el estado final.
+El revisor adversarial revisó el diff sin ejecutar pruebas propias. La primera revisión
+encontró la cookie robada para inscribir TOTP y la ausencia de revocación; la segunda, el
+agotamiento del pool y la carrera de `change_password`; la tercera confirmó el cierre de
+ambas. Tras esa revisión se corrigieron además el login en vuelo, la rotación de refresh,
+`auth_time`, la auditoría de `set_admin` y el bootstrap.
 
-Residuales que impiden un PASS limpio:
-
-- Contraseña/email comprometidos: el atacante puede inscribir su propio factor; el
-  break-glass no rota la contraseña.
-- El throttle de reautenticación permite un DoS dirigido de inscripción/desactivación.
-- `set_admin` es atómico, pero el evento de auditoría se escribe tras el commit.
-- Rotación de refresh no atómica (#140) y access tokens validados offline hasta `exp`.
-- El re-seed del bootstrap exige borrar el marcador de siembra única.
+No se encontró un bypass remoto confirmado para operar como administrador sin MFA. Los
+residuales que quedan son límites inherentes del modelo (contraseña/email comprometidos,
+JWT offline, throttle en NAT y break-glass sin rotación de contraseña), no fallos de la
+puerta de MFA. El veredicto histórico de la última revisión fue **PASS WITH FINDINGS**;
+la sección 7 refleja el estado final.
 
 ## 9. Conclusión
 

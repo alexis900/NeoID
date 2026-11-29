@@ -227,6 +227,7 @@ mod tests {
             organization_id: None,
             amr: vec!["pwd".to_owned()],
             aal: 1,
+            auth_time: 0,
             step_up_fresh: false,
             mfa_enrollment_required: required,
             mfa_verification_required: false,

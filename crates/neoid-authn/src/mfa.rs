@@ -406,9 +406,44 @@ impl MfaService {
         Ok(codes)
     }
 
+    /// Whether the identity has a confirmed, active factor.
+    pub(crate) async fn has_active_factor_in(
+        &self,
+        connection: &mut PgConnection,
+        identity_id: Uuid,
+    ) -> Result<bool, MfaError> {
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM totp_factors
+                  WHERE identity_id = $1
+                    AND confirmed_at IS NOT NULL
+                    AND disabled_at IS NULL
+             )",
+        )
+        .bind(identity_id)
+        .fetch_one(&mut *connection)
+        .await?;
+        Ok(active)
+    }
+
     /// Creates a short-lived login challenge after a valid password.
     pub async fn create_challenge(
         &self,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<String, MfaError> {
+        let mut transaction = self.pool.begin().await?;
+        let token = self
+            .create_challenge_in(&mut transaction, identity_id, ip)
+            .await?;
+        transaction.commit().await?;
+        Ok(token)
+    }
+
+    /// Creates a login challenge inside the caller's transaction.
+    pub(crate) async fn create_challenge_in(
+        &self,
+        connection: &mut PgConnection,
         identity_id: Uuid,
         ip: Option<&str>,
     ) -> Result<String, MfaError> {
@@ -419,7 +454,7 @@ impl MfaService {
               WHERE identity_id = $1 AND consumed_at IS NULL",
         )
         .bind(identity_id)
-        .execute(&self.pool)
+        .execute(&mut *connection)
         .await?;
         sqlx::query(
             "INSERT INTO mfa_challenges
@@ -432,7 +467,7 @@ impl MfaService {
         .bind(hash.as_slice())
         .bind(ip)
         .bind(CHALLENGE_TTL_SECONDS)
-        .execute(&self.pool)
+        .execute(&mut *connection)
         .await?;
         Ok(token.expose().to_owned())
     }

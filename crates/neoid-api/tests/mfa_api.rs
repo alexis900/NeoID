@@ -18,7 +18,7 @@ use neoid_core::MasterKeyRing;
 use neoid_identity::{DiscardingMailer, EmailAddress, IdentityService, Registration};
 use serde_json::Value;
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -1109,8 +1109,27 @@ async fn revoking_platform_admin_revokes_existing_sessions() {
     assert_eq!(login.status(), StatusCode::NO_CONTENT);
     let cookie = cookie_of(&login);
 
+    let actor = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer))
+        .register(Registration::new(
+            EmailAddress::parse(&format!("revoker-{}@example.com", Uuid::now_v7())).expect("email"),
+        ))
+        .await
+        .expect("actor");
+    let role_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM roles WHERE organization_id IS NULL AND key = 'platform_auditor'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("platform auditor role");
+    sqlx::query("INSERT INTO platform_role_assignments (identity_id, role_id) VALUES ($1, $2)")
+        .bind(identity_id)
+        .bind(role_id)
+        .execute(&pool)
+        .await
+        .expect("assign platform role");
+
     neoid_admin::AdminService::new(pool.clone())
-        .set_admin(Uuid::now_v7(), identity_id, false, None)
+        .set_admin(actor, identity_id, false, None)
         .await
         .expect("revoke");
 
@@ -1118,6 +1137,91 @@ async fn revoking_platform_admin_revokes_existing_sessions() {
         get(&app, "/v1/auth/session", Some(&cookie)).await.status(),
         StatusCode::UNAUTHORIZED
     );
+    let remaining: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM platform_role_assignments WHERE identity_id = $1")
+            .bind(identity_id)
+            .fetch_one(&pool)
+            .await
+            .expect("roles");
+    assert_eq!(
+        remaining, 0,
+        "platform roles must be revoked with the admin"
+    );
+    let audited: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM audit_events
+                         WHERE action = 'admin.user.revoke' AND actor_identity_id = $1)",
+    )
+    .bind(actor)
+    .fetch_one(&pool)
+    .await
+    .expect("audit");
+    assert!(
+        audited,
+        "revocation must be audited in the same transaction"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn bootstrap_marker_prevents_reseeding_an_empty_table() {
+    let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
+    let setup = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await
+        .expect("setup pool");
+    let schema = format!("bootstrap_{}", Uuid::now_v7().simple());
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(&setup)
+        .await
+        .expect("schema");
+    sqlx::query(&format!(
+        "CREATE TABLE {schema}.platform_admins (identity_id uuid PRIMARY KEY)"
+    ))
+    .execute(&setup)
+    .await
+    .expect("admins table");
+    sqlx::query(&format!(
+        "CREATE TABLE {schema}.platform_admin_bootstrap (
+            id boolean PRIMARY KEY DEFAULT true CHECK (id),
+            seeded_at timestamptz NOT NULL DEFAULT now()
+        )"
+    ))
+    .execute(&setup)
+    .await
+    .expect("marker table");
+
+    let options: PgConnectOptions = url.parse().expect("database url");
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with(options.options([("search_path", schema.as_str())]))
+        .await
+        .expect("isolated pool");
+    let admin = neoid_admin::AdminService::new(pool.clone());
+    let identity = Uuid::now_v7();
+    admin
+        .ensure_admins(&[identity])
+        .await
+        .expect("first bootstrap");
+    assert!(admin.is_platform_admin(identity).await.expect("seeded"));
+
+    sqlx::query("DELETE FROM platform_admins")
+        .execute(&pool)
+        .await
+        .expect("empty table");
+    admin
+        .ensure_admins(&[identity])
+        .await
+        .expect("second bootstrap");
+    assert!(
+        !admin.is_platform_admin(identity).await.expect("marker"),
+        "the one-shot marker must prevent re-seeding an emptied table"
+    );
+
+    sqlx::query(&format!("DROP SCHEMA {schema} CASCADE"))
+        .execute(&setup)
+        .await
+        .expect("cleanup");
 }
 
 #[tokio::test]

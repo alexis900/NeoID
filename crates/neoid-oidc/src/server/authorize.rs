@@ -292,7 +292,7 @@ impl OidcService {
                  redirect_uri, scope, nonce, code_challenge, code_challenge_method,
                  auth_time, amr, aal, session_id, expires_at)
              SELECT $1, $2, $3, $4, $5, $6, $7, $8, code_challenge, 'S256',
-                    now(), $9, $10, $11, now() + make_interval(mins => $12::int)
+                    to_timestamp($9), $10, $11, $12, now() + make_interval(mins => $13::int)
                FROM authorization_requests WHERE id = $2",
         )
         .bind(hash.as_slice())
@@ -303,6 +303,7 @@ impl OidcService {
         .bind(redirect_uri)
         .bind(scopes.join(" "))
         .bind(nonce)
+        .bind(session.auth_time)
         .bind(&session.amr)
         .bind(session.aal)
         .bind(session.session_id)
