@@ -137,44 +137,59 @@ async fn check_key_versions(pool: &sqlx::PgPool, ring: &neoid_core::MasterKeyRin
     Ok(())
 }
 
+async fn store_has_pending(pool: &sqlx::PgPool, active: i16, query: &str) -> Result<bool> {
+    sqlx::query_scalar(query)
+        .bind(active)
+        .bind(CURRENT_CRYPTO_VERSION)
+        .fetch_one(pool)
+        .await
+        .context("cannot inspect an encrypted store")
+}
+
 async fn probe_key_material(pool: &sqlx::PgPool, ring: &neoid_core::MasterKeyRing) -> Result<()> {
     // Version checks catch a missing previous key. They cannot catch a wrong
     // key material with the same version, so decrypt a sample of every store
-    // before opening the listener. Rows in a legacy format are skipped: they
-    // are covered by `keys reencrypt` and later by `keys verify`.
+    // before opening the listener. A store with legacy rows is skipped on its
+    // own: those rows are covered by `keys reencrypt` and later by `keys
+    // verify`, and must not disable the probe for the other stores.
     let active = ring.active_version();
-    let current = CURRENT_CRYPTO_VERSION;
-    let pending: bool = sqlx::query_scalar(
+    let totp_pending = store_has_pending(
+        pool,
+        active,
         "SELECT EXISTS (
             SELECT 1 FROM totp_factors
              WHERE secret_ciphertext IS NOT NULL
                AND (secret_key_version <> $1 OR secret_crypto_version <> $2)
-            UNION ALL
+        )",
+    )
+    .await?;
+    let email_pending = store_has_pending(
+        pool,
+        active,
+        "SELECT EXISTS (
             SELECT 1 FROM email_settings
              WHERE (password_ciphertext IS NOT NULL
                     AND (password_key_version <> $1 OR password_crypto_version <> $2))
                 OR (oauth2_refresh_ciphertext IS NOT NULL
                     AND (oauth2_refresh_key_version <> $1
                          OR oauth2_refresh_crypto_version <> $2))
-            UNION ALL
+        )",
+    )
+    .await?;
+    let signing_pending = store_has_pending(
+        pool,
+        active,
+        "SELECT EXISTS (
             SELECT 1 FROM signing_keys
              WHERE private_key_ciphertext IS NOT NULL
                AND (key_version <> $1 OR crypto_version <> $2)
         )",
     )
-    .bind(active)
-    .bind(current)
-    .fetch_one(pool)
-    .await
-    .context("cannot inspect the encrypted stores")?;
-    if pending {
-        tracing::warn!(
-            "encrypted rows are not at the active key and format; \
-             skipping the decryption probe (run `keys reencrypt`)"
-        );
-        return Ok(());
-    }
-    if let Some(identity_id) = sqlx::query_scalar::<_, sqlx::types::Uuid>(
+    .await?;
+
+    if totp_pending {
+        tracing::warn!("TOTP rows are not at the active key and format; skipping the TOTP probe");
+    } else if let Some(identity_id) = sqlx::query_scalar::<_, sqlx::types::Uuid>(
         "SELECT identity_id FROM totp_factors
           WHERE secret_ciphertext IS NOT NULL LIMIT 1",
     )
@@ -186,12 +201,26 @@ async fn probe_key_material(pool: &sqlx::PgPool, ring: &neoid_core::MasterKeyRin
             .await
             .context("the configured master key cannot decrypt the TOTP sample")?;
     }
-    neoid_email::verify_credentials(pool, ring)
-        .await
-        .context("the configured master key cannot decrypt the email credentials")?;
-    neoid_oidc::verify_signing_keys(pool.clone(), ring.clone())
-        .await
-        .context("the configured master key cannot decrypt the signing keys")?;
+    if email_pending {
+        tracing::warn!(
+            "email credentials are not at the active key and format; \
+             skipping the email probe"
+        );
+    } else {
+        neoid_email::verify_credentials(pool, ring)
+            .await
+            .context("the configured master key cannot decrypt the email credentials")?;
+    }
+    if signing_pending {
+        tracing::warn!(
+            "signing keys are not at the active key and format; \
+             skipping the signing-key probe"
+        );
+    } else {
+        neoid_oidc::verify_signing_keys(pool.clone(), ring.clone())
+            .await
+            .context("the configured master key cannot decrypt the signing keys")?;
+    }
     Ok(())
 }
 
