@@ -40,6 +40,13 @@ pub struct EnrollmentResponse {
     pub qr_data_uri: String,
 }
 
+/// Enrollment start payload.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct EnrollMfaRequest {
+    /// Current account password, required to prove the session owner.
+    pub password: String,
+}
+
 /// Enrollment confirmation payload.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct ConfirmEnrollmentRequest {
@@ -47,6 +54,8 @@ pub struct ConfirmEnrollmentRequest {
     pub factor_id: Uuid,
     /// Current TOTP code.
     pub code: String,
+    /// Current account password, required to prove the session owner.
+    pub password: String,
 }
 
 /// One-time recovery codes.
@@ -110,19 +119,30 @@ pub async fn status(
 
 /// Starts TOTP enrollment and returns the secret, URI and QR.
 #[utoipa::path(post, path = "/v1/auth/mfa/enroll", tag = "auth",
+    request_body = EnrollMfaRequest,
     responses((status = 200, body = EnrollmentResponse), (status = 401), (status = 409)))]
 pub async fn enroll(
     State(state): State<AppState>,
-    identity: CurrentIdentity,
+    session: CurrentSession,
+    Json(request): Json<EnrollMfaRequest>,
 ) -> ApiResult<Json<EnrollmentResponse>> {
+    let password = request.password.trim();
+    if password.is_empty() {
+        return Err(ApiError::Validation("password is required".to_owned()));
+    }
+    state
+        .auth()
+        .verify_password(session.identity_id, password)
+        .await
+        .map_err(auth_error)?;
     let account = state
         .identities()
-        .primary_email(identity.0)
+        .primary_email(session.identity_id)
         .await
         .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
     let enrollment = state
         .auth()
-        .start_mfa_enrollment(identity.0, &account)
+        .start_mfa_enrollment(session.identity_id, &account)
         .await
         .map_err(auth_error)?;
     Ok(Json(EnrollmentResponse {
@@ -143,6 +163,15 @@ pub async fn confirm(
     Json(request): Json<ConfirmEnrollmentRequest>,
 ) -> ApiResult<Json<RecoveryCodesResponse>> {
     let code = non_empty(&request.code)?;
+    let password = request.password.trim();
+    if password.is_empty() {
+        return Err(ApiError::Validation("password is required".to_owned()));
+    }
+    state
+        .auth()
+        .verify_password(session.identity_id, password)
+        .await
+        .map_err(auth_error)?;
     let codes = state
         .auth()
         .confirm_mfa_enrollment_for_session(

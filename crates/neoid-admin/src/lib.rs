@@ -124,6 +124,9 @@ pub enum AdminError {
     /// PostgreSQL failed.
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+    /// Session revocation failed.
+    #[error(transparent)]
+    Session(#[from] neoid_authn::SessionError),
 }
 
 /// Administration use cases.
@@ -265,6 +268,9 @@ impl AdminService {
             sqlx::query("DELETE FROM platform_admins WHERE identity_id = $1")
                 .bind(identity_id)
                 .execute(&self.pool)
+                .await?;
+            self.sessions
+                .revoke_all(identity_id, "platform admin revoked")
                 .await?;
         }
         self.record(

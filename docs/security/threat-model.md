@@ -95,11 +95,12 @@ PostgreSQL  ── red privada, sin exposición pública
   fuente de verdad y la retirada por API es efectiva sin reiniciar. Si se
   vacía por completo, el siguiente arranque vuelve a sembrar la variable; es el
   procedimiento de recuperación documentado, no una revocación silenciosa.
-- La inscripción de TOTP desde una sesión solo-contraseña sigue siendo posible:
-  un atacante que ya posee la contraseña y la cookie puede registrar su propio
-  factor. Es un riesgo de toma de cuenta por contraseña comprometida, no un
-  bypass de la política; queda pendiente exigir reautenticación para inscribir
-  el factor.
+- La inscripción de TOTP exige la contraseña actual además de la cookie: una
+  cookie robada por sí sola no permite registrar un factor. Si la contraseña
+  también está comprometida, MFA no puede impedir que el atacante inscriba su
+  propio factor; el break-glass debe acompañarse de un cambio de contraseña y
+  de la revisión de la cuenta. Es un límite del modelo contraseña + TOTP, no un
+  bypass de la puerta.
 - Las sesiones de otros dispositivos no se revocan al desactivar MFA; conservan
   `aal=2` hasta caducar y `require_step_up` deja de exigir código. Aceptado
   hasta definir si la desactivación debe bloquearse cuando alguna organización

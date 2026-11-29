@@ -20,11 +20,12 @@ resuelven sesión o emiten tokens. El refresh usa la evidencia actual de la sesi
 revoca familia y sesión cuando la política deja de cumplirse. El break-glass registra
 host, entorno, motivo, `operation_id`, resultado y usuario afectado.
 
-Quedan riesgos residuales documentados: la inscripción TOTP desde una sesión
-solo-contraseña, la carrera de rotación de refresh (#140), la carrera reset↔`verify_mfa`
-y la ventana de access tokens validados offline. No se declara que el sistema esté libre
-de bypass; el auditor adversarial revisó el diff y no encontró una ruta HTTP adicional
-para operar como administrador sin cumplir la política.
+Quedan riesgos residuales documentados: la inscripción TOTP si la contraseña también
+está comprometida, la rotación de refresh (#140), la carrera reset↔`verify_mfa` y la
+ventana de access tokens validados offline. El auditor adversarial encontró que una
+cookie robada podía inscribir un factor; se corrigió exigiendo la contraseña actual y
+revocando sesiones al desactivar MFA o retirar el rol. El veredicto final se emite tras
+la última revisión independiente.
 
 ## 2. Hallazgos y estado
 
@@ -112,13 +113,14 @@ para operar como administrador sin cumplir la política.
   `platform_admins` en cada decisión. `ensure_admins` solo siembra cuando la tabla está
   vacía; después la tabla es la fuente de verdad. Los tests insertan la fila de admin
   real en lugar de usar un `HashSet` de test.
-- **Pruebas:** `revoking_platform_admin_takes_effect_without_restart` y
+- **Pruebas:** `revoking_platform_admin_takes_effect_without_restart`,
+  `revoking_platform_admin_revokes_existing_sessions` y
   `bootstrap_does_not_restore_a_revoked_platform_admin`.
-- **Estado final:** corregido para la autorización y el bootstrap. Si se vacía toda la
-  tabla, el siguiente arranque vuelve a sembrar `NEOID_ADMIN_IDENTITIES`; es la vía de
-  recuperación documentada. No se revocan sesiones/familias al retirar el rol: el
-  usuario deja de ser admin en la siguiente petición, pero conserva sus tokens como
-  usuario normal y sus roles de organización. Es una decisión de producto pendiente.
+- **Estado final:** corregido para la autorización, el bootstrap y las sesiones. Si se
+  vacía toda la tabla, el siguiente arranque vuelve a sembrar `NEOID_ADMIN_IDENTITIES`;
+  es la vía de recuperación documentada. Las familias de refresh quedan inutilizadas
+  indirectamente al revocar la sesión; los roles de organización del usuario no se
+  retiran, decisión de producto pendiente.
 
 ## 3. Hallazgos adicionales de la revisión
 
@@ -129,7 +131,7 @@ para operar como administrador sin cumplir la política.
 | OIDC167-05 | Una denegación en el canje dejaba familia/sesión vivas | Corregido: revocación al denegar |
 | AUTH167-07 | Una sesión restringida no podía listar/revocar sus sesiones | Corregido: allowlist de `/v1/auth/sessions*` |
 | B6 | Un flag de inscripción obsoleto bloqueaba el step-up | Corregido: al detectar factor se limpia el flag |
-| B3 | La inscripción TOTP desde una sesión solo-contraseña permite al atacante registrar su factor | **Riesgo residual / decisión de producto** |
+| B3 | La inscripción TOTP desde una sesión solo-contraseña permitía al atacante registrar su factor | **Mitigado para cookie robada**: inscripción y confirmación exigen la contraseña actual. Residual si la contraseña está comprometida |
 | DB167-04 | Carrera entre reset de MFA y `verify_mfa` puede crear una sesión posterior al barrido | **Riesgo residual, preexistente** |
 | DB167-06 | Rotación de refresh no atómica | **Preexistente, #140** |
 | B5 | `platform_auditor` (`platform.audit.read`) no está cubierto por la definición de admin | **Decisión de producto** |
@@ -157,8 +159,8 @@ para operar como administrador sin cumplir la política.
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | OK |
 | `cargo test --workspace --all-features` | OK (unitarias) |
 | PostgreSQL 17 desechable + `migrate` | OK |
-| **115 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **115 passed, 0 failed** |
-| `neoid-server audit verify` tras la suite | `audit chain ok: 1588 events` |
+| **116 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **116 passed, 0 failed** |
+| `neoid-server audit verify` tras la suite | `audit chain ok: 618 events` |
 | `cargo xtask check-arch` | OK |
 | OpenAPI regenerado y comparado | Sin deriva |
 | `node --test "web/test/**/*.test.mjs"` | 15 passed |
@@ -179,9 +181,10 @@ para operar como administrador sin cumplir la política.
 
 ## 7. Riesgos residuales y decisiones pendientes
 
-1. **Inscripción TOTP con contraseña comprometida (B3):** exigir contraseña/step-up para
-   inscribir el factor, o aceptar el riesgo en el threat model. Requiere decisión de
-   producto y cambio de UI.
+1. **Inscripción TOTP con contraseña comprometida (B3):** la cookie robada ya no basta
+   porque se exige la contraseña; si la contraseña también está comprometida, MFA no
+   puede impedir que el atacante inscriba su factor. El break-glass debe acompañarse de
+   cambio de contraseña y revisión de la cuenta.
 2. **Rotación de refresh no atómica (DB167-06 / #140):** dos canjes concurrentes pueden
    emitir dos ramas. Debe corregirse antes de 1.0.
 3. **Reset↔`verify_mfa` (DB167-04):** crear la sesión en la misma transacción que consume

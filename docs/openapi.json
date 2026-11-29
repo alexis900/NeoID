@@ -720,6 +720,16 @@
         ],
         "summary": "Starts TOTP enrollment and returns the secret, URI and QR.",
         "operationId": "enroll",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollMfaRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -2303,7 +2313,8 @@
         "description": "Enrollment confirmation payload.",
         "required": [
           "factor_id",
-          "code"
+          "code",
+          "password"
         ],
         "properties": {
           "code": {
@@ -2314,6 +2325,10 @@
             "type": "string",
             "format": "uuid",
             "description": "Identifier returned by the enrollment endpoint."
+          },
+          "password": {
+            "type": "string",
+            "description": "Current account password, required to prove the session owner."
           }
         }
       },
@@ -2585,6 +2600,19 @@
           "username": {
             "type": "string",
             "description": "SMTP username."
+          }
+        }
+      },
+      "EnrollMfaRequest": {
+        "type": "object",
+        "description": "Enrollment start payload.",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "Current account password, required to prove the session owner."
           }
         }
       },

@@ -168,7 +168,13 @@ async fn login_cookie(app: &Router, email: &str) -> String {
 /// `aal = 1`. Returns the TOTP secret and the recovery codes.
 async fn enroll_from_another_session(app: &Router, email: &str) -> (String, Vec<String>) {
     let cookie = login_cookie(app, email).await;
-    let response = post(app, "/v1/auth/mfa/enroll", Some(&cookie), "{}").await;
+    let response = post(
+        app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let enrollment: Value = serde_json::from_str(&body_of(response).await).expect("enrollment");
     let factor_id = enrollment["factor_id"].as_str().expect("factor id");
@@ -178,7 +184,7 @@ async fn enroll_from_another_session(app: &Router, email: &str) -> (String, Vec<
         "/v1/auth/mfa/enroll/confirm",
         Some(&cookie),
         &format!(
-            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
             code_for(&secret, 0)
         ),
     )

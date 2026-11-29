@@ -86,6 +86,12 @@ pub async fn admin_mfa_requirement(
     let admin: bool = sqlx::query_scalar(
         "SELECT EXISTS (
              SELECT 1 FROM platform_admins WHERE identity_id = $1
+         ) OR EXISTS (
+             SELECT 1
+               FROM platform_role_assignments pra
+               JOIN role_permissions rp ON rp.role_id = pra.role_id
+              WHERE pra.identity_id = $1
+                AND rp.permission_key LIKE 'platform.%'
          )",
     )
     .bind(identity_id)
@@ -615,6 +621,28 @@ impl AuthnService {
         Ok(codes)
     }
 
+    /// Verifies the current password for a sensitive self-service operation.
+    pub async fn verify_password(
+        &self,
+        identity_id: Uuid,
+        password: &str,
+    ) -> Result<(), AuthnError> {
+        let stored: Option<String> = sqlx::query_scalar(
+            "SELECT password_hash FROM password_credentials WHERE identity_id = $1",
+        )
+        .bind(identity_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(stored) = stored else {
+            return Err(AuthnError::InvalidCredentials);
+        };
+        if password::verify(&stored, password) {
+            Ok(())
+        } else {
+            Err(AuthnError::InvalidCredentials)
+        }
+    }
+
     /// Disables MFA after checking the password and a recent step-up.
     pub async fn disable_mfa(
         &self,
@@ -622,21 +650,15 @@ impl AuthnService {
         password: &str,
     ) -> Result<(), AuthnError> {
         self.require_step_up(session).await?;
-        let stored: Option<String> = sqlx::query_scalar(
-            "SELECT password_hash FROM password_credentials WHERE identity_id = $1",
-        )
-        .bind(session.identity_id)
-        .fetch_optional(&self.pool)
-        .await?
-        .flatten();
-        let Some(stored) = stored else {
-            return Err(AuthnError::InvalidCredentials);
-        };
-        if !password::verify(&stored, password) {
-            return Err(AuthnError::InvalidCredentials);
-        }
+        self.verify_password(session.identity_id, password).await?;
         let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
-        mfa.disable(session.identity_id).await?;
+        let mut transaction = self.pool.begin().await?;
+        mfa.disable_in(&mut transaction, session.identity_id)
+            .await?;
+        self.sessions
+            .revoke_all_in(&mut transaction, session.identity_id, "mfa disabled")
+            .await?;
+        transaction.commit().await?;
         self.audit_allowed(session.identity_id, "auth.mfa.disabled", Some("totp"), None)
             .await;
         self.send_security_notice(

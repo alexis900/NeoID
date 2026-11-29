@@ -27,6 +27,7 @@ export function MfaSettings({
   const [error, setError] = useState<string | null>(null);
   const [enrollment, setEnrollment] = useState<MfaEnrollment | null>(null);
   const [enrollCode, setEnrollCode] = useState('');
+  const [enrollPassword, setEnrollPassword] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [disablePassword, setDisablePassword] = useState('');
   const [verificationCode, setVerificationCode] = useState('');
@@ -38,7 +39,7 @@ export function MfaSettings({
     setPending(true);
     setError(null);
     try {
-      setEnrollment(await client.enrollMfa());
+      setEnrollment(await client.enrollMfa(enrollPassword));
     } catch {
       setError(t('No se pudo iniciar la activación. Inténtalo de nuevo.'));
     } finally {
@@ -51,7 +52,11 @@ export function MfaSettings({
     setPending(true);
     setError(null);
     try {
-      const codes = await client.confirmMfaEnrollment(enrollment.factorId, enrollCode.trim());
+      const codes = await client.confirmMfaEnrollment(
+        enrollment.factorId,
+        enrollCode.trim(),
+        enrollPassword,
+      );
       setEnrollment(null);
       setEnrollCode('');
       if (codes.length === 0 || codes.some((code) => code.trim() === '')) {
@@ -81,9 +86,16 @@ export function MfaSettings({
     try {
       await client.stepUp(verificationCode.trim());
       await client.disableMfa(disablePassword);
-      onStatusChange(await client.mfaStatus());
       setDisablePassword('');
       setVerificationCode('');
+      // Disabling MFA revokes every session, including this one. Reflect the
+      // new state locally; the next request will return to the login screen.
+      onStatusChange({
+        enabled: false,
+        factorId: null,
+        confirmedAt: null,
+        recoveryRemaining: 0,
+      });
       notify({ title: t('Verificación en dos pasos desactivada'), tone: 'success' });
     } catch {
       setError(t('No se pudo desactivar. Revisa la contraseña y el código.'));
@@ -182,6 +194,15 @@ export function MfaSettings({
             <p>
               {t('Añade un segundo factor con una aplicación autenticadora compatible con TOTP.')}
             </p>
+            <TextField
+              label={t('Contraseña actual')}
+              hint={t('La necesitas para confirmar la inscripción.')}
+              type="password"
+              autoComplete="current-password"
+              required
+              value={enrollPassword}
+              onChange={(event) => setEnrollPassword(event.currentTarget.value)}
+            />
             <Button loading={pending} loadingLabel={t('Preparando')} onClick={startEnrollment}>
               {t('Activar verificación en dos pasos')}
             </Button>

@@ -152,7 +152,13 @@ async fn mfa_endpoints_require_authentication() {
         get(&app, "/v1/auth/mfa", None).await.status(),
         StatusCode::UNAUTHORIZED
     );
-    let response = post_json(&app, "/v1/auth/mfa/enroll", None, "{}").await;
+    let response = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        None,
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
@@ -181,7 +187,22 @@ async fn platform_admins_must_enroll_mfa_before_using_admin_endpoints() {
         StatusCode::FORBIDDEN
     );
 
-    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&cookie), "{}").await;
+    let wrong_password = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        r#"{"password":"wrong password"}"#,
+    )
+    .await;
+    assert_eq!(wrong_password.status(), StatusCode::UNAUTHORIZED);
+
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(enroll.status(), StatusCode::OK);
     let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
     let factor_id = enroll["factor_id"].as_str().expect("factor id").to_owned();
@@ -191,7 +212,7 @@ async fn platform_admins_must_enroll_mfa_before_using_admin_endpoints() {
         "/v1/auth/mfa/enroll/confirm",
         Some(&cookie),
         &format!(
-            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
             code_for(&secret, 0)
         ),
     )
@@ -287,7 +308,13 @@ async fn reset_invalidates_admin_sessions_and_requires_enrollment() {
     assert_eq!(login.status(), StatusCode::NO_CONTENT);
     let cookie = cookie_of(&login);
 
-    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&cookie), "{}").await;
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(enroll.status(), StatusCode::OK);
     let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
     let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
@@ -297,7 +324,7 @@ async fn reset_invalidates_admin_sessions_and_requires_enrollment() {
         "/v1/auth/mfa/enroll/confirm",
         Some(&cookie),
         &format!(
-            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
             code_for(&secret, 0)
         ),
     )
@@ -368,7 +395,13 @@ async fn full_mfa_flow_rejects_stale_step_up() {
     assert_eq!(session["mfa_enabled"], false);
     assert_eq!(session["aal"], 1);
 
-    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&first), "{}").await;
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&first),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(enroll.status(), StatusCode::OK);
     let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
     let factor_id = enroll["factor_id"].as_str().expect("factor id").to_owned();
@@ -391,7 +424,7 @@ async fn full_mfa_flow_rejects_stale_step_up() {
         "/v1/auth/mfa/enroll/confirm",
         Some(&first),
         &format!(
-            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
             code_for(&secret, 0)
         ),
     )
@@ -522,9 +555,20 @@ async fn full_mfa_flow_rejects_stale_step_up() {
     let disable = app.clone().oneshot(disable).await.expect("response");
     assert_eq!(disable.status(), StatusCode::NO_CONTENT);
 
+    // Disabling MFA revokes every session, including the one used above.
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let reauthenticated = cookie_of(&login);
+
     let password = Request::put("/v1/auth/password")
         .header(header::CONTENT_TYPE, "application/json")
-        .header(header::COOKIE, &elevated)
+        .header(header::COOKIE, &reauthenticated)
         .body(Body::from(format!(
             r#"{{"current_password":"{PASSWORD}","new_password":"{NEW_PASSWORD}"}}"#
         )))
@@ -618,7 +662,13 @@ async fn admin_listing_reports_whether_mfa_is_configured() {
         .expect("identity");
     assert_eq!(user["mfa_enabled"], false);
 
-    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&cookie), "{}").await;
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(enroll.status(), StatusCode::OK);
     let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
     let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
@@ -628,7 +678,7 @@ async fn admin_listing_reports_whether_mfa_is_configured() {
         "/v1/auth/mfa/enroll/confirm",
         Some(&cookie),
         &format!(
-            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
             code_for(&secret, 0)
         ),
     )
@@ -738,7 +788,13 @@ async fn required_mfa_login_only_allows_enrollment() {
         StatusCode::OK
     );
 
-    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&cookie), "{}").await;
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(enroll.status(), StatusCode::OK);
     let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
     let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
@@ -748,7 +804,7 @@ async fn required_mfa_login_only_allows_enrollment() {
         "/v1/auth/mfa/enroll/confirm",
         Some(&cookie),
         &format!(
-            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
             code_for(&secret, 0)
         ),
     )
@@ -806,7 +862,13 @@ async fn administrator_can_reset_another_users_mfa() {
     assert_eq!(target_login.status(), StatusCode::NO_CONTENT);
     let target_cookie = cookie_of(&target_login);
 
-    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&target_cookie), "{}").await;
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&target_cookie),
+        &format!(r#"{{"password":"{PASSWORD}"}}"#),
+    )
+    .await;
     assert_eq!(enroll.status(), StatusCode::OK);
     let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
     let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
@@ -816,7 +878,7 @@ async fn administrator_can_reset_another_users_mfa() {
         "/v1/auth/mfa/enroll/confirm",
         Some(&target_cookie),
         &format!(
-            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{PASSWORD}"}}"#,
             code_for(&secret, 0)
         ),
     )
@@ -987,5 +1049,30 @@ async fn bootstrap_does_not_restore_a_revoked_platform_admin() {
     assert!(
         !admin.is_platform_admin(identity_id).await.expect("status"),
         "bootstrap must not reinsert a revoked administrator while another admin exists"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn revoking_platform_admin_revokes_existing_sessions() {
+    let (pool, app, email, identity_id) = fixture_with_admin_mfa(false).await;
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+
+    neoid_admin::AdminService::new(pool.clone())
+        .set_admin(Uuid::now_v7(), identity_id, false, None)
+        .await
+        .expect("revoke");
+
+    assert_eq!(
+        get(&app, "/v1/auth/session", Some(&cookie)).await.status(),
+        StatusCode::UNAUTHORIZED
     );
 }

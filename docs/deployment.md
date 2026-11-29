@@ -340,7 +340,8 @@ motivo, `operation_id`, `result=completed`, usuario afectado, `mfa_was_enabled`
 y número de sesiones revocadas en la misma transacción. `--reason` es opcional
 pero recomendable; `--request-id` permite correlacionar con logs y tickets. No
 envía correo; el administrador deberá inscribir un factor nuevo en el siguiente
-inicio de sesión.
+inicio de sesión. El comando no cambia la contraseña; si el reset se debe a un
+compromiso, cambia la contraseña y revisa las sesiones antes de devolver el acceso.
 
 `cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días), entradas de throttle sin actividad (1 día), factores TOTP desactivados (30 días) y claves de firma retiradas (30 días). La auditoría no se purga automáticamente en 0.x; su retención es una decisión del operador.
 

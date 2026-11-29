@@ -29,6 +29,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - `NEOID_ADMIN_IDENTITIES` solo siembra `platform_admins` cuando la tabla está vacía; después la tabla es la fuente de verdad y la revocación por API es efectiva sin reiniciar.
 - Las familias de refresh persisten `auth_time`, `amr` y `aal`; el refresh usa la evidencia actual de la sesión y revoca familia y sesión si la política de admin deja de cumplirse.
 - Las sesiones restringidas por MFA pueden listar y revocar sus propias sesiones; el resto de recursos sigue bloqueado.
+- La inscripción y confirmación de TOTP exigen la contraseña actual; desactivar MFA o revocar `platform_admin` revoca las sesiones existentes.
 
 ### Fixed
 
