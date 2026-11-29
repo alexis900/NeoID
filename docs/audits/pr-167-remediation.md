@@ -163,6 +163,7 @@ para operar como administrador sin cumplir la política.
 | OpenAPI regenerado y comparado | Sin deriva |
 | `node --test "web/test/**/*.test.mjs"` | 15 passed |
 | CLI real `admin reset-mfa ... --reason ... --request-id ...` | OK; metadata completa verificada en `audit_events` |
+| GitHub Actions de la PR #167 (`architecture`, `backend`, `dependencies`, `database`, `commits`, `web`, GitGuardian) | **pass** |
 
 ## 6. Pruebas no ejecutadas
 
@@ -172,8 +173,9 @@ para operar como administrador sin cumplir la política.
 - Playwright/E2E, carga, fuzzing y conformidad OIDC externa.
 - Pruebas de concurrencia reset↔`verify_mfa` y refresh doble; se documentan como
   residuales.
-- No se ejecutó el pipeline completo de GitHub desde esta rama; se ejecutarán los jobs
-  al abrir la PR.
+- El pipeline de GitHub se ejecutó al publicar la corrección en la PR #167 y pasó
+  (`architecture`, `backend`, `dependencies`, `database`, `commits`, `web` y
+  GitGuardian). No sustituye las pruebas de concurrencia ni el pentest.
 
 ## 7. Riesgos residuales y decisiones pendientes
 
