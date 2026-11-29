@@ -9,7 +9,8 @@
 services:
   neoid:
     environment:
-      NEOID_ISSUER: https://10.0.1.10
+      NEOID_ISSUER: ${NEOID_PUBLIC_URL:-https://neoid.home.arpa}
+      NEOID_TRUSTED_PROXIES: ${NEOID_TRUSTED_PROXIES:-172.16.0.0/12}
     networks:
       - internal
 

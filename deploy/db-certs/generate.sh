@@ -22,13 +22,13 @@ extendedKeyUsage=serverAuth
 EOF
 
 openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
-    -out server.crt -days 825 -sha256 -extfile san.cnf >/dev/null 2>&1
+    -out server.crt -days 397 -sha256 -extfile san.cnf >/dev/null 2>&1
 
-rm -f server.csr ca.key ca.srl san.cnf
+rm -f server.csr ca.srl san.cnf
 
 # postgres in the Alpine image runs as uid 70; the app only reads ca.crt.
 chown 70:70 server.key server.crt ca.crt
-chmod 600 server.key
+chmod 600 server.key ca.key
 chmod 644 server.crt ca.crt
 
 echo "database certificates generated in /certs"
