@@ -63,7 +63,7 @@ async fn fixture() -> (PgPool, Router, String, Uuid) {
         .with_master_key("test-master-key-for-tenant-switch-api", "NeoID")
         .with_csrf(false);
     let octets = identity_id.as_bytes();
-    let ip = IpAddr::V4(Ipv4Addr::new(10, octets[0], octets[1], octets[2]));
+    let ip = IpAddr::V4(Ipv4Addr::new(10, octets[10], octets[11], octets[12]));
     let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::new(ip, 4000))));
     (pool, app, email.normalized().to_owned(), identity_id)
 }

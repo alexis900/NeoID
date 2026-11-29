@@ -290,6 +290,7 @@ impl MembershipService {
     }
 
     /// Accepts an invitation for an identity whose verified email matches.
+    #[allow(clippy::too_many_lines)]
     pub async fn accept(
         &self,
         token: &str,
@@ -375,6 +376,29 @@ impl MembershipService {
                 id
             }
         };
+
+        sqlx::query(
+            "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+             SELECT $1, $2, COALESCE(
+                        i.role_id,
+                        o.default_role_id,
+                        (SELECT id FROM roles WHERE organization_id = $1 AND key = 'member')
+                    )
+               FROM organization_invitations i
+               JOIN organizations o ON o.id = i.organization_id
+              WHERE i.id = $3
+                AND COALESCE(
+                        i.role_id,
+                        o.default_role_id,
+                        (SELECT id FROM roles WHERE organization_id = $1 AND key = 'member')
+                    ) IS NOT NULL
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(organization_id)
+        .bind(membership_id)
+        .bind(invitation_id)
+        .execute(&mut *transaction)
+        .await?;
 
         sqlx::query("UPDATE organization_invitations SET accepted_at = now() WHERE id = $1")
             .bind(invitation_id)

@@ -510,3 +510,75 @@ async fn suspended_memberships_cannot_be_reactivated_by_invitation() {
         "{error}"
     );
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn invitation_acceptance_assigns_the_default_role() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let mailer = Arc::new(CapturingMailer::default());
+    let memberships = MembershipService::new(pool.clone(), mailer.clone());
+    let (identity_id, email) = verified_identity(&pool).await;
+    let organization_id = organization(&organizations).await;
+    let role_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO roles (id, organization_id, key, name)
+         VALUES ($1, $2, $3, 'Custom')",
+    )
+    .bind(role_id)
+    .bind(organization_id)
+    .bind(format!("custom-{}", role_id.simple()))
+    .execute(&pool)
+    .await
+    .expect("role");
+    sqlx::query("UPDATE organizations SET default_role_id = $2 WHERE id = $1")
+        .bind(organization_id)
+        .bind(role_id)
+        .execute(&pool)
+        .await
+        .expect("default role");
+    memberships
+        .invite(organization_id, &email, None)
+        .await
+        .expect("invite");
+    let accepted = memberships
+        .accept(&mailer.last_token(), identity_id)
+        .await
+        .expect("accept");
+    let roles: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT role_id FROM membership_roles WHERE organization_id = $1 AND membership_id = $2",
+    )
+    .bind(organization_id)
+    .bind(accepted.membership_id)
+    .fetch_all(&pool)
+    .await
+    .expect("roles");
+    assert_eq!(roles, vec![role_id]);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn default_role_must_belong_to_the_organization() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let first = organization(&organizations).await;
+    let second = organization(&organizations).await;
+    let role_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO roles (id, organization_id, key, name)
+         VALUES ($1, $2, $3, 'Foreign')",
+    )
+    .bind(role_id)
+    .bind(second)
+    .bind(format!("foreign-{}", role_id.simple()))
+    .execute(&pool)
+    .await
+    .expect("role");
+    let error = sqlx::query("UPDATE organizations SET default_role_id = $2 WHERE id = $1")
+        .bind(first)
+        .bind(role_id)
+        .execute(&pool)
+        .await
+        .expect_err("foreign role");
+    assert!(error.to_string().contains("default_role_id"));
+}

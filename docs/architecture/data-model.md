@@ -55,7 +55,7 @@ transacción; solo los hashes llegan a la base de datos.
 
 ### `organizations`
 
-`id`, `slug` (unique), `name`, `status`, `mfa_required`, `session_idle_seconds`, `session_absolute_seconds`, `password_min_length`, `default_role_id`, `allowed_email_domains` (text[]), `created_at`, `archived_at`.
+`id`, `slug` (unique), `name`, `status`, `mfa_required`, `session_idle_seconds`, `session_absolute_seconds`, `password_min_length`, `default_role_id` (FK a `roles`, misma organización), `allowed_email_domains` (text[]), `created_at`, `archived_at`.
 
 ### `memberships`
 
