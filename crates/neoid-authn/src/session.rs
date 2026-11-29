@@ -159,6 +159,34 @@ impl SessionService {
         limits: SessionLimits,
         mfa_enrollment_required: bool,
     ) -> Result<SessionToken, SessionError> {
+        let mut transaction = self.pool.begin().await?;
+        let token = Self::create_authenticated_in(
+            &mut transaction,
+            identity_id,
+            ip,
+            user_agent,
+            amr,
+            aal,
+            limits,
+            mfa_enrollment_required,
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(token)
+    }
+
+    /// Inserts a session inside a caller's transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn create_authenticated_in(
+        connection: &mut PgConnection,
+        identity_id: Uuid,
+        ip: Option<&str>,
+        user_agent: Option<&str>,
+        amr: &[&str],
+        aal: i16,
+        limits: SessionLimits,
+        mfa_enrollment_required: bool,
+    ) -> Result<SessionToken, SessionError> {
         let token = SessionToken::generate()?;
         let hash = token::hash(token.expose());
         let methods = amr
@@ -189,7 +217,7 @@ impl SessionService {
         .bind(i32::try_from(limits.idle_seconds).unwrap_or(i32::MAX))
         .bind(i32::try_from(limits.absolute_seconds).unwrap_or(i32::MAX))
         .bind(mfa_enrollment_required)
-        .execute(&self.pool)
+        .execute(&mut *connection)
         .await?;
         Ok(token)
     }

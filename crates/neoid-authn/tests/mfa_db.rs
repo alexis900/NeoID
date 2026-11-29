@@ -36,8 +36,7 @@ struct Fixture {
 
 const PASSWORD: &str = "correct horse battery staple";
 
-async fn fixture() -> Fixture {
-    let pool = pool().await;
+async fn add_identity(pool: &PgPool) -> (EmailAddress, Uuid) {
     let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
     let email = EmailAddress::parse(&format!("mfa-{}@example.com", Uuid::now_v7())).expect("email");
     let identity_id = identities
@@ -46,21 +45,27 @@ async fn fixture() -> Fixture {
         .expect("identity");
     sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
         .bind(identity_id)
-        .execute(&pool)
+        .execute(pool)
         .await
         .expect("verify");
     sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
         .bind(identity_id)
-        .execute(&pool)
+        .execute(pool)
         .await
         .expect("activate");
     let phc = hash_password(PASSWORD).expect("hash");
     sqlx::query("INSERT INTO password_credentials (identity_id, password_hash) VALUES ($1, $2)")
         .bind(identity_id)
         .bind(phc)
-        .execute(&pool)
+        .execute(pool)
         .await
         .expect("credentials");
+    (email, identity_id)
+}
+
+async fn fixture() -> Fixture {
+    let pool = pool().await;
+    let (email, identity_id) = add_identity(&pool).await;
 
     let auth = AuthnService::new(
         pool.clone(),
@@ -388,6 +393,61 @@ async fn session_creation_waits_for_the_identity_lock() {
         .await
         .expect("second factor after lock release");
     fixture.auth.session(token.expose()).await.expect("session");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn concurrent_verify_mfa_does_not_exhaust_the_pool() {
+    let fixture = fixture().await;
+    let (_, _, first_codes) = enroll(&fixture).await;
+
+    let (second_email, second_id) = add_identity(&fixture.pool).await;
+    let second_enrollment = fixture
+        .auth
+        .start_mfa_enrollment(second_id, second_email.normalized())
+        .await
+        .expect("second enroll");
+    fixture
+        .auth
+        .confirm_mfa_enrollment(
+            second_id,
+            second_enrollment.factor_id,
+            &code_for(&second_enrollment.secret, 0),
+        )
+        .await
+        .expect("second confirm");
+    sqlx::query("UPDATE totp_factors SET last_used_step = 0 WHERE id = $1")
+        .bind(second_enrollment.factor_id)
+        .execute(&fixture.pool)
+        .await
+        .expect("reset second replay state");
+
+    let first = challenge_of(
+        fixture
+            .auth
+            .login(&fixture.email, PASSWORD, None)
+            .await
+            .expect("first login"),
+    );
+    let second = challenge_of(
+        fixture
+            .auth
+            .login(&second_email, PASSWORD, None)
+            .await
+            .expect("second login"),
+    );
+
+    // The fixture pool has two connections. Each verify_mfa must use a single
+    // connection from lock to session insert, or both calls deadlock.
+    let auth = fixture.auth.clone();
+    let first_code = first_codes[0].clone();
+    let second_code = code_for(&second_enrollment.secret, 0);
+    let (first_result, second_result) = tokio::join!(
+        auth.verify_mfa(&first, &first_code, None),
+        auth.verify_mfa(&second, &second_code, None),
+    );
+    first_result.expect("first second factor");
+    second_result.expect("second second factor");
 }
 
 #[tokio::test]

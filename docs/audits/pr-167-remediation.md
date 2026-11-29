@@ -138,7 +138,9 @@ dirigido.
 | AUTH167-09 | El throttle de reautenticación usaba el centinela `unknown` y no contaba la IP | Corregido: la IP real llega hasta `verify_password`; umbral de cuenta e IP |
 | DB167-07 | Vaciar `platform_admins` re-sembraba `NEOID_ADMIN_IDENTITIES` al reiniciar | Corregido: marcador `platform_admin_bootstrap` de siembra única |
 | B3 | La inscripción TOTP desde una sesión solo-contraseña permitía al atacante registrar su factor | **Mitigado para cookie robada**: inscripción y confirmación exigen la contraseña actual. Residual si la contraseña está comprometida |
-| DB167-04 | Carrera entre reset de MFA y `verify_mfa` puede crear una sesión posterior al barrido | Corregido: `verify_mfa` mantiene un bloqueo compartido de la identidad hasta crear la sesión; reset/disable usan `FOR UPDATE` |
+| DB167-04 | Carrera entre reset de MFA y `verify_mfa` puede crear una sesión posterior al barrido | Corregido: `verify_mfa` mantiene un bloqueo compartido de la identidad y usa una sola conexión hasta insertar la sesión; reset/disable usan `FOR UPDATE` |
+| DB167-08 | `verify_mfa` retenía una conexión y pedía otras, con riesgo de agotar el pool | Corregido: lock, consumo del challenge, comprobación de estado e inserción de sesión comparten una transacción |
+| AUTH167-10 | `change_password` podía revocar sesiones mientras `verify_mfa` creaba otra | Corregido: bloqueo de identidad, invalidación de challenges y revocación en la misma transacción |
 | DB167-06 | Rotación de refresh no atómica | **Preexistente, #140** |
 | B5 | `platform_auditor` (`platform.audit.read`) no está cubierto por la definición de admin | Corregido: la política incluye roles de plataforma con permisos `platform.*` y exige `roles.organization_id IS NULL` |
 
@@ -158,8 +160,8 @@ dirigido.
 - `crates/neoid-admin/src/lib.rs`: retirar `platform_admin` borra la fila y revoca
   sesiones en una transacción; bootstrap con marcador de siembra única.
 - `crates/neoid-authn/src/service.rs`: `platform.*` por rol de plataforma también exige
-  MFA; contexto de break-glass; `disable_mfa` transaccional; `verify_mfa` mantiene un
-  bloqueo compartido de la identidad hasta crear la sesión.
+  MFA; contexto de break-glass; `disable_mfa`, `change_password` y `verify_mfa`
+  transaccionales con bloqueo de identidad; `verify_mfa` usa una sola conexión.
 - `migrations/0025_platform_admin_bootstrap.sql`: marcador de siembra única.
 - Tests nuevos/ampliados en `mfa_api`, `oidc_api`, `tenant_switch_api`, `mfa_db`.
 - Documentación: controles, threat model, perfil OIDC, eventos de auditoría, despliegue,
@@ -173,13 +175,14 @@ dirigido.
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | OK |
 | `cargo test --workspace --all-features` | **101 unitarias, 0 failed** |
 | PostgreSQL 17 desechable + `migrate` (incluye `0025`) | OK |
-| **119 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **119 passed, 0 failed** |
-| `neoid-server audit verify` tras la suite | `audit chain ok: 439 events` |
+| **120 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **120 passed, 0 failed** |
+| `neoid-server audit verify` tras la suite | `audit chain ok: 446 events` |
 | `cargo xtask check-arch` | OK |
 | OpenAPI regenerado y comparado | Sin deriva |
 | `node --test "web/test/**/*.test.mjs"` | 15 passed |
 | CLI real `admin reset-mfa ... --reason ... --request-id ...` | OK; metadata completa verificada en `audit_events` |
 | `session_creation_waits_for_the_identity_lock` | OK: `verify_mfa` espera al `FOR UPDATE` de reset/disable |
+| `concurrent_verify_mfa_does_not_exhaust_the_pool` | OK: dos `verify_mfa` concurrentes con un pool de dos conexiones |
 | `platform_auditor_roles_require_mfa` | OK: rol `platform_auditor` sin factor recibe 403 |
 | Confirmación TOTP con contraseña incorrecta | 401, sin activar el factor |
 | GitHub Actions de la PR #167 (`architecture`, `backend`, `dependencies`, `database`, `commits`, `web`, GitGuardian) | **pass** |
@@ -209,7 +212,9 @@ dirigido.
    hasta su `exp`. No hay introspección RFC 7662.
 4. **Throttle de reautenticación:** 10 fallos bloquean la cuenta 15 minutos; un atacante
    con la cookie puede provocar un DoS temporal de inscripción/desactivación. La IP
-   también cuenta, pero el umbral por cuenta sigue siendo el control principal.
+   también cuenta, pero el umbral por cuenta sigue siendo el control principal. Un proxy
+   que añada `X-Forwarded-For` y no esté en `trusted_proxies` no permite falsificar la IP
+   observada por el servidor.
 5. **Access tokens offline:** un JWT ya emitido sigue válido hasta 10 min.
 6. **`auth_time`:** el código sigue usando el instante de emisión, no el de autenticación
    de la sesión; es deuda OIDC separada.
@@ -230,8 +235,9 @@ TOTP, que las sesiones se revocan al desactivar MFA/retirar admin/reset y que OI
 switch, guard y `platform.*` aplican la política. No encontró un bypass remoto confirmado
 para operar como administrador sin MFA. Los hallazgos de esa revisión —carrera
 reset/`verify_mfa`, throttle solo por identidad y `set_admin` no atómico— se corrigieron
-después; esta sección conserva el veredicto histórico y la sección 7 refleja el estado
-final.
+después, igual que el agotamiento del pool detectado en la segunda revisión (ahora
+`verify_mfa` usa una única conexión); esta sección conserva el veredicto histórico y la
+sección 7 refleja el estado final.
 
 Residuales que impiden un PASS limpio:
 

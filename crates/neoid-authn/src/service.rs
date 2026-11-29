@@ -448,65 +448,67 @@ impl AuthnService {
         ip: Option<&str>,
     ) -> Result<SessionToken, AuthnError> {
         let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
-        let challenge_hash = token::hash(challenge);
-        let identity_id: Option<Uuid> =
-            sqlx::query_scalar("SELECT identity_id FROM mfa_challenges WHERE token_hash = $1")
-                .bind(challenge_hash.as_slice())
-                .fetch_optional(&self.pool)
-                .await?;
-        let Some(identity_id) = identity_id else {
-            return Err(MfaError::InvalidCode.into());
-        };
+        let identity_id = mfa.challenge_identity(challenge).await?;
+        mfa.check_login_throttle(identity_id, ip).await?;
+        // Resolve limits before taking the connection that holds the identity
+        // lock: the whole challenge flow then uses a single connection.
+        let limits = self.session_limits(identity_id).await?;
 
         // Hold a shared identity lock until the session exists. reset_mfa and
         // disable_mfa take FOR UPDATE, so a reset that wins the race cannot
         // leave a session created after its revocation sweep.
-        let mut lock = self.pool.begin().await?;
+        let mut transaction = self.pool.begin().await?;
         let locked: Option<Uuid> =
             sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR SHARE")
                 .bind(identity_id)
-                .fetch_optional(&mut *lock)
+                .fetch_optional(&mut *transaction)
                 .await?;
         if locked.is_none() {
-            lock.rollback().await?;
+            transaction.rollback().await?;
             return Err(AuthnError::Inactive);
         }
 
         let verified = match mfa
-            .consume_challenge(challenge, code, crate::mfa::unix_now(), ip)
+            .consume_challenge_in(&mut transaction, challenge, code, crate::mfa::unix_now())
             .await
         {
             Ok(verified) => verified,
+            Err(error @ MfaError::Crypto(_)) => {
+                transaction.rollback().await?;
+                self.audit_denied(None, "auth.mfa.failed", Some("login"), None)
+                    .await;
+                return Err(error.into());
+            }
             Err(error) => {
-                lock.rollback().await?;
+                transaction.commit().await?;
+                mfa.record_login_failure(identity_id, ip).await?;
                 self.audit_denied(None, "auth.mfa.failed", Some("login"), None)
                     .await;
                 return Err(error.into());
             }
         };
-        let limits = self.session_limits(verified.identity_id).await?;
         let status: Option<String> =
             sqlx::query_scalar("SELECT status FROM identities WHERE id = $1")
                 .bind(verified.identity_id)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *transaction)
                 .await?;
         if status.as_deref() != Some("active") {
-            lock.rollback().await?;
+            transaction.rollback().await?;
             return Err(AuthnError::Inactive);
         }
-        let token = self
-            .sessions
-            .create_authenticated(
-                verified.identity_id,
-                ip,
-                None,
-                &["pwd", verified.method],
-                2,
-                limits,
-                false,
-            )
-            .await?;
-        lock.commit().await?;
+        let token = SessionService::create_authenticated_in(
+            &mut transaction,
+            verified.identity_id,
+            ip,
+            None,
+            &["pwd", verified.method],
+            2,
+            limits,
+            false,
+        )
+        .await?;
+        transaction.commit().await?;
+        mfa.record_login_success(verified.identity_id).await?;
         self.audit_allowed(
             verified.identity_id,
             "auth.mfa.verified",
@@ -833,6 +835,11 @@ impl AuthnService {
             .map_err(AuthnError::WeakPassword)?;
         let phc =
             password::hash(new_password).map_err(|_| AuthnError::WeakPassword("hash failed"))?;
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+            .bind(identity_id)
+            .execute(&mut *transaction)
+            .await?;
         sqlx::query(
             "UPDATE password_credentials
                 SET password_hash = $2, params_version = params_version + 1, updated_at = now()
@@ -840,11 +847,19 @@ impl AuthnService {
         )
         .bind(identity_id)
         .bind(phc)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            "UPDATE mfa_challenges SET consumed_at = now()
+              WHERE identity_id = $1 AND consumed_at IS NULL",
+        )
+        .bind(identity_id)
+        .execute(&mut *transaction)
         .await?;
         self.sessions
-            .revoke_all(identity_id, "password changed")
+            .revoke_all_in(&mut transaction, identity_id, "password changed")
             .await?;
+        transaction.commit().await?;
         self.audit_allowed(identity_id, "auth.password.changed", None, None)
             .await;
         self.audit_allowed(identity_id, "session.revoked", Some("all"), None)

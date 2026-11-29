@@ -257,6 +257,10 @@ impl AdminService {
             return Err(AdminError::NotFound);
         }
         let mut transaction = self.pool.begin().await?;
+        sqlx::query("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+            .bind(identity_id)
+            .execute(&mut *transaction)
+            .await?;
         if enabled {
             sqlx::query(
                 "INSERT INTO platform_admins (identity_id) VALUES ($1)

@@ -437,6 +437,53 @@ impl MfaService {
         Ok(token.expose().to_owned())
     }
 
+    /// Returns the identity bound to a login challenge.
+    pub(crate) async fn challenge_identity(&self, challenge: &str) -> Result<Uuid, MfaError> {
+        let hash = neoid_identity::token::hash(challenge);
+        sqlx::query_scalar("SELECT identity_id FROM mfa_challenges WHERE token_hash = $1")
+            .bind(hash.as_slice())
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or(MfaError::InvalidCode)
+    }
+
+    /// Rejects a login challenge while the account or address is locked.
+    pub(crate) async fn check_login_throttle(
+        &self,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<(), MfaError> {
+        let account = format!("login-mfa:{identity_id}");
+        match self
+            .mfa_login_throttle
+            .check(&account, ip.unwrap_or("unknown"))
+            .await?
+        {
+            Some(retry_after) => Err(MfaError::Locked(retry_after)),
+            None => Ok(()),
+        }
+    }
+
+    /// Clears the account failures after a successful login.
+    pub(crate) async fn record_login_success(&self, identity_id: Uuid) -> Result<(), MfaError> {
+        let account = format!("login-mfa:{identity_id}");
+        self.mfa_login_throttle.record_success(&account).await?;
+        Ok(())
+    }
+
+    /// Records a failed login challenge.
+    pub(crate) async fn record_login_failure(
+        &self,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<(), MfaError> {
+        let account = format!("login-mfa:{identity_id}");
+        self.mfa_login_throttle
+            .record_failure(&account, ip.unwrap_or("unknown"))
+            .await?;
+        Ok(())
+    }
+
     /// Consumes a login challenge with a TOTP or recovery code.
     pub async fn consume_challenge(
         &self,
@@ -445,24 +492,45 @@ impl MfaService {
         now: u64,
         ip: Option<&str>,
     ) -> Result<Verified, MfaError> {
-        let ip_key = ip.unwrap_or("unknown");
-        let hash = neoid_identity::token::hash(challenge);
-        // Check the throttle before opening the challenge transaction: the
-        // throttle uses the pool and the caller may already hold another
-        // connection while it waits for the identity lock.
-        let identity_for_throttle: Option<Uuid> =
-            sqlx::query_scalar("SELECT identity_id FROM mfa_challenges WHERE token_hash = $1")
-                .bind(hash.as_slice())
-                .fetch_optional(&self.pool)
-                .await?;
-        let Some(identity_for_throttle) = identity_for_throttle else {
-            return Err(MfaError::InvalidCode);
-        };
-        let account = format!("login-mfa:{identity_for_throttle}");
-        if let Some(retry_after) = self.mfa_login_throttle.check(&account, ip_key).await? {
-            return Err(MfaError::Locked(retry_after));
-        }
+        let identity_id = self.challenge_identity(challenge).await?;
+        self.check_login_throttle(identity_id, ip).await?;
         let mut transaction = self.pool.begin().await?;
+        match self
+            .consume_challenge_in(&mut transaction, challenge, code, now)
+            .await
+        {
+            Ok(verified) => {
+                transaction.commit().await?;
+                self.record_login_success(identity_id).await?;
+                Ok(verified)
+            }
+            Err(error @ MfaError::Crypto(_)) => {
+                // A broken key is an operational failure, not a wrong code.
+                // Leave the challenge and the throttle untouched.
+                transaction.rollback().await?;
+                Err(error)
+            }
+            Err(error) => {
+                transaction.commit().await?;
+                self.record_login_failure(identity_id, ip).await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Consumes a challenge inside the caller's transaction.
+    ///
+    /// The caller owns commit/rollback and the throttle bookkeeping, so the
+    /// identity lock, challenge consumption and session insert can share one
+    /// database connection.
+    pub(crate) async fn consume_challenge_in(
+        &self,
+        transaction: &mut PgConnection,
+        challenge: &str,
+        code: &str,
+        now: u64,
+    ) -> Result<Verified, MfaError> {
+        let hash = neoid_identity::token::hash(challenge);
         let row = sqlx::query(
             "SELECT id, identity_id
                FROM mfa_challenges
@@ -479,7 +547,7 @@ impl MfaService {
         let identity_id: Uuid = row.try_get("identity_id")?;
 
         match self
-            .verify_identity_code_in(&mut transaction, identity_id, code, now)
+            .verify_identity_code_in(transaction, identity_id, code, now)
             .await
         {
             Ok(method) => {
@@ -487,19 +555,12 @@ impl MfaService {
                     .bind(challenge_id)
                     .execute(&mut *transaction)
                     .await?;
-                transaction.commit().await?;
-                self.mfa_login_throttle.record_success(&account).await?;
                 Ok(Verified {
                     identity_id,
                     method,
                 })
             }
-            Err(error @ MfaError::Crypto(_)) => {
-                // A broken key is an operational failure, not a wrong code.
-                // Leave the challenge and the throttle untouched.
-                transaction.rollback().await?;
-                Err(error)
-            }
+            Err(error @ MfaError::Crypto(_)) => Err(error),
             Err(error) => {
                 sqlx::query(
                     "UPDATE mfa_challenges
@@ -512,10 +573,6 @@ impl MfaService {
                 .bind(MAX_CHALLENGE_ATTEMPTS)
                 .execute(&mut *transaction)
                 .await?;
-                transaction.commit().await?;
-                self.mfa_login_throttle
-                    .record_failure(&account, ip_key)
-                    .await?;
                 Err(error)
             }
         }

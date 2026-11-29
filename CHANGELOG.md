@@ -51,7 +51,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - La sesión deja de estar anclada a una organización cuya membresía desaparece, también si era una sesión de inscripción, y pasa a verificación si el factor ya existe.
 - El correo heredado (formato v1) se descifra con su AAD vacío original; el formato v2 mantiene el AAD de columna.
 - La inscripción MFA muestra los códigos de recuperación y exige confirmar que se han guardado antes de continuar.
-- El reset o la desactivación de MFA esperan a que termine cualquier `verify_mfa` en curso y no dejan sesiones `aal=2` creadas después del barrido.
+- El reset o la desactivación de MFA esperan a que termine cualquier `verify_mfa` en curso y no dejan sesiones `aal=2` creadas después del barrido; el challenge, el bloqueo y la sesión comparten una única conexión.
+- Cambiar la contraseña bloquea la identidad, invalida los challenges MFA pendientes y revoca las sesiones en la misma transacción.
 - La retirada de `platform_admin` borra la fila y revoca las sesiones en una única transacción; ya no puede quedar un administrador revocado con sesiones vivas.
 - El reset administrativo de MFA, la revocación de sesiones y el evento de auditoría se confirman en una sola transacción; un usuario inexistente devuelve 404 y el auto-reset 409.
 - Los eventos de auditoría conservan las referencias históricas al borrar identidades u organizaciones; la cadena sigue verificable.
