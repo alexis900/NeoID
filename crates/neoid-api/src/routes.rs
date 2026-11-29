@@ -19,6 +19,8 @@ use crate::request_id::{MakeRequestIdV7, REQUEST_ID_HEADER};
 use crate::state::AppState;
 
 const READINESS_TIMEOUT: Duration = Duration::from_secs(2);
+
+static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../../migrations");
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Builds the application router.
@@ -398,8 +400,9 @@ pub(crate) async fn ready(State(state): State<AppState>) -> Response {
         sqlx::query_scalar::<_, i32>("SELECT 1")
             .fetch_one(state.pool())
             .await?;
-        let failed = sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM _sqlx_migrations WHERE success = false",
+        let (failed, applied): (i64, i64) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE success = false), count(*) FILTER (WHERE success)
+               FROM _sqlx_migrations",
         )
         .fetch_one(state.pool())
         .await?;
@@ -407,6 +410,12 @@ pub(crate) async fn ready(State(state): State<AppState>) -> Response {
             return Err(sqlx::Error::Protocol(
                 "there are failed migrations".to_owned(),
             ));
+        }
+        let expected = i64::try_from(MIGRATOR.iter().count()).unwrap_or(i64::MAX);
+        if applied != expected {
+            return Err(sqlx::Error::Protocol(format!(
+                "there are pending migrations: applied {applied}, expected {expected}"
+            )));
         }
         Ok::<(), sqlx::Error>(())
     };
