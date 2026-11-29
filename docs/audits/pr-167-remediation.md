@@ -1,8 +1,9 @@
 # Remediación de la PR #167 — MFA obligatorio para administradores
 
 - **Fecha:** 2026-11-29
-- **PR corregida:** #167 (`fix/admin-mfa-required`, HEAD `7ef702d`)
+- **PR corregida:** #167 (`fix/admin-mfa-required`)
 - **Rama de corrección:** `fix/pr-167-mfa-policy` (stacked sobre `fix/admin-mfa-required`)
+- **HEAD revisado:** `f1ebe45`
 - **Base:** `f5c820c` (`main`)
 - **Estado:** correcciones implementadas y verificadas; sin fusionar.
 
@@ -20,12 +21,12 @@ resuelven sesión o emiten tokens. El refresh usa la evidencia actual de la sesi
 revoca familia y sesión cuando la política deja de cumplirse. El break-glass registra
 host, entorno, motivo, `operation_id`, resultado y usuario afectado.
 
-Quedan riesgos residuales documentados: la inscripción TOTP si la contraseña también
-está comprometida, la rotación de refresh (#140), la carrera reset↔`verify_mfa` y la
-ventana de access tokens validados offline. El auditor adversarial encontró que una
-cookie robada podía inscribir un factor; se corrigió exigiendo la contraseña actual y
-revocando sesiones al desactivar MFA o retirar el rol. El veredicto final se emite tras
-la última revisión independiente.
+Tras la revisión adversarial se corrigieron también la inscripción TOTP con cookie
+robada, la carrera reset↔`verify_mfa`, la falta de throttle en la reautenticación de
+contraseña, la atomicidad de la retirada de administrador y el re-seed del bootstrap.
+Quedan riesgos residuales documentados: contraseña comprometida, rotación de refresh
+(#140), tokens de acceso validados offline y el propio throttle como vector de DoS
+dirigido.
 
 ## 2. Hallazgos y estado
 
@@ -110,17 +111,18 @@ la última revisión independiente.
   en cada arranque. Una revocación por API no surtía efecto hasta reiniciar (y el
   reinicio la deshacía).
 - **Corrección:** se eliminó la caché; `is_admin` y `admin_status` consultan
-  `platform_admins` en cada decisión. `ensure_admins` solo siembra cuando la tabla está
-  vacía; después la tabla es la fuente de verdad. Los tests insertan la fila de admin
-  real en lugar de usar un `HashSet` de test.
+  `platform_admins` en cada decisión. `ensure_admins` solo siembra en el primer
+  bootstrap, marcado por `platform_admin_bootstrap` (migración `0025`); después la tabla
+  es la fuente de verdad. Los tests insertan la fila de admin real en lugar de usar un
+  `HashSet` de test.
 - **Pruebas:** `revoking_platform_admin_takes_effect_without_restart`,
   `revoking_platform_admin_revokes_existing_sessions` y
   `bootstrap_does_not_restore_a_revoked_platform_admin`.
-- **Estado final:** corregido para la autorización, el bootstrap y las sesiones. Si se
-  vacía toda la tabla, el siguiente arranque vuelve a sembrar `NEOID_ADMIN_IDENTITIES`;
-  es la vía de recuperación documentada. Las familias de refresh quedan inutilizadas
-  indirectamente al revocar la sesión; los roles de organización del usuario no se
-  retiran, decisión de producto pendiente.
+- **Estado final:** corregido para la autorización, el bootstrap y las sesiones. Vaciar
+  `platform_admins` no vuelve a sembrar la variable; un re-seed deliberado exige borrar
+  el marcador `platform_admin_bootstrap` y reiniciar. Las familias de refresh quedan
+  inutilizadas indirectamente al revocar la sesión; los roles de organización del usuario
+  no se retiran, decisión de producto pendiente.
 
 ## 3. Hallazgos adicionales de la revisión
 
@@ -131,12 +133,14 @@ la última revisión independiente.
 | OIDC167-05 | Una denegación en el canje dejaba familia/sesión vivas | Corregido: revocación al denegar |
 | AUTH167-07 | Una sesión restringida no podía listar/revocar sus sesiones | Corregido: allowlist de `/v1/auth/sessions*` |
 | B6 | Un flag de inscripción obsoleto bloqueaba el step-up | Corregido: al detectar factor se limpia el flag |
-| AUTH167-08 | La reautenticación de contraseña para inscribir/desactivar MFA no tenía throttle | Corregido: `DbThrottle` de reautenticación por identidad y auditoría de fallo |
-| DB167-05 | `set_admin(false)` borraba la fila antes de revocar sesiones | Corregido: revoca primero; si falla, el admin permanece y no se audita una revocación falsa |
+| AUTH167-08 | La reautenticación de contraseña para inscribir/desactivar MFA no tenía throttle | Corregido: `DbThrottle` por identidad e IP, auditoría de fallo y test de bloqueo |
+| DB167-05 | `set_admin(false)` no era atómico | Corregido: `DELETE` y revocación de sesiones en una única transacción |
+| AUTH167-09 | El throttle de reautenticación usaba el centinela `unknown` y no contaba la IP | Corregido: la IP real llega hasta `verify_password`; umbral de cuenta e IP |
+| DB167-07 | Vaciar `platform_admins` re-sembraba `NEOID_ADMIN_IDENTITIES` al reiniciar | Corregido: marcador `platform_admin_bootstrap` de siembra única |
 | B3 | La inscripción TOTP desde una sesión solo-contraseña permitía al atacante registrar su factor | **Mitigado para cookie robada**: inscripción y confirmación exigen la contraseña actual. Residual si la contraseña está comprometida |
-| DB167-04 | Carrera entre reset de MFA y `verify_mfa` puede crear una sesión posterior al barrido | **Riesgo residual, preexistente** |
+| DB167-04 | Carrera entre reset de MFA y `verify_mfa` puede crear una sesión posterior al barrido | Corregido: `verify_mfa` mantiene un bloqueo compartido de la identidad hasta crear la sesión; reset/disable usan `FOR UPDATE` |
 | DB167-06 | Rotación de refresh no atómica | **Preexistente, #140** |
-| B5 | `platform_auditor` (`platform.audit.read`) no está cubierto por la definición de admin | **Decisión de producto** |
+| B5 | `platform_auditor` (`platform.audit.read`) no está cubierto por la definición de admin | Corregido: la política incluye roles de plataforma con permisos `platform.*` y exige `roles.organization_id IS NULL` |
 
 ## 4. Cambios principales
 
@@ -149,12 +153,14 @@ la última revisión independiente.
 - `crates/neoid-admin/src/lib.rs`: bootstrap solo con tabla vacía.
 - `crates/neoid-server/src/main.rs`: CLI `admin reset-mfa` con `--reason` y
   `--request-id`; sin precarga de administradores.
-- `crates/neoid-api/src/mfa.rs`: inscripción/confirmación TOTP con contraseña actual;
-  `disable_mfa` revoca sesiones.
-- `crates/neoid-admin/src/lib.rs`: retirar `platform_admin` revoca sesiones; bootstrap
-  solo con tabla vacía.
+- `crates/neoid-api/src/mfa.rs`: inscripción/confirmación TOTP con contraseña actual y
+  throttle por identidad + IP; `disable_mfa` revoca sesiones.
+- `crates/neoid-admin/src/lib.rs`: retirar `platform_admin` borra la fila y revoca
+  sesiones en una transacción; bootstrap con marcador de siembra única.
 - `crates/neoid-authn/src/service.rs`: `platform.*` por rol de plataforma también exige
-  MFA; contexto de break-glass; `disable_mfa` transaccional.
+  MFA; contexto de break-glass; `disable_mfa` transaccional; `verify_mfa` mantiene un
+  bloqueo compartido de la identidad hasta crear la sesión.
+- `migrations/0025_platform_admin_bootstrap.sql`: marcador de siembra única.
 - Tests nuevos/ampliados en `mfa_api`, `oidc_api`, `tenant_switch_api`, `mfa_db`.
 - Documentación: controles, threat model, perfil OIDC, eventos de auditoría, despliegue,
   AGENTS y CHANGELOG.
@@ -165,14 +171,17 @@ la última revisión independiente.
 |---|---|
 | `cargo fmt --all --check` | OK |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | OK |
-| `cargo test --workspace --all-features` | OK (unitarias) |
-| PostgreSQL 17 desechable + `migrate` | OK |
-| **117 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **117 passed, 0 failed** |
-| `neoid-server audit verify` tras la suite | `audit chain ok: 1174 events` |
+| `cargo test --workspace --all-features` | **101 unitarias, 0 failed** |
+| PostgreSQL 17 desechable + `migrate` (incluye `0025`) | OK |
+| **119 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **119 passed, 0 failed** |
+| `neoid-server audit verify` tras la suite | `audit chain ok: 439 events` |
 | `cargo xtask check-arch` | OK |
 | OpenAPI regenerado y comparado | Sin deriva |
 | `node --test "web/test/**/*.test.mjs"` | 15 passed |
 | CLI real `admin reset-mfa ... --reason ... --request-id ...` | OK; metadata completa verificada en `audit_events` |
+| `session_creation_waits_for_the_identity_lock` | OK: `verify_mfa` espera al `FOR UPDATE` de reset/disable |
+| `platform_auditor_roles_require_mfa` | OK: rol `platform_auditor` sin factor recibe 403 |
+| Confirmación TOTP con contraseña incorrecta | 401, sin activar el factor |
 | GitHub Actions de la PR #167 (`architecture`, `backend`, `dependencies`, `database`, `commits`, `web`, GitGuardian) | **pass** |
 
 ## 6. Pruebas no ejecutadas
@@ -181,8 +190,8 @@ la última revisión independiente.
 - `pnpm build` con `VITE_API_MODE=http VITE_BASE=/app/`: `pnpm` no instalado; el frontend
   no se modificó en esta corrección.
 - Playwright/E2E, carga, fuzzing y conformidad OIDC externa.
-- Pruebas de concurrencia reset↔`verify_mfa` y refresh doble; se documentan como
-  residuales.
+- Pruebas de doble refresh concurrente (#140); queda como residual.
+- Pruebas de carga, fuzzing y pentest.
 - El pipeline de GitHub se ejecutó al publicar la corrección en la PR #167 y pasó
   (`architecture`, `backend`, `dependencies`, `database`, `commits`, `web` y
   GitGuardian). No sustituye las pruebas de concurrencia ni el pentest.
@@ -195,44 +204,43 @@ la última revisión independiente.
    cambio de contraseña y revisión de la cuenta.
 2. **Rotación de refresh no atómica (DB167-06 / #140):** dos canjes concurrentes pueden
    emitir dos ramas. Debe corregirse antes de 1.0.
-3. **Reset↔`verify_mfa` (DB167-04):** crear la sesión en la misma transacción que consume
-   el challenge o usar una marca `mfa_reset_at`.
-4. **Revocación de admin y tokens:** al retirar `platform_admin` no se revocan familias ni
-   se añaden `jti`; el usuario pierde la autorización de admin en la siguiente petición,
-   pero conserva tokens como usuario normal. Decidir si la retirada debe cerrar sesiones.
-5. **`platform_auditor`:** la puerta solo mira `platform_admins`; un rol de plataforma con
-   `platform.audit.read` queda fuera. Definir si es “administrador” a efectos de MFA.
-6. **Access tokens offline:** un JWT ya emitido sigue válido hasta 10 min; no hay
-   introspección RFC 7662.
-7. **`auth_time`:** el código sigue usando el instante de emisión, no el de autenticación
+3. **Revocación de admin y tokens:** retirar `platform_admin` revoca las sesiones, pero las
+   familias de refresh se invalidan de forma indirecta y un JWT ya firmado sigue válido
+   hasta su `exp`. No hay introspección RFC 7662.
+4. **Throttle de reautenticación:** 10 fallos bloquean la cuenta 15 minutos; un atacante
+   con la cookie puede provocar un DoS temporal de inscripción/desactivación. La IP
+   también cuenta, pero el umbral por cuenta sigue siendo el control principal.
+5. **Access tokens offline:** un JWT ya emitido sigue válido hasta 10 min.
+6. **`auth_time`:** el código sigue usando el instante de emisión, no el de autenticación
    de la sesión; es deuda OIDC separada.
-8. **Familias de refresh en reset:** la invalidación es indirecta por la sesión revocada;
+7. **Familias de refresh en reset:** la invalidación es indirecta por la sesión revocada;
    no se escribe `refresh_token_families.revoked_at` desde `neoid-authn` para respetar la
    frontera de módulos.
+8. **Auditoría de `set_admin`:** la revocación es atómica, pero el evento se escribe
+   después del commit; si la auditoría falla, la revocación ya está aplicada y el evento
+   puede faltar. La cadena de auditoría sigue siendo la fuente de detección.
+9. **Re-seed del bootstrap:** exige borrar `platform_admin_bootstrap`; está documentado,
+   pero es una operación manual con acceso a BD.
 
 ## 8. Revisión independiente
 
 El revisor adversarial revisó el diff sin ejecutar pruebas propias. Veredicto final:
-**PASS WITH FINDINGS**. Confirmó que una cookie robada ya no inscribe TOTP, que las
-sesiones se revocan al desactivar MFA/retirar admin/reset y que OIDC, switch, guard y
-`platform.*` aplican la política. No encontró un bypass remoto confirmado para operar
-como administrador sin MFA.
+**PASS WITH FINDINGS** sobre `9f78d07`. Confirmó que una cookie robada ya no inscribe
+TOTP, que las sesiones se revocan al desactivar MFA/retirar admin/reset y que OIDC,
+switch, guard y `platform.*` aplican la política. No encontró un bypass remoto confirmado
+para operar como administrador sin MFA. Los hallazgos de esa revisión —carrera
+reset/`verify_mfa`, throttle solo por identidad y `set_admin` no atómico— se corrigieron
+después; esta sección conserva el veredicto histórico y la sección 7 refleja el estado
+final.
 
 Residuales que impiden un PASS limpio:
 
-- Carrera `reset`/`disable` ↔ `verify_mfa`: una sesión `aal=2` puede crearse después del
-  barrido y revive al reinscribir un factor (DB167-04).
 - Contraseña/email comprometidos: el atacante puede inscribir su propio factor; el
   break-glass no rota la contraseña.
-- El throttle de reautenticación es por identidad, no por IP; permite un DoS dirigido de
-  inscripción/desactivación.
-- `set_admin` no es atómico: si el `DELETE` falla tras revocar sesiones, el admin
-  permanece sin evento.
+- El throttle de reautenticación permite un DoS dirigido de inscripción/desactivación.
+- `set_admin` es atómico, pero el evento de auditoría se escribe tras el commit.
 - Rotación de refresh no atómica (#140) y access tokens validados offline hasta `exp`.
-- Si se vacía `platform_admins`, el siguiente arranque re-siembra la variable de
-  entorno; es recuperación documentada, pero un footgun de revocación.
-- Faltan tests de `platform_auditor`, contraseña incorrecta en `confirm`, carrera
-  reset/disable y bootstrap con tabla vacía.
+- El re-seed del bootstrap exige borrar el marcador de siembra única.
 
 ## 9. Conclusión
 
