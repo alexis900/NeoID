@@ -646,3 +646,35 @@ async fn suspended_identities_stop_validating_and_cannot_finish_mfa() {
     ));
     fixture.cleanup().await;
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn losing_the_membership_drops_the_active_tenant() {
+    let fixture = fixture().await;
+    let source = fixture.organization(false).await;
+    fixture.join(source).await;
+    let token = fixture.login().await;
+    let target = fixture.organization(false).await;
+    fixture.join(target).await;
+    let rotated = fixture
+        .auth
+        .switch_organization(&token, target, None)
+        .await
+        .expect("switch");
+
+    sqlx::query("DELETE FROM memberships WHERE organization_id = $1 AND identity_id = $2")
+        .bind(target)
+        .bind(fixture.identity_id)
+        .execute(&fixture.pool)
+        .await
+        .expect("remove membership");
+
+    let context = fixture
+        .auth
+        .session(rotated.expose())
+        .await
+        .expect("the session must stay usable");
+    assert_eq!(context.organization_id, None);
+    assert!(!context.mfa_verification_required);
+    fixture.cleanup().await;
+}

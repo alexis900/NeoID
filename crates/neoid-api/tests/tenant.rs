@@ -45,6 +45,7 @@ async fn probe(scope: TenantScope) -> String {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+#[allow(clippy::too_many_lines)]
 async fn extracts_the_scope_and_denies_foreign_tenants() {
     let pool = pool().await;
     let organizations = OrganizationService::new(pool.clone());

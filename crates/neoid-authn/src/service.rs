@@ -8,8 +8,8 @@ use neoid_identity::email::EmailAddress;
 use neoid_identity::mailer::{DiscardingMailer, Mailer, MailerError};
 use neoid_identity::token::{self, PlainToken};
 use neoid_organizations::{
-    EffectivePolicy, MembershipError, MembershipService, OrganizationError, OrganizationService,
-    OrganizationStatus,
+    EffectivePolicy, MembershipError, MembershipService, MembershipStatus, OrganizationError,
+    OrganizationService, OrganizationStatus,
 };
 use sqlx::{PgPool, Row as _};
 use uuid::Uuid;
@@ -884,13 +884,23 @@ impl AuthnService {
     pub async fn session(&self, token: &str) -> Result<crate::session::SessionContext, AuthnError> {
         let mut context = self.sessions.validate(token).await?;
         if let Some(organization_id) = context.organization_id {
-            match self
-                .tenant_mfa_requirement(context.identity_id, context.aal, organization_id)
-                .await?
-            {
-                MfaRequirement::None => {}
-                MfaRequirement::Enrollment => context.mfa_enrollment_required = true,
-                MfaRequirement::Verification => context.mfa_verification_required = true,
+            let membership = self
+                .membership
+                .membership_status(organization_id, context.identity_id)
+                .await?;
+            if membership == Some(MembershipStatus::Active) {
+                match self
+                    .tenant_mfa_requirement(context.identity_id, context.aal, organization_id)
+                    .await?
+                {
+                    MfaRequirement::None => {}
+                    MfaRequirement::Enrollment => context.mfa_enrollment_required = true,
+                    MfaRequirement::Verification => context.mfa_verification_required = true,
+                }
+            } else {
+                // The membership disappeared while the session was alive. Drop
+                // the stale tenant instead of locking the session to it.
+                context.organization_id = None;
             }
         }
         Ok(context)
