@@ -875,6 +875,64 @@ impl AuthnService {
         Ok(codes)
     }
 
+    /// Confirms enrollment, upgrades the session and rotates its token.
+    pub async fn confirm_mfa_enrollment_for_token(
+        &self,
+        identity_id: Uuid,
+        factor_id: Uuid,
+        code: &str,
+        token: &str,
+    ) -> Result<(Vec<String>, SessionToken), AuthnError> {
+        let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
+        let presented = token::hash(token);
+        let next = SessionToken::generate()?;
+        let next_hash = token::hash(next.expose());
+        let mut transaction = self.pool.begin().await?;
+        let codes = mfa
+            .confirm_enrollment_in(&mut transaction, identity_id, factor_id, code)
+            .await?;
+        let updated = sqlx::query(
+            "UPDATE sessions
+                SET mfa_enrollment_required = false,
+                    aal = GREATEST(aal, 2),
+                    step_up_at = now(),
+                    last_authenticated_at = now(),
+                    token_hash = $3,
+                    amr = CASE WHEN 'totp' = ANY(amr)
+                               THEN amr ELSE array_append(amr, 'totp') END
+              WHERE identity_id = $1 AND token_hash = $2 AND revoked_at IS NULL",
+        )
+        .bind(identity_id)
+        .bind(presented.as_slice())
+        .bind(next_hash.as_slice())
+        .execute(&mut *transaction)
+        .await?;
+        if updated.rows_affected() != 1 {
+            return Err(AuthnError::NotFound);
+        }
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(identity_id),
+                None,
+                "auth.mfa.enrolled",
+                Some("totp"),
+                None,
+                &serde_json::json!({}),
+            )
+            .await?;
+        transaction.commit().await?;
+        self.send_security_notice(
+            identity_id,
+            "Segundo factor activado en NeoID",
+            "Se ha activado la verificación en dos pasos. Guarda los códigos de recuperación \
+             en un lugar seguro.\n\nSi no has sido tú, desactívalo y cambia tu contraseña.\n"
+                .to_owned(),
+        )
+        .await;
+        Ok((codes, next))
+    }
+
     /// Confirms enrollment and upgrades only the session that completed it.
     pub async fn confirm_mfa_enrollment_for_session(
         &self,

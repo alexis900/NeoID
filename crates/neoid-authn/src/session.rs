@@ -52,7 +52,7 @@ impl SessionLimits {
 pub struct SessionToken(String);
 
 impl SessionToken {
-    fn generate() -> Result<Self, token::TokenError> {
+    pub(crate) fn generate() -> Result<Self, token::TokenError> {
         PlainToken::generate().map(|plain| Self(plain.expose().to_owned()))
     }
 

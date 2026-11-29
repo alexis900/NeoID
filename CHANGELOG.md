@@ -36,6 +36,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Fixed
 
+- La confirmación de inscripción MFA rota el token de sesión: el token anterior deja de servir y el nuevo queda `aal=2`. El rehash de login ocurre bajo el bloqueo de identidad, por lo que no revive una contraseña cambiada en paralelo.
 - La suspensión, baja o movimiento de un owner comprueba y muta bajo el lock de la organización, contando owners con identidad activa; dos operaciones concurrentes no pueden dejar cero owners.
 - La creación de aplicaciones rechaza slugs reservados (`platform`, `org`, `neoid`, `openid`, `profile`, `email`, `offline_access`) y claves de permiso preexistentes, y no concede al `owner` claves de otro namespace.
 - El canje de código, el refresh y UserInfo exigen que la sesión no haya superado `idle_expires_at`; el refresh no desliza el idle. Una sesión inactiva deja de emitir tokens aunque su refresh siga vigente.

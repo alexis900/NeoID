@@ -196,6 +196,48 @@ async fn enrollment_forces_second_factor_and_totp_is_single_use() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn enrollment_rotates_the_session_token() {
+    let fixture = fixture().await;
+    let login = fixture
+        .auth
+        .login(&fixture.email, PASSWORD, None)
+        .await
+        .expect("login");
+    let Login::Session { token, .. } = login else {
+        panic!("expected a password session");
+    };
+    let enrollment = fixture
+        .auth
+        .start_mfa_enrollment(fixture.identity_id, "mfa@example.com")
+        .await
+        .expect("enroll");
+    let (codes, next) = fixture
+        .auth
+        .confirm_mfa_enrollment_for_token(
+            fixture.identity_id,
+            enrollment.factor_id,
+            &code_for(&enrollment.secret, 0),
+            token.expose(),
+        )
+        .await
+        .expect("confirm");
+    assert_eq!(codes.len(), 10);
+    fixture
+        .auth
+        .session(token.expose())
+        .await
+        .expect_err("old token must be invalid");
+    let session = fixture
+        .auth
+        .session(next.expose())
+        .await
+        .expect("rotated token");
+    assert_eq!(session.aal, 2);
+    assert!(session.amr.iter().any(|method| method == "totp"));
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn recovery_codes_are_single_use() {
     let fixture = fixture().await;
     let (_, _, codes) = enroll(&fixture).await;
