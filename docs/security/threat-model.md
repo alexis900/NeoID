@@ -109,9 +109,9 @@ PostgreSQL  ── red privada, sin exposición pública
   reset/desactivación de MFA serializan por identidad. Un login que ya verificó
   la contraseña anterior no puede crear una sesión después del barrido de
   `change_password`; una ráfaga de reautenticación no supera el throttle.
-- La auditoría de emisión de tokens/código y consentimiento falla cerrada. Las
-  denegaciones y revocaciones registran el error sin deshacer la protección ya
-  aplicada.
+- La auditoría de emisión de tokens/código, consentimiento, login/MFA y cambios de
+  contraseña/estado falla cerrada. Las denegaciones y revocaciones registran el
+  error sin deshacer la protección ya aplicada.
 - La rotación de refresh usa un `UPDATE` condicional: dos refresh concurrentes
   solo rotan una vez; un reintento dentro de 2 s se rechaza sin cerrar la sesión
   y una reutilización posterior revoca la familia. Un fallo al emitir el token

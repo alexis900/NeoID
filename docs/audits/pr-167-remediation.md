@@ -138,11 +138,15 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | AUTH167-09 | El throttle de reautenticación usaba el centinela `unknown` y no contaba la IP | Corregido: la IP real llega hasta `verify_password`; umbral de cuenta e IP |
 | DB167-07 | Vaciar `platform_admins` re-sembraba `NEOID_ADMIN_IDENTITIES` al reiniciar | Corregido: marcador `platform_admin_bootstrap` de siembra única |
 | NEOID-025 | Check, verificación y contabilización del throttle de reautenticación eran pasos separados | Corregido: la identidad se bloquea con `FOR UPDATE` y check/verify/record usan la misma transacción; test de ráfaga concurrente |
-| NEOID-025b | El login conservaba la misma carrera de throttle | Corregido: advisory lock por cuenta y check/verify/record en la misma transacción; test de ráfaga de login |
+| NEOID-025b | El login conservaba la misma carrera de throttle | Corregido: advisory lock por cuenta e IP y check/verify/record en la misma transacción; test de ráfaga de login |
+| NEOID-025c | El throttle de MFA login y step-up tenía la misma carrera | Corregido: advisory lock por identidad e IP, check/verify/record en la transacción del challenge/factor |
+| NEOID-025d | El contador por IP no se serializaba entre cuentas | Corregido: advisory lock por IP en login, reauth y MFA; orden cuenta → IP → identidad |
 | NEOID-026 | Eventos de auditoría críticos se descartaban con `.ok()` | Corregido: emisión de tokens/código y consentimiento fallan cerrados; denegaciones/revocaciones registran el error; `set_status` y `remove` auditan y revocan en transacción |
 | NEOID-026b | `ServerError::Audit` se mapeaba a 422 con detalle interno | Corregido: 500 genérico en `oauth_api_error` |
 | NEOID-026c | `set_status`/`remove` perdían la atribución del usuario objetivo | Corregido: `resource=identity_id` y metadata de estado |
 | NEOID-026d | Auditoría de desactivar MFA, cambiar contraseña y reset seguía post-commit | Corregido: eventos dentro de la transacción; un fallo revierte la operación |
+| NEOID-026e | Auditoría de éxito de login/MFA seguía post-commit | Corregido: `auth.login.succeeded`, `session.created` y `auth.mfa.verified` dentro de la transacción |
+| NEOID-026f | `confirm_password_reset` pedía otra conexión al pool bajo lock | Corregido: la política se resuelve antes de abrir la transacción |
 | NEOID-027 | `.trim()` alteraba contraseñas en inscripción/confirmación MFA | Corregido: se usa el valor exacto; solo se rechaza la cadena vacía; tests con espacios iniciales/finales y solo espacios |
 | NEOID-028 | El informe no coincidía con el HEAD real | Actualizado al HEAD final, con cifras y evidencias de esta ronda |
 | B3 | La inscripción TOTP desde una sesión solo-contraseña permitía al atacante registrar su factor | **Mitigado para cookie robada**: inscripción y confirmación exigen la contraseña actual. Residual si la contraseña está comprometida |
@@ -179,11 +183,13 @@ compartido en NAT y break-glass sin rotación de contraseña.
   plataforma, revoca sesiones y audita en una transacción; bootstrap con lock de asesoría
   y marcador de siembra única.
 - `crates/neoid-authn/src/service.rs`: `platform.*` por rol de plataforma también exige
-  MFA; contexto de break-glass; login con advisory lock de cuenta, `disable_mfa`,
-  `change_password`, `verify_password`, `confirm_password_reset` y `verify_mfa`
-  transaccionales con bloqueo de identidad; throttle de reautenticación atómico por
-  identidad, dirección y contador global; una sola conexión en `verify_mfa`; auditoría de
+  MFA; contexto de break-glass; login, `disable_mfa`, `change_password`,
+  `verify_password`, `confirm_password_reset` y `verify_mfa` transaccionales con bloqueo
+  de identidad; advisory locks de cuenta e IP; throttle atómico por identidad, dirección y
+  contador global; una sola conexión en `verify_mfa`; auditoría de éxito y de
   MFA/contraseña/reset dentro de la transacción.
+- `crates/neoid-authn/src/mfa.rs`: throttle de MFA login y step-up con advisory locks y
+  contabilización en la transacción del challenge/factor.
 - `crates/neoid-authn/src/throttle.rs`: operaciones `check_in`, `record_failure_in` y
   `record_success_in` para ejecutar el limitador en la transacción del llamador.
 - `crates/neoid-api/src/mfa.rs`: contraseñas sin `trim()`; solo se rechaza la cadena vacía.
@@ -264,12 +270,15 @@ compartido en NAT y break-glass sin rotación de contraseña.
    comando de contraseña es una decisión de producto separada.
 6. **Re-seed del bootstrap:** exige borrar `platform_admin_bootstrap`; está documentado y
    protegido por lock, pero es una operación manual con acceso a BD.
-7. **Orden de locks con auditoría:** `set_status`/`remove`/`set_admin` bloquean la
+7. **Auditoría de fallos best-effort:** los eventos de denegación se registran después de
+   la decisión y solo se loguea un fallo de auditoría; no revierten la denegación. Los
+   eventos de éxito críticos sí son transaccionales.
+8. **Orden de locks con auditoría:** `set_status`/`remove`/`set_admin` bloquean la
    identidad objetivo y después la cadena de auditoría toma el advisory de la cadena y la
    FK del actor. Dos administradores que se degradan mutuamente pueden provocar un
    deadlock detectado por PostgreSQL (500 en una de las dos operaciones); no hay reintento
    automático. Es un límite estructural conocido.
-8. **Ocupación del pool:** el bloqueo de identidad se mantiene durante Argon2. Con el pool
+9. **Ocupación del pool:** el bloqueo de identidad se mantiene durante Argon2. Con el pool
    por defecto, una ráfaga contra una identidad puede ocupar conexiones hasta que el
    throttle bloquea; está acotado por el umbral y no permite saltarse la autenticación.
 

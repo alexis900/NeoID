@@ -199,6 +199,30 @@ impl DbThrottle {
         Ok(remaining)
     }
 
+    /// Serializes attempts for an account inside the caller's transaction.
+    pub async fn lock_account_in(
+        &self,
+        connection: &mut PgConnection,
+        account: &str,
+    ) -> sqlx::Result<()> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)")
+            .bind(self.key("lock-a", account))
+            .execute(&mut *connection)
+            .await?;
+        Ok(())
+    }
+
+    /// Serializes attempts from an address inside the caller's transaction.
+    pub async fn lock_ip_in(&self, connection: &mut PgConnection, ip: &str) -> sqlx::Result<()> {
+        if ip != "unknown" {
+            sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)")
+                .bind(self.key("lock-i", ip))
+                .execute(&mut *connection)
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Rejects the attempt using a caller-owned connection.
     pub async fn check_in(
         &self,

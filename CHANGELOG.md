@@ -58,7 +58,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - `auth_time` de códigos y tokens usa `COALESCE(step_up_at, created_at)` de la sesión, no la hora de emisión, y se recalcula en el canje y el refresh.
 - Cambiar la contraseña bloquea la identidad, verifica el hash bajo el bloqueo, invalida los challenges MFA pendientes y revoca las sesiones en la misma transacción; los intentos se limitan por identidad e IP.
 - La retirada de `platform_admin` borra la fila, retira los roles de plataforma y revoca las sesiones; la auditoría se escribe en la misma transacción.
-- Los eventos de auditoría críticos de OIDC fallan cerrados; las denegaciones y revocaciones registran el fallo con `tracing::error!`. El cambio de estado y la baja de usuario revocan sesiones y auditan en la misma transacción.
+- Los eventos de auditoría críticos de OIDC fallan cerrados; las denegaciones y revocaciones registran el fallo con `tracing::error!`. Login/MFA, cambio de contraseña, reset, cambio de estado y baja de usuario revocan y auditan en la misma transacción.
 - El bootstrap de administradores usa un lock de asesoría y siembra la tabla y el marcador en una única transacción.
 - El reset administrativo de MFA, la revocación de sesiones y el evento de auditoría se confirman en una sola transacción; un usuario inexistente devuelve 404 y el auto-reset 409.
 - Los eventos de auditoría conservan las referencias históricas al borrar identidades u organizaciones; la cadena sigue verificable.

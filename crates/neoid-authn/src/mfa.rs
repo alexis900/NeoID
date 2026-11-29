@@ -482,16 +482,34 @@ impl MfaService {
             .ok_or(MfaError::InvalidCode)
     }
 
-    /// Rejects a login challenge while the account or address is locked.
-    pub(crate) async fn check_login_throttle(
+    /// Serializes a login challenge attempt for the identity and address.
+    pub(crate) async fn lock_login_throttle_in(
         &self,
+        transaction: &mut PgConnection,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<(), MfaError> {
+        let account = format!("login-mfa:{identity_id}");
+        self.mfa_login_throttle
+            .lock_account_in(transaction, &account)
+            .await?;
+        self.mfa_login_throttle
+            .lock_ip_in(transaction, ip.unwrap_or("unknown"))
+            .await?;
+        Ok(())
+    }
+
+    /// Rejects a login challenge while the account or address is locked.
+    pub(crate) async fn check_login_throttle_in(
+        &self,
+        transaction: &mut PgConnection,
         identity_id: Uuid,
         ip: Option<&str>,
     ) -> Result<(), MfaError> {
         let account = format!("login-mfa:{identity_id}");
         match self
             .mfa_login_throttle
-            .check(&account, ip.unwrap_or("unknown"))
+            .check_in(transaction, &account, ip.unwrap_or("unknown"))
             .await?
         {
             Some(retry_after) => Err(MfaError::Locked(retry_after)),
@@ -500,21 +518,28 @@ impl MfaService {
     }
 
     /// Clears the account failures after a successful login.
-    pub(crate) async fn record_login_success(&self, identity_id: Uuid) -> Result<(), MfaError> {
+    pub(crate) async fn record_login_success_in(
+        &self,
+        transaction: &mut PgConnection,
+        identity_id: Uuid,
+    ) -> Result<(), MfaError> {
         let account = format!("login-mfa:{identity_id}");
-        self.mfa_login_throttle.record_success(&account).await?;
+        self.mfa_login_throttle
+            .record_success_in(transaction, &account)
+            .await?;
         Ok(())
     }
 
     /// Records a failed login challenge.
-    pub(crate) async fn record_login_failure(
+    pub(crate) async fn record_login_failure_in(
         &self,
+        transaction: &mut PgConnection,
         identity_id: Uuid,
         ip: Option<&str>,
     ) -> Result<(), MfaError> {
         let account = format!("login-mfa:{identity_id}");
         self.mfa_login_throttle
-            .record_failure(&account, ip.unwrap_or("unknown"))
+            .record_failure_in(transaction, &account, ip.unwrap_or("unknown"))
             .await?;
         Ok(())
     }
@@ -528,15 +553,19 @@ impl MfaService {
         ip: Option<&str>,
     ) -> Result<Verified, MfaError> {
         let identity_id = self.challenge_identity(challenge).await?;
-        self.check_login_throttle(identity_id, ip).await?;
         let mut transaction = self.pool.begin().await?;
+        self.lock_login_throttle_in(&mut transaction, identity_id, ip)
+            .await?;
+        self.check_login_throttle_in(&mut transaction, identity_id, ip)
+            .await?;
         match self
             .consume_challenge_in(&mut transaction, challenge, code, now)
             .await
         {
             Ok(verified) => {
+                self.record_login_success_in(&mut transaction, identity_id)
+                    .await?;
                 transaction.commit().await?;
-                self.record_login_success(identity_id).await?;
                 Ok(verified)
             }
             Err(error @ MfaError::Crypto(_)) => {
@@ -546,8 +575,9 @@ impl MfaService {
                 Err(error)
             }
             Err(error) => {
+                self.record_login_failure_in(&mut transaction, identity_id, ip)
+                    .await?;
                 transaction.commit().await?;
-                self.record_login_failure(identity_id, ip).await?;
                 Err(error)
             }
         }
@@ -622,18 +652,29 @@ impl MfaService {
     ) -> Result<&'static str, MfaError> {
         let account = identity_id.to_string();
         let ip_key = ip.unwrap_or("unknown");
-        if let Some(retry_after) = self.throttle.check(&account, ip_key).await? {
-            return Err(MfaError::Locked(retry_after));
-        }
         let now = unix_now();
         let mut transaction = self.pool.begin().await?;
+        self.throttle
+            .lock_account_in(&mut transaction, &account)
+            .await?;
+        self.throttle.lock_ip_in(&mut transaction, ip_key).await?;
+        if let Some(retry_after) = self
+            .throttle
+            .check_in(&mut transaction, &account, ip_key)
+            .await?
+        {
+            transaction.rollback().await?;
+            return Err(MfaError::Locked(retry_after));
+        }
         let result = self
             .verify_identity_code_in(&mut transaction, identity_id, code, now)
             .await;
         match result {
             Ok(method) => {
+                self.throttle
+                    .record_success_in(&mut transaction, &account)
+                    .await?;
                 transaction.commit().await?;
-                self.throttle.record_success(&account).await?;
                 Ok(method)
             }
             Err(error @ MfaError::Crypto(_)) => {
@@ -641,8 +682,10 @@ impl MfaService {
                 Err(error)
             }
             Err(error) => {
-                transaction.rollback().await?;
-                self.throttle.record_failure(&account, ip_key).await?;
+                self.throttle
+                    .record_failure_in(&mut transaction, &account, ip_key)
+                    .await?;
+                transaction.commit().await?;
                 Err(error)
             }
         }
