@@ -12,7 +12,7 @@ use neoid_organizations::{
     EffectivePolicy, MembershipError, MembershipService, MembershipStatus, OrganizationError,
     OrganizationService, OrganizationStatus,
 };
-use sqlx::{PgPool, Row as _};
+use sqlx::{PgConnection, PgPool, Row as _};
 use uuid::Uuid;
 
 use crate::mfa::{Enrollment, MfaError, MfaService, MfaStatus};
@@ -283,15 +283,24 @@ impl AuthnService {
         format!("reauth-global:{identity_id}")
     }
 
-    async fn check_reauth_throttle(
+    async fn password_policy(&self, identity_id: Uuid) -> Result<PasswordPolicy, AuthnError> {
+        Ok(PasswordPolicy::new(
+            self.effective_policy(identity_id)
+                .await?
+                .password_min_length,
+        ))
+    }
+
+    async fn check_reauth_throttle_in(
         &self,
+        transaction: &mut PgConnection,
         identity_id: Uuid,
         ip: Option<&str>,
     ) -> Result<(), AuthnError> {
         let account = Self::reauth_account(identity_id, ip);
         if let Some(retry_after) = self
             .reauth_throttle
-            .check(&account, ip.unwrap_or("unknown"))
+            .check_in(transaction, &account, ip.unwrap_or("unknown"))
             .await?
         {
             return Err(AuthnError::Locked(retry_after));
@@ -299,7 +308,7 @@ impl AuthnService {
         let global = Self::reauth_global_account(identity_id);
         if let Some(retry_after) = self
             .reauth_global_throttle
-            .check(&global, "unknown")
+            .check_in(transaction, &global, "unknown")
             .await?
         {
             return Err(AuthnError::Locked(retry_after));
@@ -307,42 +316,42 @@ impl AuthnService {
         Ok(())
     }
 
-    async fn record_reauth_failure(
+    async fn record_reauth_failure_in(
         &self,
+        transaction: &mut PgConnection,
         identity_id: Uuid,
         ip: Option<&str>,
     ) -> Result<(), AuthnError> {
         let account = Self::reauth_account(identity_id, ip);
         self.reauth_throttle
-            .record_failure(&account, ip.unwrap_or("unknown"))
+            .record_failure_in(transaction, &account, ip.unwrap_or("unknown"))
             .await?;
         // A global counter stops distributed guessing across addresses. Its
         // threshold is higher so an attacker cannot cheaply lock the victim.
         self.reauth_global_throttle
-            .record_failure(&Self::reauth_global_account(identity_id), "unknown")
+            .record_failure_in(
+                transaction,
+                &Self::reauth_global_account(identity_id),
+                "unknown",
+            )
             .await?;
         Ok(())
     }
 
-    async fn record_reauth_success(
+    async fn record_reauth_success_in(
         &self,
+        transaction: &mut PgConnection,
         identity_id: Uuid,
         ip: Option<&str>,
     ) -> Result<(), AuthnError> {
         let account = Self::reauth_account(identity_id, ip);
-        self.reauth_throttle.record_success(&account).await?;
+        self.reauth_throttle
+            .record_success_in(transaction, &account)
+            .await?;
         self.reauth_global_throttle
-            .record_success(&Self::reauth_global_account(identity_id))
+            .record_success_in(transaction, &Self::reauth_global_account(identity_id))
             .await?;
         Ok(())
-    }
-
-    async fn password_policy(&self, identity_id: Uuid) -> Result<PasswordPolicy, AuthnError> {
-        Ok(PasswordPolicy::new(
-            self.effective_policy(identity_id)
-                .await?
-                .password_min_length,
-        ))
     }
 
     async fn audit_allowed(
@@ -813,31 +822,47 @@ impl AuthnService {
         password: &str,
         ip: Option<&str>,
     ) -> Result<(), AuthnError> {
-        self.check_reauth_throttle(identity_id, ip).await?;
+        // Serialize check, verification and accounting on the identity row.
+        // A concurrent burst can therefore never pass the threshold before
+        // another request records its failure.
+        let mut transaction = self.pool.begin().await?;
+        let locked: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+                .bind(identity_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        if locked.is_none() {
+            transaction.rollback().await?;
+            return Err(AuthnError::InvalidCredentials);
+        }
+        self.check_reauth_throttle_in(&mut transaction, identity_id, ip)
+            .await?;
         let stored: Option<String> = sqlx::query_scalar(
             "SELECT password_hash FROM password_credentials WHERE identity_id = $1",
         )
         .bind(identity_id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *transaction)
         .await?;
-        let Some(stored) = stored else {
-            self.record_reauth_failure(identity_id, ip).await?;
-            return Err(AuthnError::InvalidCredentials);
-        };
-        if password::verify(&stored, password) {
-            self.record_reauth_success(identity_id, ip).await?;
-            Ok(())
-        } else {
-            self.record_reauth_failure(identity_id, ip).await?;
-            self.audit_denied(
-                Some(identity_id),
-                "auth.password.reauth.failed",
-                Some("mfa"),
-                None,
-            )
-            .await;
-            Err(AuthnError::InvalidCredentials)
+        let valid = stored
+            .as_deref()
+            .is_some_and(|hash| password::verify(hash, password));
+        if valid {
+            self.record_reauth_success_in(&mut transaction, identity_id, ip)
+                .await?;
+            transaction.commit().await?;
+            return Ok(());
         }
+        self.record_reauth_failure_in(&mut transaction, identity_id, ip)
+            .await?;
+        transaction.commit().await?;
+        self.audit_denied(
+            Some(identity_id),
+            "auth.password.reauth.failed",
+            Some("mfa"),
+            None,
+        )
+        .await;
+        Err(AuthnError::InvalidCredentials)
     }
 
     /// Disables MFA after checking the password and a recent step-up.
@@ -956,7 +981,6 @@ impl AuthnService {
         new_password: &str,
         ip: Option<&str>,
     ) -> Result<(), AuthnError> {
-        self.check_reauth_throttle(identity_id, ip).await?;
         let policy = self.password_policy(identity_id).await?;
         let mut transaction = self.pool.begin().await?;
         let locked: Option<Uuid> =
@@ -967,6 +991,8 @@ impl AuthnService {
         if locked.is_none() {
             return Err(AuthnError::InvalidCredentials);
         }
+        self.check_reauth_throttle_in(&mut transaction, identity_id, ip)
+            .await?;
         // Read and verify the current hash under the identity lock: two
         // concurrent changes with the same old password must not both win.
         let row = sqlx::query(
@@ -986,8 +1012,9 @@ impl AuthnService {
         let display_name: String = row.try_get("display_name")?;
         let email: String = row.try_get("email")?;
         if !password::verify(&stored, current_password) {
-            transaction.rollback().await?;
-            self.record_reauth_failure(identity_id, ip).await?;
+            self.record_reauth_failure_in(&mut transaction, identity_id, ip)
+                .await?;
+            transaction.commit().await?;
             self.audit_denied(
                 Some(identity_id),
                 "auth.password.reauth.failed",
@@ -1021,8 +1048,9 @@ impl AuthnService {
         self.sessions
             .revoke_all_in(&mut transaction, identity_id, "password changed")
             .await?;
+        self.record_reauth_success_in(&mut transaction, identity_id, ip)
+            .await?;
         transaction.commit().await?;
-        self.record_reauth_success(identity_id, ip).await?;
         self.audit_allowed(identity_id, "auth.password.changed", None, None)
             .await;
         self.audit_allowed(identity_id, "session.revoked", Some("all"), None)

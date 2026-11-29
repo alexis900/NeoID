@@ -3,7 +3,7 @@
 - **Fecha:** 2026-11-29
 - **PR corregida:** #167 (`fix/admin-mfa-required`)
 - **Rama de corrección:** `fix/pr-167-mfa-policy` (stacked sobre `fix/admin-mfa-required`)
-- **HEAD revisado:** `006b358`
+- **HEAD revisado:** pendiente de commit final
 - **Base:** `f5c820c` (`main`)
 - **Estado:** correcciones implementadas y verificadas; sin fusionar.
 
@@ -137,6 +137,10 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | DB167-05 | `set_admin(false)` no era atómico | Corregido: `DELETE` y revocación de sesiones en una única transacción |
 | AUTH167-09 | El throttle de reautenticación usaba el centinela `unknown` y no contaba la IP | Corregido: la IP real llega hasta `verify_password`; umbral de cuenta e IP |
 | DB167-07 | Vaciar `platform_admins` re-sembraba `NEOID_ADMIN_IDENTITIES` al reiniciar | Corregido: marcador `platform_admin_bootstrap` de siembra única |
+| NEOID-025 | Check, verificación y contabilización del throttle de reautenticación eran pasos separados | Corregido: la identidad se bloquea con `FOR UPDATE` y check/verify/record usan la misma transacción; test de ráfaga concurrente |
+| NEOID-026 | Eventos de auditoría críticos se descartaban con `.ok()` | Corregido: emisión de tokens/código y consentimiento fallan cerrados; denegaciones/revocaciones registran el error; `set_status` y `remove` auditan y revocan en transacción |
+| NEOID-027 | `.trim()` alteraba contraseñas en inscripción/confirmación MFA | Corregido: se usa el valor exacto; solo se rechaza la cadena vacía; tests con espacios iniciales/finales y solo espacios |
+| NEOID-028 | El informe no coincidía con el HEAD real | Actualizado al HEAD final, con cifras y evidencias de esta ronda |
 | B3 | La inscripción TOTP desde una sesión solo-contraseña permitía al atacante registrar su factor | **Mitigado para cookie robada**: inscripción y confirmación exigen la contraseña actual. Residual si la contraseña está comprometida |
 | DB167-04 | Carrera entre reset de MFA y `verify_mfa` puede crear una sesión posterior al barrido | Corregido: `verify_mfa` mantiene un bloqueo compartido de la identidad y usa una sola conexión hasta insertar la sesión; reset/disable usan `FOR UPDATE` |
 | DB167-08 | `verify_mfa` retenía una conexión y pedía otras, con riesgo de agotar el pool | Corregido: lock, consumo del challenge, comprobación de estado e inserción de sesión comparten una transacción |
@@ -171,9 +175,15 @@ compartido en NAT y break-glass sin rotación de contraseña.
   plataforma, revoca sesiones y audita en una transacción; bootstrap con lock de asesoría
   y marcador de siembra única.
 - `crates/neoid-authn/src/service.rs`: `platform.*` por rol de plataforma también exige
-  MFA; contexto de break-glass; login, `disable_mfa`, `change_password` y `verify_mfa`
-  transaccionales con bloqueo de identidad; throttle de reautenticación por identidad e
-  IP; una sola conexión en `verify_mfa`.
+  MFA; contexto de break-glass; login, `disable_mfa`, `change_password`, `verify_password`
+  y `verify_mfa` transaccionales con bloqueo de identidad; throttle de reautenticación
+  atómico por identidad, dirección y contador global; una sola conexión en `verify_mfa`.
+- `crates/neoid-authn/src/throttle.rs`: operaciones `check_in`, `record_failure_in` y
+  `record_success_in` para ejecutar el limitador en la transacción del llamador.
+- `crates/neoid-api/src/mfa.rs`: contraseñas sin `trim()`; solo se rechaza la cadena vacía.
+- `crates/neoid-oidc/src/server/{token,authorize,revoke}.rs`: eventos críticos fallan
+  cerrados; denegaciones y revocaciones registran el error sin silenciarlo. El canje
+  revoca solo la familia que estaba creando.
 - `migrations/0025_platform_admin_bootstrap.sql`: marcador de siembra única.
 - Tests nuevos/ampliados en `mfa_api`, `oidc_api`, `tenant_switch_api`, `mfa_db`.
 - Documentación: controles, threat model, perfil OIDC, eventos de auditoría, despliegue,
@@ -187,8 +197,8 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | OK |
 | `cargo test --workspace --all-features` | **101 unitarias, 0 failed** |
 | PostgreSQL 17 desechable + `migrate` (incluye `0025` y `0026`) | OK |
-| **128 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **128 passed, 0 failed** |
-| `neoid-server audit verify` tras la suite | `audit chain ok: 595 events` |
+| **132 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **132 passed, 0 failed** |
+| `neoid-server audit verify` tras la suite | `audit chain ok: 619 events` |
 | `cargo xtask check-arch` | OK |
 | OpenAPI regenerado y comparado | Sin deriva |
 | `node --test "web/test/**/*.test.mjs"` | 15 passed |
@@ -203,6 +213,9 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | `revoking_platform_admin_revokes_existing_sessions` | OK: roles de plataforma y auditoría en la transacción |
 | `reauthentication_throttle_is_per_address` / `password_change_attempts_are_throttled` | OK: el bloqueo no cruza direcciones |
 | `distributed_reauthentication_is_globally_throttled` | OK: 100 fallos desde IPs distintas bloquean la cuenta |
+| `concurrent_reauth_burst_cannot_exceed_the_threshold` | OK: 20 intentos concurrentes → 10 verificados y 10 rechazados |
+| `mfa_reauthentication_does_not_trim_passwords` / `spaces_only_passwords_are_not_treated_as_empty` | OK: espacios iniciales/finales y solo espacios se respetan |
+| `token_issuance_fails_closed_when_the_audit_fails` | OK: fallo de auditoría → 500, familia del canje revocada y otras familias intactas |
 | `platform_auditor_roles_require_mfa` | OK: rol `platform_auditor` sin factor recibe 403 |
 | Confirmación TOTP con contraseña incorrecta | 401, sin activar el factor |
 | GitHub Actions de la PR #167 (`architecture`, `backend`, `dependencies`, `database`, `commits`, `web`, GitGuardian) | **pass** |

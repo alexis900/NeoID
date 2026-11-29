@@ -4,6 +4,12 @@ use super::*;
 use neoid_authn::{AdminMfaRequirement, admin_mfa_requirement};
 use neoid_identity::token::{self as identity_token, PlainToken};
 
+#[derive(Clone, Copy)]
+enum FamilyClaim {
+    New(Uuid),
+    Rotate { family_id: Uuid, previous_id: Uuid },
+}
+
 impl OidcService {
     /// Exchanges a code or refresh token.
     pub async fn exchange(&self, request: &TokenRequest) -> Result<TokenResponse, ServerError> {
@@ -123,6 +129,7 @@ impl OidcService {
         let Some((session_aal, session_amr, session_auth_time)) = session else {
             return Err(ServerError::InvalidGrant);
         };
+        let pending_family = Uuid::now_v7();
         let result = self
             .issue_tokens(
                 client,
@@ -134,7 +141,7 @@ impl OidcService {
                 session_amr,
                 session_aal,
                 Some(session_id),
-                None,
+                Some(FamilyClaim::New(pending_family)),
                 true,
             )
             .await;
@@ -147,8 +154,9 @@ impl OidcService {
             sqlx::query(
                 "UPDATE refresh_token_families
                     SET revoked_at = now(), revoke_reason = 'code exchange failure'
-                  WHERE session_id = $1 AND revoked_at IS NULL",
+                  WHERE id = $1 AND session_id = $2 AND revoked_at IS NULL",
             )
+            .bind(pending_family)
             .bind(session_id)
             .execute(&self.pool)
             .await?;
@@ -315,7 +323,10 @@ impl OidcService {
                 session_amr,
                 session_aal,
                 session_id,
-                Some((family_id, token_id)),
+                Some(FamilyClaim::Rotate {
+                    family_id,
+                    previous_id: token_id,
+                }),
                 true,
             )
             .await;
@@ -382,7 +393,8 @@ impl OidcService {
             .execute(&self.pool)
             .await?;
         }
-        self.audit
+        if let Err(error) = self
+            .audit
             .record_denied(
                 Some(identity_id),
                 Some(organization_id),
@@ -391,7 +403,9 @@ impl OidcService {
                 None,
             )
             .await
-            .ok();
+        {
+            tracing::error!(%error, "cannot audit refresh token reuse");
+        }
         Ok(())
     }
 
@@ -408,7 +422,7 @@ impl OidcService {
         amr: Vec<String>,
         aal: i16,
         session_id: Option<Uuid>,
-        family: Option<(Uuid, Uuid)>,
+        family: Option<FamilyClaim>,
         refresh: bool,
     ) -> Result<TokenResponse, ServerError> {
         let _ = self.refresh_keys(false).await;
@@ -508,27 +522,50 @@ impl OidcService {
             None
         };
         let refresh_token = if refresh && scopes.iter().any(|scope| scope == "offline_access") {
-            let (family_id, previous_id) = if let Some((family_id, previous_id)) = family {
-                (family_id, Some(previous_id))
-            } else {
-                let family_id = Uuid::now_v7();
-                sqlx::query(
-                    "INSERT INTO refresh_token_families
-                        (id, client_id, identity_id, organization_id, session_id,
-                         auth_time, amr, aal)
-                     VALUES ($1, $2, $3, $4, $5, to_timestamp($6), $7, $8)",
-                )
-                .bind(family_id)
-                .bind(client.id)
-                .bind(identity_id)
-                .bind(organization_id)
-                .bind(session_id)
-                .bind(auth_time)
-                .bind(&amr)
-                .bind(aal)
-                .execute(&self.pool)
-                .await?;
-                (family_id, None)
+            let (family_id, previous_id) = match family {
+                Some(FamilyClaim::Rotate {
+                    family_id,
+                    previous_id,
+                }) => (family_id, Some(previous_id)),
+                Some(FamilyClaim::New(family_id)) => {
+                    sqlx::query(
+                        "INSERT INTO refresh_token_families
+                            (id, client_id, identity_id, organization_id, session_id,
+                             auth_time, amr, aal)
+                         VALUES ($1, $2, $3, $4, $5, to_timestamp($6), $7, $8)",
+                    )
+                    .bind(family_id)
+                    .bind(client.id)
+                    .bind(identity_id)
+                    .bind(organization_id)
+                    .bind(session_id)
+                    .bind(auth_time)
+                    .bind(&amr)
+                    .bind(aal)
+                    .execute(&self.pool)
+                    .await?;
+                    (family_id, None)
+                }
+                None => {
+                    let family_id = Uuid::now_v7();
+                    sqlx::query(
+                        "INSERT INTO refresh_token_families
+                            (id, client_id, identity_id, organization_id, session_id,
+                             auth_time, amr, aal)
+                         VALUES ($1, $2, $3, $4, $5, to_timestamp($6), $7, $8)",
+                    )
+                    .bind(family_id)
+                    .bind(client.id)
+                    .bind(identity_id)
+                    .bind(organization_id)
+                    .bind(session_id)
+                    .bind(auth_time)
+                    .bind(&amr)
+                    .bind(aal)
+                    .execute(&self.pool)
+                    .await?;
+                    (family_id, None)
+                }
             };
             let plaintext = PlainToken::generate()?;
             let hash = identity_token::hash(plaintext.expose());
@@ -557,8 +594,7 @@ impl OidcService {
                 Some(&client.client_id),
                 None,
             )
-            .await
-            .ok();
+            .await?;
         Ok(TokenResponse {
             access_token: self.sign(&access, "at+jwt")?,
             token_type: "Bearer".to_owned(),

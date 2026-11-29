@@ -144,7 +144,8 @@ impl ApplicationService {
             .await?;
         }
         transaction.commit().await?;
-        self.audit
+        if let Err(error) = self
+            .audit
             .record_allowed(
                 Some(actor),
                 Some(organization_id),
@@ -153,7 +154,9 @@ impl ApplicationService {
                 request_id,
             )
             .await
-            .ok();
+        {
+            tracing::error!(%error, "cannot audit application or client change");
+        }
         self.application(organization_id, id).await
     }
 
@@ -355,7 +358,8 @@ impl ApplicationService {
             .await?;
         }
         transaction.commit().await?;
-        self.audit
+        if let Err(error) = self
+            .audit
             .record_allowed(
                 Some(actor),
                 Some(organization_id),
@@ -364,7 +368,9 @@ impl ApplicationService {
                 request_id,
             )
             .await
-            .ok();
+        {
+            tracing::error!(%error, "cannot audit application or client change");
+        }
         let client = self.client_by_id(id).await?;
         Ok(CreatedClient { client, secret })
     }
@@ -435,7 +441,8 @@ impl ApplicationService {
             .await?;
         }
         transaction.commit().await?;
-        self.audit
+        if let Err(error) = self
+            .audit
             .record_allowed(
                 Some(actor),
                 Some(organization_id),
@@ -444,7 +451,9 @@ impl ApplicationService {
                 request_id,
             )
             .await
-            .ok();
+        {
+            tracing::error!(%error, "cannot audit application or client change");
+        }
         self.application(organization_id, application_id).await
     }
 

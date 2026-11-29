@@ -53,6 +53,9 @@ pub enum ServerError {
     /// Randomness failed.
     #[error(transparent)]
     Random(#[from] token::TokenError),
+    /// Audit append failed for a critical security event.
+    #[error(transparent)]
+    Audit(#[from] neoid_audit::AuditError),
 }
 
 impl ServerError {
@@ -73,7 +76,8 @@ impl ServerError {
             | Self::KeyRing(_)
             | Self::Token
             | Self::Database(_)
-            | Self::Random(_) => "server_error",
+            | Self::Random(_)
+            | Self::Audit(_) => "server_error",
         }
     }
 }

@@ -390,7 +390,8 @@ fn oauth_error(error: &ServerError) -> Response {
         | ServerError::Key
         | ServerError::KeyRing(_)
         | ServerError::Token
-        | ServerError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        | ServerError::Database(_)
+        | ServerError::Audit(_) => StatusCode::INTERNAL_SERVER_ERROR,
         _ => StatusCode::BAD_REQUEST,
     };
     let description = if status == StatusCode::INTERNAL_SERVER_ERROR {

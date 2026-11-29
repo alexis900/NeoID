@@ -452,6 +452,7 @@ impl AdminService {
         if identity_id == actor && status != UserStatus::Active {
             return Err(AdminError::SelfModification);
         }
+        let mut transaction = self.pool.begin().await?;
         let updated = sqlx::query(
             "UPDATE identities
                 SET status = $2,
@@ -461,25 +462,28 @@ impl AdminService {
         )
         .bind(identity_id)
         .bind(status.as_str())
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
         if updated.rows_affected() == 0 {
             return Err(AdminError::NotFound);
         }
         if status != UserStatus::Active {
             self.sessions
-                .revoke_all(identity_id, "administrator action")
-                .await
-                .ok();
+                .revoke_all_in(&mut transaction, identity_id, "administrator action")
+                .await?;
         }
-        self.record(
-            actor,
-            identity_id,
-            "admin.user.status",
-            status.as_str(),
-            request_id,
-        )
-        .await;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(actor),
+                None,
+                "admin.user.status",
+                Some(status.as_str()),
+                request_id,
+                &serde_json::json!({}),
+            )
+            .await?;
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -550,20 +554,21 @@ impl AdminService {
             .bind(identity_id)
             .execute(&mut *transaction)
             .await?;
-        transaction.commit().await?;
-
         self.sessions
-            .revoke_all(identity_id, "account removed")
-            .await
-            .ok();
-        self.record(
-            actor,
-            identity_id,
-            "admin.user.delete",
-            "identity",
-            request_id,
-        )
-        .await;
+            .revoke_all_in(&mut transaction, identity_id, "account removed")
+            .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(actor),
+                None,
+                "admin.user.delete",
+                Some("identity"),
+                request_id,
+                &serde_json::json!({}),
+            )
+            .await?;
+        transaction.commit().await?;
         Ok(())
     }
 

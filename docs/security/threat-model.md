@@ -105,9 +105,13 @@ PostgreSQL  ── red privada, sin exposición pública
   ya no quedan sesiones `aal=2` vivas tras la desactivación. Si alguna
   organización activa exige MFA, el usuario deberá volver a inscribir un factor
   antes de operar en ella.
-- Login, `verify_mfa`, cambio de contraseña y reset/desactivación de MFA
-  serializan por identidad. Un login que ya verificó la contraseña anterior no
-  puede crear una sesión después del barrido de `change_password`.
+- Login, `verify_mfa`, cambio de contraseña, reautenticación de contraseña y
+  reset/desactivación de MFA serializan por identidad. Un login que ya verificó
+  la contraseña anterior no puede crear una sesión después del barrido de
+  `change_password`; una ráfaga de reautenticación no supera el throttle.
+- La auditoría de emisión de tokens/código y consentimiento falla cerrada. Las
+  denegaciones y revocaciones registran el error sin deshacer la protección ya
+  aplicada.
 - La rotación de refresh usa un `UPDATE` condicional: dos refresh concurrentes
   solo rotan una vez; un reintento dentro de 2 s se rechaza sin cerrar la sesión
   y una reutilización posterior revoca la familia. Un fallo al emitir el token

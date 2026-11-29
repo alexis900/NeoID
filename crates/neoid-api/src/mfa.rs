@@ -128,7 +128,7 @@ pub async fn enroll(
     session: CurrentSession,
     Json(request): Json<EnrollMfaRequest>,
 ) -> ApiResult<Json<EnrollmentResponse>> {
-    let password = request.password.trim();
+    let password = request.password.as_str();
     if password.is_empty() {
         return Err(ApiError::Validation("password is required".to_owned()));
     }
@@ -168,7 +168,7 @@ pub async fn confirm(
     Json(request): Json<ConfirmEnrollmentRequest>,
 ) -> ApiResult<Json<RecoveryCodesResponse>> {
     let code = non_empty(&request.code)?;
-    let password = request.password.trim();
+    let password = request.password.as_str();
     if password.is_empty() {
         return Err(ApiError::Validation("password is required".to_owned()));
     }

@@ -31,7 +31,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - `NEOID_ADMIN_IDENTITIES` solo siembra `platform_admins` en el primer bootstrap (marcador `platform_admin_bootstrap`); después la tabla es la fuente de verdad y la revocación por API es efectiva sin reiniciar. Vaciar la tabla no vuelve a sembrar la variable.
 - Las familias de refresh persisten `auth_time`, `amr` y `aal`; el refresh usa la evidencia actual de la sesión y revoca familia y sesión si la política de admin deja de cumplirse.
 - Las sesiones restringidas por MFA pueden listar y revocar sus propias sesiones; el resto de recursos sigue bloqueado.
-- La inscripción y confirmación de TOTP exigen la contraseña actual, con throttle por identidad e IP; desactivar MFA, cambiar la contraseña o revocar `platform_admin` revoca las sesiones existentes en la misma transacción.
+- La inscripción y confirmación de TOTP exigen la contraseña actual sin normalizarla (se respetan espacios iniciales, finales y contraseñas de solo espacios); desactivar MFA, cambiar la contraseña o revocar `platform_admin` revoca las sesiones existentes en la misma transacción.
 
 ### Fixed
 
@@ -54,10 +54,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - La inscripción MFA muestra los códigos de recuperación y exige confirmar que se han guardado antes de continuar.
 - El reset o la desactivación de MFA esperan a que termine cualquier `verify_mfa` en curso y no dejan sesiones `aal=2` creadas después del barrido; el challenge, el bloqueo y la sesión comparten una única conexión.
 - El login verifica la contraseña y crea el challenge o la sesión bajo el bloqueo de identidad, así que un cambio de contraseña concurrente no deja una sesión autenticada con la contraseña anterior.
-- El refresh token se reclama con un `UPDATE` condicional: dos refresh concurrentes solo rotan una vez; un reintento dentro de 2 s se rechaza sin cerrar la sesión y una reutilización posterior revoca la familia. Un fallo al emitir el token nuevo revoca la familia y la sesión se revalida antes de responder.
+- El refresh token se reclama con un `UPDATE` condicional: dos refresh concurrentes solo rotan una vez; un reintento dentro de 2 s se rechaza sin cerrar la sesión y una reutilización posterior revoca la familia. Un fallo al emitir el token nuevo revoca solo la familia de ese canje; la sesión se revalida antes de responder.
 - `auth_time` de códigos y tokens usa `COALESCE(step_up_at, created_at)` de la sesión, no la hora de emisión, y se recalcula en el canje y el refresh.
 - Cambiar la contraseña bloquea la identidad, verifica el hash bajo el bloqueo, invalida los challenges MFA pendientes y revoca las sesiones en la misma transacción; los intentos se limitan por identidad e IP.
 - La retirada de `platform_admin` borra la fila, retira los roles de plataforma y revoca las sesiones; la auditoría se escribe en la misma transacción.
+- Los eventos de auditoría críticos de OIDC fallan cerrados; las denegaciones y revocaciones registran el fallo con `tracing::error!`. El cambio de estado y la baja de usuario revocan sesiones y auditan en la misma transacción.
 - El bootstrap de administradores usa un lock de asesoría y siembra la tabla y el marcador en una única transacción.
 - El reset administrativo de MFA, la revocación de sesiones y el evento de auditoría se confirman en una sola transacción; un usuario inexistente devuelve 404 y el auto-reset 409.
 - Los eventos de auditoría conservan las referencias históricas al borrar identidades u organizaciones; la cadena sigue verificable.

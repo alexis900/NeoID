@@ -1755,6 +1755,121 @@ async fn concurrent_refresh_allows_one_rotation_and_revokes_reuse() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+#[allow(clippy::too_many_lines)]
+async fn token_issuance_fails_closed_when_the_audit_fails() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session(&pool, identity_id, organization_id).await;
+    let verifier = "verifier-123456789012345678901234567890123456789012345678901234567890";
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        &format!("openid {}", app_config.permission),
+        &slug,
+        verifier,
+    )
+    .await;
+    let redirect = complete_consent(&app, &cookie, &call.response).await;
+    let code = code_of(&redirect);
+
+    let internal_client: Uuid =
+        sqlx::query_scalar("SELECT id FROM oauth_clients WHERE client_id = $1")
+            .bind(&app_config.client_id)
+            .fetch_one(&pool)
+            .await
+            .expect("internal client");
+    let other_family = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO refresh_token_families
+            (id, client_id, identity_id, organization_id, session_id, auth_time, amr, aal)
+         SELECT $1, $2, $3, $4, id, now(), ARRAY['pwd'], 1
+           FROM sessions WHERE identity_id = $3 LIMIT 1",
+    )
+    .bind(other_family)
+    .bind(internal_client)
+    .bind(identity_id)
+    .bind(organization_id)
+    .execute(&pool)
+    .await
+    .expect("other family");
+
+    sqlx::query("DROP TRIGGER IF EXISTS reject_token_audit_trigger ON audit_events")
+        .execute(&pool)
+        .await
+        .expect("drop stale trigger");
+    sqlx::query(
+        "CREATE OR REPLACE FUNCTION reject_token_audit() RETURNS trigger AS $$
+         BEGIN
+             IF NEW.action = 'oidc.tokens.issued' THEN
+                 RAISE EXCEPTION 'audit unavailable';
+             END IF;
+             RETURN NEW;
+         END;
+         $$ LANGUAGE plpgsql",
+    )
+    .execute(&pool)
+    .await
+    .expect("function");
+    sqlx::query(
+        "CREATE TRIGGER reject_token_audit_trigger
+         BEFORE INSERT ON audit_events
+         FOR EACH ROW EXECUTE FUNCTION reject_token_audit()",
+    )
+    .execute(&pool)
+    .await
+    .expect("trigger");
+
+    let response = exchange(
+        &app,
+        &app_config.client_id,
+        &code,
+        &app_config.redirect_uri,
+        verifier,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let untouched: bool =
+        sqlx::query_scalar("SELECT revoked_at IS NULL FROM refresh_token_families WHERE id = $1")
+            .bind(other_family)
+            .fetch_one(&pool)
+            .await
+            .expect("other family state");
+    assert!(
+        untouched,
+        "a failed exchange must not revoke other families"
+    );
+
+    sqlx::query("DROP TRIGGER reject_token_audit_trigger ON audit_events")
+        .execute(&pool)
+        .await
+        .expect("drop trigger");
+    sqlx::query("DROP FUNCTION reject_token_audit()")
+        .execute(&pool)
+        .await
+        .expect("drop function");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn authorization_code_uses_session_auth_time() {
     let _guard = OIDC_TEST_LOCK.lock().await;
     let pool = pool().await;

@@ -1163,6 +1163,122 @@ async fn revoking_platform_admin_revokes_existing_sessions() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn mfa_reauthentication_does_not_trim_passwords() {
+    let (pool, app, email, identity_id) = fixture_with_admin_mfa(false).await;
+    let spaced = "  spaced password  ";
+    let phc = hash_password(spaced).expect("hash");
+    sqlx::query("UPDATE password_credentials SET password_hash = $2 WHERE identity_id = $1")
+        .bind(identity_id)
+        .bind(phc)
+        .execute(&pool)
+        .await
+        .expect("credentials");
+
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{spaced}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+
+    let trimmed = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        r#"{"password":"spaced password"}"#,
+    )
+    .await;
+    let trimmed_status = trimmed.status();
+    let trimmed_body = body_of(trimmed).await;
+    assert_eq!(
+        trimmed_status,
+        StatusCode::UNAUTHORIZED,
+        "unexpected body: {trimmed_body}"
+    );
+
+    let empty = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        r#"{"password":""}"#,
+    )
+    .await;
+    assert_eq!(empty.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{spaced}"}}"#),
+    )
+    .await;
+    assert_eq!(enroll.status(), StatusCode::OK);
+    let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
+    let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
+    let secret = enroll["secret"].as_str().expect("secret").to_owned();
+
+    let trimmed_confirm = post_json(
+        &app,
+        "/v1/auth/mfa/enroll/confirm",
+        Some(&cookie),
+        &format!(
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"spaced password"}}"#,
+            code_for(&secret, 0)
+        ),
+    )
+    .await;
+    assert_eq!(trimmed_confirm.status(), StatusCode::UNAUTHORIZED);
+
+    let confirm = post_json(
+        &app,
+        "/v1/auth/mfa/enroll/confirm",
+        Some(&cookie),
+        &format!(
+            r#"{{"factor_id":"{factor_id}","code":"{}","password":"{spaced}"}}"#,
+            code_for(&secret, 0)
+        ),
+    )
+    .await;
+    assert_eq!(confirm.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn spaces_only_passwords_are_not_treated_as_empty() {
+    let (pool, app, email, identity_id) = fixture_with_admin_mfa(false).await;
+    let spaces = "   ";
+    let phc = hash_password(spaces).expect("hash");
+    sqlx::query("UPDATE password_credentials SET password_hash = $2 WHERE identity_id = $1")
+        .bind(identity_id)
+        .bind(phc)
+        .execute(&pool)
+        .await
+        .expect("credentials");
+
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{spaces}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::NO_CONTENT);
+    let cookie = cookie_of(&login);
+    let enroll = post_json(
+        &app,
+        "/v1/auth/mfa/enroll",
+        Some(&cookie),
+        &format!(r#"{{"password":"{spaces}"}}"#),
+    )
+    .await;
+    assert_eq!(enroll.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn bootstrap_marker_prevents_reseeding_an_empty_table() {
     let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
     let setup = PgPoolOptions::new()

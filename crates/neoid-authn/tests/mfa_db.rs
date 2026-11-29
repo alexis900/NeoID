@@ -426,6 +426,32 @@ async fn reauthentication_throttle_is_per_address() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn concurrent_reauth_burst_cannot_exceed_the_threshold() {
+    let fixture = fixture().await;
+    let mut tasks = Vec::new();
+    for _ in 0..20 {
+        let auth = fixture.auth.clone();
+        let identity_id = fixture.identity_id;
+        tasks.push(tokio::spawn(async move {
+            auth.verify_password(identity_id, "wrong password value", Some("10.9.0.1"))
+                .await
+        }));
+    }
+    let mut invalid = 0;
+    let mut locked = 0;
+    for task in tasks {
+        match task.await.expect("join") {
+            Err(AuthnError::InvalidCredentials) => invalid += 1,
+            Err(AuthnError::Locked(_)) => locked += 1,
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+    assert_eq!(invalid, 10, "only the threshold attempts may be verified");
+    assert_eq!(locked, 10, "the rest of the burst must be rejected");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn distributed_reauthentication_is_globally_throttled() {
     let fixture = fixture().await;
     for attempt in 0..100_u16 {
