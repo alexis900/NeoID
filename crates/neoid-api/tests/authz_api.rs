@@ -10,6 +10,7 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, Response, StatusCode, header};
 use http_body_util::BodyExt as _;
+use neoid_admin::{AdminService, UserStatus};
 use neoid_api::{AppState, router};
 use neoid_authn::hash_password;
 use neoid_identity::{DiscardingMailer, IdentityService, Registration};
@@ -343,4 +344,53 @@ async fn roles_groups_and_middleware_follow_the_permission_matrix() {
     .await
     .expect("audit");
     assert!(denied_audit >= 1);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn concurrent_admin_suspensions_keep_one_owner() {
+    let fixture = fixture().await;
+    let member_membership: Uuid = sqlx::query_scalar(
+        "SELECT id FROM memberships WHERE organization_id = $1 AND identity_id = $2",
+    )
+    .bind(fixture.org)
+    .bind(fixture.member_id)
+    .fetch_one(&fixture.pool)
+    .await
+    .expect("member membership");
+    grant(&fixture.pool, fixture.org, member_membership, "owner").await;
+    let admin = AdminService::new(fixture.pool.clone());
+    let (first, second) = tokio::join!(
+        admin.set_status(
+            fixture.member_id,
+            fixture.owner_id,
+            UserStatus::Suspended,
+            None
+        ),
+        admin.set_status(
+            fixture.owner_id,
+            fixture.member_id,
+            UserStatus::Suspended,
+            None
+        ),
+    );
+    let successes = usize::from(first.is_ok()) + usize::from(second.is_ok());
+    assert_eq!(successes, 1, "exactly one suspension must win");
+    let rejected = if first.is_err() { first } else { second };
+    assert!(matches!(rejected, Err(neoid_admin::AdminError::LastOwner)));
+    let owners: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT m.id)
+           FROM memberships m
+           JOIN identities i ON i.id = m.identity_id AND i.status = 'active'
+           JOIN membership_roles mr ON mr.membership_id = m.id
+           JOIN roles r ON r.id = mr.role_id
+          WHERE m.organization_id = $1
+            AND m.status = 'active'
+            AND r.key = 'owner'",
+    )
+    .bind(fixture.org)
+    .fetch_one(&fixture.pool)
+    .await
+    .expect("owners");
+    assert_eq!(owners, 1);
 }
