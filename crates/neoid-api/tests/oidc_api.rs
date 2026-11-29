@@ -1324,6 +1324,87 @@ async fn authorize_without_organization_denies_a_null_org_session() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn concurrent_consent_allows_only_one_code() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session(&pool, identity_id, organization_id).await;
+    let verifier = "verifier-123456789012345678901234567890123456789012345678901234567890";
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        &format!("openid {}", app_config.permission),
+        &slug,
+        verifier,
+    )
+    .await;
+    let location = call
+        .response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .expect("location")
+        .to_owned();
+    let base = url::Url::parse("https://id.example.test").expect("base");
+    let url = base.join(&location).expect("consent url");
+    let request_id: Uuid = url
+        .query_pairs()
+        .find(|(key, _)| key == "consent")
+        .map(|(_, value)| value.into_owned())
+        .expect("consent id")
+        .parse()
+        .expect("uuid");
+
+    let (allow, deny) = tokio::join!(
+        consent_decision(&app, &cookie, &location, true),
+        consent_decision(&app, &cookie, &location, false),
+    );
+    let statuses = [allow.status(), deny.status()];
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::OK)
+            .count(),
+        1,
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::NOT_FOUND)
+            .count(),
+        1,
+        "{statuses:?}"
+    );
+    let codes: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM authorization_codes WHERE request_id = $1")
+            .bind(request_id)
+            .fetch_one(&pool)
+            .await
+            .expect("codes");
+    assert_eq!(codes, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn consent_rechecks_the_mfa_policy() {
     let _guard = OIDC_TEST_LOCK.lock().await;
     let pool = pool().await;

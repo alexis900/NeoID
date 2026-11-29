@@ -204,12 +204,13 @@ impl OidcService {
         allow: bool,
     ) -> Result<String, ServerError> {
         let row = sqlx::query(
-            "SELECT client_id, redirect_uri, scope, nonce, state, organization_id
-               FROM authorization_requests
+            "UPDATE authorization_requests
+                SET completed_at = now()
               WHERE id = $1
                 AND identity_id = $2
                 AND completed_at IS NULL
-                AND expires_at > now()",
+                AND expires_at > now()
+              RETURNING client_id, redirect_uri, scope, nonce, state, organization_id",
         )
         .bind(request_id)
         .bind(session.identity_id)
@@ -225,10 +226,6 @@ impl OidcService {
         let redirect_uri: String = row.try_get("redirect_uri")?;
         let state: String = row.try_get("state")?;
         let scopes = parse_scopes(&row.try_get::<String, _>("scope")?);
-        sqlx::query("UPDATE authorization_requests SET completed_at = now() WHERE id = $1")
-            .bind(request_id)
-            .execute(&self.pool)
-            .await?;
         if !allow {
             if let Err(error) = self
                 .audit
