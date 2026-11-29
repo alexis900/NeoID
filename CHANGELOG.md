@@ -35,12 +35,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Se valida la longitud del nonce antes de pasarlo a AES-GCM.
 - El material sensible en memoria se borra con `zeroize` (`Secret` y claves derivadas).
 - La restricción de inscripción MFA se aplica también a `TenantScope`, al guard de permisos, a la autorización OIDC y a los handlers que leen la sesión directamente.
+- OIDC resuelve la organización de la política igual que la de emisión (incluida la membresía única cuando la sesión no tiene organización activa), y el consentimiento, el canje y el refresh vuelven a comprobar membresía y `mfa_required`.
 - Cambiar a una organización que exige MFA ya no conserva una sesión `aal=1`: sin factor se crea una sesión de inscripción y con factor se exige step-up antes de fijar el tenant.
 - El acceso directo por path a una organización que exige MFA se deniega aunque la sesión se creara antes de la membresía o del cambio de política.
 - El step-up se aplica y rota el token en un único compare-and-swap; una rotación concurrente no hereda la elevación.
 - Una identidad suspendida deja de validar sesiones y no puede completar un challenge MFA pendiente.
 - Los pares de correo sin ciphertext ya no exigen la clave anterior al arrancar y el recifrado normaliza sus versiones.
-- El arranque descifra una muestra de cada almacén cifrado y falla cerrado si la master key configurada no puede leerla.
+- El arranque descifra una muestra de cada almacén cifrado y falla cerrado si la master key configurada no puede leerla; una fila heredada solo omite el sondeo de su propio almacén.
+- La sesión deja de estar anclada a una organización cuya membresía desaparece, también si era una sesión de inscripción, y pasa a verificación si el factor ya existe.
 - El correo heredado (formato v1) se descifra con su AAD vacío original; el formato v2 mantiene el AAD de columna.
 - La inscripción MFA muestra los códigos de recuperación y exige confirmar que se han guardado antes de continuar.
 - El reset administrativo de MFA, la revocación de sesiones y el evento de auditoría se confirman en una sola transacción; un usuario inexistente devuelve 404 y el auto-reset 409.

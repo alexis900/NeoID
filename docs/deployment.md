@@ -126,6 +126,9 @@ material de firma ni los `kid`. Sigue el runbook de
 Al arrancar, `serve` comprueba las versiones y descifra una muestra de cada
 almacén (un secreto TOTP, las credenciales de correo y las claves de firma). Si
 la master key configurada no descifra esos datos, el proceso no abre el puerto.
+Un almacén con filas en formato heredado se omite solo a sí mismo y no desactiva
+el sondeo de los demás.
+
 La verificación completa sigue siendo `keys verify`; el sondeo de arranque no
 sustituye al comando antes de retirar la clave anterior.
 
