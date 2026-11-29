@@ -200,6 +200,7 @@ pub struct AuthnService {
     throttle: Arc<DbThrottle>,
     reset_throttle: Arc<DbThrottle>,
     reauth_throttle: Arc<DbThrottle>,
+    reauth_global_throttle: Arc<DbThrottle>,
     membership: MembershipService,
     organizations: OrganizationService,
     audit: AuditService,
@@ -232,13 +233,23 @@ impl AuthnService {
                 "reset",
             )),
             reauth_throttle: Arc::new(DbThrottle::new(
-                pool,
+                pool.clone(),
                 ThrottleConfig {
                     base_backoff: Duration::ZERO,
                     max_backoff: Duration::ZERO,
                     ..ThrottleConfig::default()
                 },
                 "reauth",
+            )),
+            reauth_global_throttle: Arc::new(DbThrottle::new(
+                pool,
+                ThrottleConfig {
+                    account_threshold: 50,
+                    base_backoff: Duration::ZERO,
+                    max_backoff: Duration::ZERO,
+                    ..ThrottleConfig::default()
+                },
+                "reauth-global",
             )),
             membership,
             organizations,
@@ -264,8 +275,66 @@ impl AuthnService {
     fn reauth_account(identity_id: Uuid, ip: Option<&str>) -> String {
         // Keep the account counter per address: a remote attacker with a
         // stolen cookie must not be able to lock the victim's reauthentication
-        // from another address. The IP counter still slows distributed guessing.
+        // from another address.
         format!("reauth:{identity_id}:{}", ip.unwrap_or("unknown"))
+    }
+
+    fn reauth_global_account(identity_id: Uuid) -> String {
+        format!("reauth-global:{identity_id}")
+    }
+
+    async fn check_reauth_throttle(
+        &self,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<(), AuthnError> {
+        let account = Self::reauth_account(identity_id, ip);
+        if let Some(retry_after) = self
+            .reauth_throttle
+            .check(&account, ip.unwrap_or("unknown"))
+            .await?
+        {
+            return Err(AuthnError::Locked(retry_after));
+        }
+        let global = Self::reauth_global_account(identity_id);
+        if let Some(retry_after) = self
+            .reauth_global_throttle
+            .check(&global, "unknown")
+            .await?
+        {
+            return Err(AuthnError::Locked(retry_after));
+        }
+        Ok(())
+    }
+
+    async fn record_reauth_failure(
+        &self,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<(), AuthnError> {
+        let account = Self::reauth_account(identity_id, ip);
+        self.reauth_throttle
+            .record_failure(&account, ip.unwrap_or("unknown"))
+            .await?;
+        // A global counter stops distributed guessing across addresses. Its
+        // threshold is higher so an attacker cannot cheaply lock the victim.
+        self.reauth_global_throttle
+            .record_failure(&Self::reauth_global_account(identity_id), "unknown")
+            .await?;
+        Ok(())
+    }
+
+    async fn record_reauth_success(
+        &self,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<(), AuthnError> {
+        let account = Self::reauth_account(identity_id, ip);
+        self.reauth_throttle.record_success(&account).await?;
+        self.reauth_global_throttle
+            .record_success(&Self::reauth_global_account(identity_id))
+            .await?;
+        Ok(())
     }
 
     async fn password_policy(&self, identity_id: Uuid) -> Result<PasswordPolicy, AuthnError> {
@@ -743,11 +812,7 @@ impl AuthnService {
         password: &str,
         ip: Option<&str>,
     ) -> Result<(), AuthnError> {
-        let account = Self::reauth_account(identity_id, ip);
-        let ip_key = ip.unwrap_or("unknown");
-        if let Some(retry_after) = self.reauth_throttle.check(&account, ip_key).await? {
-            return Err(AuthnError::Locked(retry_after));
-        }
+        self.check_reauth_throttle(identity_id, ip).await?;
         let stored: Option<String> = sqlx::query_scalar(
             "SELECT password_hash FROM password_credentials WHERE identity_id = $1",
         )
@@ -755,18 +820,14 @@ impl AuthnService {
         .fetch_optional(&self.pool)
         .await?;
         let Some(stored) = stored else {
-            self.reauth_throttle
-                .record_failure(&account, ip_key)
-                .await?;
+            self.record_reauth_failure(identity_id, ip).await?;
             return Err(AuthnError::InvalidCredentials);
         };
         if password::verify(&stored, password) {
-            self.reauth_throttle.record_success(&account).await?;
+            self.record_reauth_success(identity_id, ip).await?;
             Ok(())
         } else {
-            self.reauth_throttle
-                .record_failure(&account, ip_key)
-                .await?;
+            self.record_reauth_failure(identity_id, ip).await?;
             self.audit_denied(
                 Some(identity_id),
                 "auth.password.reauth.failed",
@@ -894,11 +955,7 @@ impl AuthnService {
         new_password: &str,
         ip: Option<&str>,
     ) -> Result<(), AuthnError> {
-        let account = Self::reauth_account(identity_id, ip);
-        let ip_key = ip.unwrap_or("unknown");
-        if let Some(retry_after) = self.reauth_throttle.check(&account, ip_key).await? {
-            return Err(AuthnError::Locked(retry_after));
-        }
+        self.check_reauth_throttle(identity_id, ip).await?;
         let policy = self.password_policy(identity_id).await?;
         let mut transaction = self.pool.begin().await?;
         let locked: Option<Uuid> =
@@ -929,9 +986,7 @@ impl AuthnService {
         let email: String = row.try_get("email")?;
         if !password::verify(&stored, current_password) {
             transaction.rollback().await?;
-            self.reauth_throttle
-                .record_failure(&account, ip_key)
-                .await?;
+            self.record_reauth_failure(identity_id, ip).await?;
             self.audit_denied(
                 Some(identity_id),
                 "auth.password.reauth.failed",
@@ -966,7 +1021,7 @@ impl AuthnService {
             .revoke_all_in(&mut transaction, identity_id, "password changed")
             .await?;
         transaction.commit().await?;
-        self.reauth_throttle.record_success(&account).await?;
+        self.record_reauth_success(identity_id, ip).await?;
         self.audit_allowed(identity_id, "auth.password.changed", None, None)
             .await;
         self.audit_allowed(identity_id, "session.revoked", Some("all"), None)

@@ -725,6 +725,7 @@ async fn oidc_flow_supports_multiple_applications() {
         old_kid
     );
     let new_refresh = rotated["refresh_token"].as_str().expect("new refresh");
+    tokio::time::sleep(tokio::time::Duration::from_secs(6)).await;
     let rewarded = post_form(
         &app,
         "/oauth2/token",
@@ -1747,8 +1748,8 @@ async fn concurrent_refresh_allows_one_rotation_and_revokes_reuse() {
     .await;
     assert_eq!(
         after_reuse.status(),
-        StatusCode::BAD_REQUEST,
-        "reuse must revoke the family and its new token"
+        StatusCode::OK,
+        "a concurrent loser must not revoke the winner's new token"
     );
 }
 
@@ -1779,11 +1780,12 @@ async fn authorization_code_uses_session_auth_time() {
     let auth_time: i64 = sqlx::query_scalar(
         "INSERT INTO sessions
             (id, identity_id, organization_id, token_hash, amr, aal,
-             created_at, idle_expires_at, absolute_expires_at, idle_seconds, absolute_seconds)
-         VALUES ($1, $2, $3, $4, ARRAY['pwd'], 1,
-                 now() - interval '10 minutes', now() + interval '1 hour',
-                 now() + interval '2 hours', 3600, 7200)
-         RETURNING EXTRACT(EPOCH FROM created_at)::bigint",
+             created_at, step_up_at, idle_expires_at, absolute_expires_at,
+             idle_seconds, absolute_seconds)
+         VALUES ($1, $2, $3, $4, ARRAY['pwd', 'totp'], 2,
+                 now() - interval '10 minutes', now() - interval '2 minutes',
+                 now() + interval '1 hour', now() + interval '2 hours', 3600, 7200)
+         RETURNING EXTRACT(EPOCH FROM step_up_at)::bigint",
     )
     .bind(Uuid::now_v7())
     .bind(identity_id)

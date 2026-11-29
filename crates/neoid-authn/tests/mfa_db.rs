@@ -426,6 +426,27 @@ async fn reauthentication_throttle_is_per_address() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn distributed_reauthentication_is_globally_throttled() {
+    let fixture = fixture().await;
+    for attempt in 0..50_u16 {
+        let ip = format!("10.1.{}.{}", attempt / 250, attempt % 250 + 1);
+        let error = fixture
+            .auth
+            .verify_password(fixture.identity_id, "wrong password value", Some(&ip))
+            .await
+            .expect_err("wrong password");
+        assert!(matches!(error, AuthnError::InvalidCredentials));
+    }
+    let locked = fixture
+        .auth
+        .verify_password(fixture.identity_id, PASSWORD, Some("10.2.0.1"))
+        .await
+        .expect_err("global lock");
+    assert!(matches!(locked, AuthnError::Locked(_)));
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn password_change_attempts_are_throttled() {
     let fixture = fixture().await;
     let first = "a different long passphrase one";

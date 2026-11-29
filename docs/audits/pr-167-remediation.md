@@ -142,13 +142,14 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | DB167-08 | `verify_mfa` retenía una conexión y pedía otras, con riesgo de agotar el pool | Corregido: lock, consumo del challenge, comprobación de estado e inserción de sesión comparten una transacción |
 | AUTH167-10 | `change_password` podía revocar sesiones mientras `verify_mfa` creaba otra | Corregido: bloqueo de identidad, invalidación de challenges y revocación en la misma transacción |
 | AUTH167-11 | Dos cambios de contraseña concurrentes verificaban la misma contraseña antigua fuera del lock | Corregido: el hash se lee y verifica dentro de la transacción con `FOR UPDATE` |
-| DB167-06 | Rotación de refresh no atómica | Corregido: `UPDATE ... WHERE used_at IS NULL RETURNING`; el perdedor se trata como reutilización y revoca familia y sesión |
+| DB167-06 | Rotación de refresh no atómica | Corregido: claim condicional, gracia de 5 s para reintentos concurrentes, revocación de familia si falla la emisión y revalidación de sesión antes de responder |
 | AUTH167-12 | Un login en vuelo podía crear sesión después de `change_password` | Corregido: el login verifica la contraseña y crea challenge/sesión bajo el bloqueo compartido de identidad |
-| AUTH167-13 | El throttle de reautenticación bloqueaba la cuenta globalmente | Corregido: cuenta por identidad y dirección; la IP sigue contando |
+| AUTH167-13 | El throttle de reautenticación bloqueaba la cuenta globalmente | Corregido: cuenta por identidad y dirección, más un contador global con umbral alto para fuerza bruta distribuida |
+| AUTH167-15 | Un contador solo por dirección permitía fuerza bruta distribuida | Corregido: contador global por identidad (50 fallos) además del contador por dirección |
 | AUTH167-14 | `change_password` no tenía throttle | Corregido: mismo throttle de reautenticación por identidad y dirección |
 | DB167-09 | La siembra del bootstrap y el marcador no eran atómicos | Corregido: lock de asesoría y una sola transacción; test con esquema aislado y tabla vacía |
 | DB167-10 | La auditoría de `set_admin` iba después del commit y no retiraba roles de plataforma | Corregido: evento en la misma transacción y `DELETE FROM platform_role_assignments` |
-| OIDC167-06 | `auth_time` usaba el instante de emisión del código | Corregido: se toma `sessions.created_at` y se propaga al código, refresh y claims |
+| OIDC167-06 | `auth_time` usaba el instante de emisión del código | Corregido: se toma `COALESCE(step_up_at, created_at)` de la sesión y se propaga al código, canje, refresh y claims |
 | B5 | `platform_auditor` (`platform.audit.read`) no está cubierto por la definición de admin | Corregido: la política incluye roles de plataforma con permisos `platform.*` y exige `roles.organization_id IS NULL` |
 
 ## 4. Cambios principales
@@ -186,8 +187,8 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | OK |
 | `cargo test --workspace --all-features` | **101 unitarias, 0 failed** |
 | PostgreSQL 17 desechable + `migrate` (incluye `0025`) | OK |
-| **127 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **127 passed, 0 failed** |
-| `neoid-server audit verify` tras la suite | `audit chain ok: 495 events` |
+| **128 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **128 passed, 0 failed** |
+| `neoid-server audit verify` tras la suite | `audit chain ok: 545 events` |
 | `cargo xtask check-arch` | OK |
 | OpenAPI regenerado y comparado | Sin deriva |
 | `node --test "web/test/**/*.test.mjs"` | 15 passed |
@@ -201,6 +202,7 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | `bootstrap_marker_prevents_reseeding_an_empty_table` | OK: esquema aislado, tabla vacía y marcador |
 | `revoking_platform_admin_revokes_existing_sessions` | OK: roles de plataforma y auditoría en la transacción |
 | `reauthentication_throttle_is_per_address` / `password_change_attempts_are_throttled` | OK: el bloqueo no cruza direcciones |
+| `distributed_reauthentication_is_globally_throttled` | OK: 50 fallos desde IPs distintas bloquean la cuenta |
 | `platform_auditor_roles_require_mfa` | OK: rol `platform_auditor` sin factor recibe 403 |
 | Confirmación TOTP con contraseña incorrecta | 401, sin activar el factor |
 | GitHub Actions de la PR #167 (`architecture`, `backend`, `dependencies`, `database`, `commits`, `web`, GitGuardian) | **pass** |
@@ -226,14 +228,14 @@ compartido en NAT y break-glass sin rotación de contraseña.
    defecto) para un recurso que solo compruebe la firma. UserInfo comprueba revocación,
    sesión y política; un validador offline no. Eliminarlo exige introspección opaca o
    validación online en todos los recursos, decisión de arquitectura fuera de esta PR.
-3. **Throttle de reautenticación:** el contador es por identidad y dirección; un atacante
-   en la misma IP/NAT que la víctima aún puede provocar un bloqueo temporal. El umbral de
-   IP también puede afectar a una NAT compartida. Es un compromiso entre disponibilidad y
-   fuerza bruta.
-4. **Familias de refresh en reset:** la invalidación es indirecta por la sesión revocada;
-   no se escribe `refresh_token_families.revoked_at` desde `neoid-authn` para respetar la
-   frontera de módulos. Un refresh en vuelo puede consumir su token y fallar; el cliente
-   debe reautorizar.
+3. **Throttle de reautenticación:** hay contador por identidad+dirección y un contador
+   global por identidad con umbral 50. Un atacante en la misma IP/NAT que la víctima aún
+   puede provocar un bloqueo temporal; el umbral global también permite un DoS tras 50
+   fallos distribuidos. Es un compromiso entre disponibilidad y fuerza bruta.
+4. **Refresh y revocación concurrente:** si la sesión se revoca después de la revalidación
+   final, el access token ya emitido sigue válido offline hasta `exp`; UserInfo lo rechaza.
+   Un fallo de emisión revoca la familia y obliga a reautorizar. Es el límite del JWT
+   offline, no una rama de refresh.
 5. **Break-glass sin cambio de contraseña:** `admin reset-mfa` no rota la contraseña. Si el
    reset responde a un compromiso, el operador debe cambiarla por otro canal. Añadir un
    comando de contraseña es una decisión de producto separada.

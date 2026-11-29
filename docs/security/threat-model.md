@@ -109,15 +109,18 @@ PostgreSQL  ── red privada, sin exposición pública
   serializan por identidad. Un login que ya verificó la contraseña anterior no
   puede crear una sesión después del barrido de `change_password`.
 - La rotación de refresh usa un `UPDATE` condicional: dos refresh concurrentes
-  solo rotan una vez y el perdedor revoca la familia y la sesión. Un fallo al
-  emitir el token nuevo deja el refresh consumido y obliga a reautorizar.
+  solo rotan una vez; un reintento dentro de 5 s se rechaza sin cerrar la sesión
+  y una reutilización posterior revoca la familia. Un fallo al emitir el token
+  nuevo revoca la familia y obliga a reautorizar; la sesión se revalida antes de
+  devolver los tokens.
 - Un cambio de organización no revoca access tokens ni familias de refresh OIDC
   ya emitidos para el tenant anterior; siguen vigentes hasta su expiración.
 - Los access tokens son JWT validables offline hasta su `exp` (10 min por
   defecto). UserInfo comprueba revocación, sesión y política, pero un recurso
   que solo valide la firma no ve una revocación previa; para tiempo real debe
   usar introspección o UserInfo. Es una propiedad del modelo JWT, no una puerta
-  de MFA.
+  de MFA. `auth_time` usa `COALESCE(step_up_at, created_at)` y se recalcula en el
+  canje y el refresh.
 - La aplicación es un único proceso en 0.x; la alta disponibilidad no forma parte del alcance.
 - El throttle persiste en PostgreSQL y se comparte entre réplicas; si la base no está disponible, la autenticación falla cerrada.
 - La verificación de email depende del proveedor SMTP configurado.
