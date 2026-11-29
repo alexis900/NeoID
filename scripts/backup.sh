@@ -18,7 +18,6 @@ dump="$directory/neoid-$timestamp.dump"
 
 docker compose exec -T db pg_dump -U neoid_owner -Fc neoid >"$dump.tmp"
 mv "$dump.tmp" "$dump"
-sha256sum "$dump" >"$dump.sha256"
 
 artifact="$dump"
 if [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
@@ -32,9 +31,10 @@ if [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
 elif [[ "${ALLOW_UNENCRYPTED:-0}" != "1" ]]; then
     echo "refusing to keep an unencrypted backup; set BACKUP_AGE_RECIPIENT" >&2
     echo "or ALLOW_UNENCRYPTED=1 for a disposable environment" >&2
-    rm -f "$dump" "$dump.sha256"
+    rm -f "$dump"
     exit 2
 fi
+sha256sum "$artifact" >"$artifact.sha256"
 
 echo "backup ready: $artifact"
 echo "copy it off-host and verify it with scripts/restore-verify.sh"
