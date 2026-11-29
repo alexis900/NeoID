@@ -36,6 +36,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Fixed
 
+- `safeContinue` resuelve la URL contra el origen actual y rechaza `\`, controles, `%5C`, `%09`, `..`, esquemas y credenciales; las rutas internas siguen funcionando.
 - OIDC aplica `max_age` y `prompt=login` forzando reautenticación; `prompt=none` sin sesión devuelve `login_required` al `redirect_uri` validado. `auth_time` ya usa la autenticación real.
 - El consentimiento OIDC reclama la petición con un `UPDATE ... WHERE completed_at IS NULL RETURNING`; dos decisiones concurrentes solo emiten un código.
 - Los logs redactan el token de invitación, el `X-Request-Id` se genera siempre en servidor y la exportación CSV neutraliza fórmulas.
