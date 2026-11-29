@@ -210,7 +210,31 @@ la última revisión independiente.
    no se escribe `refresh_token_families.revoked_at` desde `neoid-authn` para respetar la
    frontera de módulos.
 
-## 8. Conclusión
+## 8. Revisión independiente
+
+El revisor adversarial revisó el diff sin ejecutar pruebas propias. Veredicto final:
+**PASS WITH FINDINGS**. Confirmó que una cookie robada ya no inscribe TOTP, que las
+sesiones se revocan al desactivar MFA/retirar admin/reset y que OIDC, switch, guard y
+`platform.*` aplican la política. No encontró un bypass remoto confirmado para operar
+como administrador sin MFA.
+
+Residuales que impiden un PASS limpio:
+
+- Carrera `reset`/`disable` ↔ `verify_mfa`: una sesión `aal=2` puede crearse después del
+  barrido y revive al reinscribir un factor (DB167-04).
+- Contraseña/email comprometidos: el atacante puede inscribir su propio factor; el
+  break-glass no rota la contraseña.
+- El throttle de reautenticación es por identidad, no por IP; permite un DoS dirigido de
+  inscripción/desactivación.
+- `set_admin` no es atómico: si el `DELETE` falla tras revocar sesiones, el admin
+  permanece sin evento.
+- Rotación de refresh no atómica (#140) y access tokens validados offline hasta `exp`.
+- Si se vacía `platform_admins`, el siguiente arranque re-siembra la variable de
+  entorno; es recuperación documentada, pero un footgun de revocación.
+- Faltan tests de `platform_auditor`, contraseña incorrecta en `confirm`, carrera
+  reset/disable y bootstrap con tabla vacía.
+
+## 9. Conclusión
 
 La política de MFA de administradores ya no se limita a `/v1/*`: se aplica a OIDC
 (authorize, canje, refresh y UserInfo), cambio de organización, guard de permisos y
