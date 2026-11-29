@@ -33,7 +33,8 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `auth.login.succeeded` | allowed | identidad | — | identidad | high |
 | `auth.login.failed` | denied | identidad (si existe) | — | cuenta/intento | high |
 | `auth.mfa.verified` | allowed | identidad | — | factor | high |
-| `auth.mfa.failed` | denied | identidad (si existe) | — | intento | high |
+| `auth.mfa.failed` | denied | identidad (si existe) | organización | tenant/login/step-up | high |
+| `session.expired` | allowed | identidad | — | idle/absolute | medium |
 | `auth.mfa.enrolled` | allowed | identidad | — | factor | high |
 | `auth.mfa.enrollment_required` | allowed | identidad | — | política de organización | medium |
 | `auth.mfa.disabled` | allowed | identidad | — | factor | high |
