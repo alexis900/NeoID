@@ -25,6 +25,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Changed
 
+- Política de MFA para usuarios no administradores: opcional salvo `mfa_required` de la organización; la desactivación sigue exigiendo contraseña y step-up y revoca todas las sesiones.
 - `keys reencrypt` recifra los tres almacenes cifrados y es idempotente y reanudable; `keys verify` es la puerta para retirar la clave anterior.
 - `NEOID_MASTER_KEY_NEW[_FILE]` se elimina: la rotación usa `NEOID_MASTER_KEY`, `NEOID_MASTER_KEY_VERSION` y `NEOID_MASTER_KEY_PREVIOUS` en la misma configuración que el servidor.
 - La documentación de rotación (ADR-0017, ADR-0018, controles, despliegue y perfil OIDC) refleja el alcance real y el runbook.
