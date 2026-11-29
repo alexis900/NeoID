@@ -3,7 +3,7 @@
 - **Fecha:** 2026-11-29
 - **PR corregida:** #167 (`fix/admin-mfa-required`)
 - **Rama de corrección:** `fix/pr-167-mfa-policy` (stacked sobre `fix/admin-mfa-required`)
-- **HEAD revisado:** `5388ff5`
+- **HEAD revisado:** `07cd41c`
 - **Base:** `f5c820c` (`main`)
 - **Estado:** correcciones implementadas y verificadas; sin fusionar.
 
