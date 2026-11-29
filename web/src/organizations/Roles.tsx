@@ -18,6 +18,20 @@ import { useI18n } from '../i18n.js';
 import type { ApiClient, Member, Permission, Role } from '../api/types.js';
 
 /** Role catalog and member assignments. */
+export function roleAssignmentDiff(
+  original: Role[],
+  pending: Role[],
+  catalog: Role[],
+): { grant: string[]; revoke: string[] } {
+  const before = new Set(original.map((role) => role.id));
+  const after = new Set(pending.map((role) => role.id));
+  const existing = new Set(catalog.map((role) => role.id));
+  return {
+    grant: [...after].filter((id) => existing.has(id) && !before.has(id)),
+    revoke: [...before].filter((id) => !after.has(id)),
+  };
+}
+
 export function RolesSection({
   client,
   organizationId,
@@ -42,6 +56,7 @@ export function RolesSection({
   const [pending, setPending] = useState(false);
   const [assigning, setAssigning] = useState<Member | null>(null);
   const [assigned, setAssigned] = useState<Role[]>([]);
+  const [originalAssigned, setOriginalAssigned] = useState<Role[]>([]);
 
   const canManage = permissions.includes('org.role.manage');
   const canAssign = permissions.includes('org.role.assign');
@@ -112,9 +127,12 @@ export function RolesSection({
   async function openAssign(member: Member) {
     setAssigning(member);
     try {
-      setAssigned(await client.membershipRoles(organizationId, member.membershipId));
+      const current = await client.membershipRoles(organizationId, member.membershipId);
+      setAssigned(current);
+      setOriginalAssigned(current);
     } catch {
       setAssigned([]);
+      setOriginalAssigned([]);
     }
   }
 
@@ -122,15 +140,14 @@ export function RolesSection({
     if (!assigning) return;
     setPending(true);
     try {
-      const current = new Set(assigned.map((role) => role.id));
-      for (const role of roles ?? []) {
-        const was = assigned.some((item) => item.id === role.id);
-        const wants = current.has(role.id);
-        if (wants && !was) await client.assignRole(organizationId, assigning.membershipId, role.id);
-        if (!wants && was) {
-          await client.unassignRole(organizationId, assigning.membershipId, role.id);
-        }
+      const { grant, revoke } = roleAssignmentDiff(originalAssigned, assigned, roles ?? []);
+      for (const roleId of grant) {
+        await client.assignRole(organizationId, assigning.membershipId, roleId);
       }
+      for (const roleId of revoke) {
+        await client.unassignRole(organizationId, assigning.membershipId, roleId);
+      }
+      setAssigned(await client.membershipRoles(organizationId, assigning.membershipId));
       setAssigning(null);
       notify({ title: t('Roles actualizados'), tone: 'success' });
     } catch {

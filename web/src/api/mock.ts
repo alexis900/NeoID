@@ -244,6 +244,7 @@ export const mockClient: ApiClient = {
     return [
       { key: 'org.group.manage', description: 'Gestionar grupos', category: 'org' },
       { key: 'org.role.manage', description: 'Gestionar roles', category: 'org' },
+      { key: 'org.role.assign', description: 'Asignar roles', category: 'org' },
     ];
   },
   async myPermissions() {

@@ -36,6 +36,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Fixed
 
+- El diálogo de roles compara contra una instantánea original y ejecuta `assignRole`/`unassignRole` reales, recargando desde el servidor; el mock incluye `org.role.assign`.
 - El backup cifrado calcula el SHA-256 del `.age` final; el restore verifica el checksum, descifra a un temporal y pasa la URL de BD por fichero, sin contraseña en argumentos.
 - Todas las respuestas incluyen cabeceras de seguridad; el cuerpo HTTP se limita a 2 MiB y los endpoints OAuth tienen un límite compartido por IP/ruta con 429 y `Retry-After`.
 - Las denegaciones MFA de tenant y las sesiones expiradas emiten `auth.mfa.failed` y `session.expired`; los errores de auditoría se registran.

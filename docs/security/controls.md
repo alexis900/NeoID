@@ -58,6 +58,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Usuarios no administradores | MFA es opcional salvo que una organización active `mfa_required`. Desactivar MFA exige contraseña y step-up, elimina el factor, recovery codes y challenges, y revoca todas las sesiones en la misma transacción |
 | Política de organización | `mfa_required` se evalúa contra la organización de cada operación, no solo en el login. Sin factor, la sesión queda limitada a inscripción, estado y logout; con factor y `aal=1`, a step-up, cambio de organización, estado y logout |
 | Ciclo de vida admin | Suspender o eliminar un usuario retira `platform_admins` y roles de plataforma; el último administrador no puede revocarse. Mover una membresía con roles/grupos devuelve 409, revoca sesiones y audita origen/destino |
+| Asignación de roles UI | La consola compara contra la instantánea original, llama a assign/unassign y recarga desde el servidor; no muestra éxito sin llamada real |
 | Último owner | La comprobación de último owner y la mutación se ejecutan en la misma transacción con `organizations FOR UPDATE`; el recuento exige membresía e identidad activas |
 | Step-up de tenant | Toda mutación de tenant bajo `guard(...)` exige step-up ≤5 min si la identidad tiene factor; las lecturas no lo exigen |
 | Namespaces de aplicación | El slug no puede ser `platform`, `org`, `neoid`, `openid`, `profile`, `email`, `offline_access` ni una categoría existente; las claves de permiso deben ser nuevas y llevar el prefijo del slug |
