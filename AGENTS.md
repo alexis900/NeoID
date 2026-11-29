@@ -83,12 +83,15 @@ cargo run -p neoid-server -- cleanup
 cargo run -p neoid-server -- audit verify
 cargo run -p neoid-server -- keys rotate
 cargo run -p neoid-server -- keys reencrypt
+cargo run -p neoid-server -- keys verify
 cargo run -p neoid-server -- serve
 ```
 
-- `cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días), entradas de throttle (1 día) y estado OIDC caducado (authorization requests, familias de refresh y revocaciones de acceso); no purga auditoría.
+- Tras aplicar la migración `0023`, ejecuta `keys reencrypt` una vez con la master key actual para actualizar las filas del formato heredado al formato v2 (HKDF y AAD ligado a fila); `keys verify` comprueba que no queda ninguna fila en v1.
+
+- `cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días), entradas de throttle (1 día), factores TOTP desactivados (30 días), claves de firma retiradas (30 días) y estado OIDC caducado (authorization requests, familias de refresh y revocaciones de acceso); no purga auditoría.
 - `deploy/db/init/01-roles.sh` solo se ejecuta al inicializar un volumen vacío. Para bases existentes, los cambios de roles o privilegios van en una migración.
-- En producción la configuración falla si el issuer no es HTTPS, `cookie_secure` es false o `master_key` tiene menos de 32 bytes.
+- En producción la configuración falla si el issuer no es HTTPS, `cookie_secure` es false o `master_key`/`master_key_previous` tienen menos de 32 bytes. La rotación de la master key usa `NEOID_MASTER_KEY_VERSION` y `NEOID_MASTER_KEY_PREVIOUS`; `keys reencrypt` migra firma, TOTP y correo y `keys verify` es la puerta para retirar la clave anterior.
 
 ## Consola web
 
@@ -134,6 +137,7 @@ docker compose ps
 - **Ámbitos:** el crate o área tocada (`core`, `identity`, `orgs`, `groups`, `authn`, `authz`, `apps`, `oidc`, `audit`, `api`, `server`, `web`, `neoui`, `deploy`, `docs`, `email`, `settings`, `admin`).
 - `Refs #123`; `Closes #123` solo si se cumplen todos los criterios. `BREAKING CHANGE:` cuando rompa compatibilidad.
 - Un commit, un cambio coherente; no mezcles refactors con features ni formato con lógica.
+- En tareas largas, ve creando commits pequeños y coherentes en la rama de trabajo a medida que avanzas; no abras PRs hasta que el usuario lo pida o la tarea esté lista para revisión.
 - Checklist del PR en `.github/PULL_REQUEST_TEMPLATE.md`: issue, tests, cross-tenant, migración desde base vacía, auditoría, OpenAPI, docs/ADR, CHANGELOG, ausencia de secretos/PII y CI verde.
 - Licencia Apache-2.0 (D13, [ADR-0012](docs/adr/0012-apache-2.0-license.md)); el código de este repositorio se distribuye bajo ese término. NeoUI también es Apache-2.0 desde 0.1.7.
 
@@ -141,6 +145,7 @@ docker compose ps
 
 - Contrato: `docs/security/controls.md`; eventos: `docs/security/audit-events.md`; perfil OIDC: `docs/security/oidc-profile.md`; modelo de amenazas: `docs/security/threat-model.md`.
 - `TenantScope` se deriva de la sesión y del path; el `organization_id` nunca viene del cuerpo. Toda consulta de tenant necesita un test cross-tenant.
+- La política `mfa_required` se evalúa contra la organización de cada operación de tenant (`TenantScope`, guard y OIDC), no solo en el login; una ruta nueva que resuelva sesión debe pasar por la puerta de `crates/neoid-api/src/tenant.rs`.
 - Las rutas de tenant se cablean en `crates/neoid-api/src/routes.rs` y se protegen con `guard(...)`; una ruta nueva sin guard es un fallo de autorización.
 - Las operaciones sensibles exigen step-up de ≤5 min; no basta con `require_admin`.
 - La auditoría es append-only por contrato (`AC-07`); no añadas código que actualice o borre `audit_events`.

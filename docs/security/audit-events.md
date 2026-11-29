@@ -35,7 +35,9 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `auth.mfa.verified` | allowed | identidad | — | factor | high |
 | `auth.mfa.failed` | denied | identidad (si existe) | — | intento | high |
 | `auth.mfa.enrolled` | allowed | identidad | — | factor | high |
+| `auth.mfa.enrollment_required` | allowed | identidad | — | política de organización | medium |
 | `auth.mfa.disabled` | allowed | identidad | — | factor | high |
+| `auth.mfa.recovery_codes.regenerated` | allowed | identidad | — | factor; metadata `count` | high |
 | `auth.password.changed` | allowed | identidad | — | identidad | high |
 | `auth.recovery.requested` | allowed | — | — | cuenta | high |
 | `auth.recovery.completed` | allowed | identidad | — | identidad | high |
@@ -44,6 +46,7 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `identity.email.verified` | allowed | identidad | — | email | medium |
 | `tenant.resolve` | denied | identidad | organización | organización | low |
 | `tenant.switch` | denied | identidad | organización | organización | medium |
+| `tenant.switched` | allowed | identidad | organización destino | organización | medium |
 | `access.denied` | denied | identidad | organización | permiso | high |
 
 ### Organizaciones, miembros e invitaciones
@@ -88,7 +91,11 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `oidc.refresh.revoked` | allowed | identidad | organización | familia de refresh | high |
 | `oidc.logout` | allowed | identidad | organización | sesión | high |
 | `oidc.keys.rotated` | allowed | — | — | claves de firma | critical |
-| `oidc.master_key.rotated` | allowed | — | — | claves de firma | critical |
+| `crypto.master_key.rotation.started` | allowed | — | — | master key | critical |
+| `crypto.master_key.rotation.completed` | allowed | — | — | master key | critical |
+| `crypto.master_key.rotation.failed` | allowed | — | — | master key | critical |
+| `crypto.master_key.verification.completed` | allowed | — | — | master key | high |
+| `crypto.master_key.verification.failed` | allowed | — | — | master key | high |
 | `audit.exported` | allowed | identidad | organización/— | formato | medium |
 
 ### Administración de plataforma
@@ -102,6 +109,7 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `admin.user.update` | allowed | admin | — | identidad | high |
 | `admin.user.delete` | allowed | admin | — | identidad | critical |
 | `admin.membership.move` | allowed | admin | origen/destino | identidad | critical |
+| `admin.user.mfa.reset` | allowed | admin | — | id de usuario; metadata `user_id`, `mfa_was_enabled`, `revoked_sessions` | critical |
 | `admin.email.update` | allowed | admin | — | configuración SMTP | high |
 
 ## Reglas de emisión
@@ -113,10 +121,15 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 5. **Denegaciones incluidas.** Un acceso denegado, un login fallido, un refresh reutilizado o un consentimiento rechazado son eventos, no logs.
 6. **Correlación.** `request_id` conecta auditoría, logs y trazas.
 7. **Append-only.** Ningún módulo actualiza o borra `audit_events`. Cada evento se encadena por SHA-256 y se verifica con `neoid-server audit verify`.
+8. **Referencias históricas.** `actor_identity_id` y `organization_id` no tienen FK mutable: borrar la entidad no reescribe el evento ni rompe la cadena.
+9. **Atomicidad explícita.** Las operaciones que lo exigen, como el reset administrativo de MFA, escriben el evento en la misma transacción que el cambio de dominio.
 
 ## Huecos conocidos
 
 - Rotación de secretos de cliente y deshabilitación de aplicaciones: pendientes de implementación; añadir sus eventos cuando exista la operación.
-- Rotación de claves de firma y master key: eventos definidos en #127.
+- La rotación de material de firma emite `oidc.keys.rotated`; la rotación de la
+  master key emite `crypto.master_key.rotation.*` y la verificación
+  `crypto.master_key.verification.*`, con versiones y conteos en `metadata` pero
+  sin material de clave.
 - La cadena de integridad se implementó en #125 y la consulta/exportación en #126.
 - La revisión de #129 valida que la cobertura siga siendo completa.

@@ -32,7 +32,7 @@
 | Riesgo | Severidad | Estado |
 |---|---|---|
 | El envío SMTP es síncrono dentro de la petición; un servidor lento ocupa un worker hasta el timeout. | Baja | Aceptado para 0.2.2; mover a cola con `spawn_blocking` en M4. |
-| La clave AES se deriva con SHA-256 del `master_key` en lugar de HKDF con contexto. | Baja | Aceptado; el `master_key` es de alta entropía. Migrar a HKDF antes de 1.0. |
+| La clave AES se deriva con SHA-256 del `master_key` en lugar de HKDF con contexto. | Baja | Mitigado: el formato v2 usa HKDF-SHA-256 y AAD de columna; v1 solo se conserva hasta ejecutar `keys reencrypt`. Ver [ADR-0018](../../adr/0018-master-key-versioning.md). |
 | El host SMTP lo elige un administrador y permite conexiones a la red interna. | Baja | Aceptado; solo administradores de plataforma. Aplicar política de egreso en despliegue. |
 | La consulta pública de invitación no tiene rate limiting dedicado. | Baja | Aceptado; el token de 256 bits hace inviable la fuerza bruta. |
 | `Cache-Control: no-store` depende de Caddy, no de la aplicación. | Baja | Aceptado; añadir cabecera en la API como defensa en profundidad. |

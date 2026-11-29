@@ -27,6 +27,7 @@ Una flecha significa «puede depender de». Las dependencias no declaradas está
 
 - Identificadores tipados, tiempo, paginación, errores de dominio.
 - Configuración validada y secretos.
+- `MasterKeyRing`: resolución de la generación activa y la anterior de la master key.
 - Trait `AuditSink` y tipos de evento.
 - Utilidades de hash, tokens opacos y comparación constante.
 - **No depende de** `axum`, `sqlx` ni de ningún dominio.

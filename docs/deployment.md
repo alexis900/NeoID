@@ -66,6 +66,8 @@ Variables de entorno del despliegue:
 | `NEOID_HTTP_PORT` | `80` | Puerto público de HTTP |
 | `NEOID_HTTPS_PORT` | `443` | Puerto público de HTTPS |
 | `NEOID_ADMIN_IDENTITIES` | vacío | UUIDs de administradores de plataforma, separados por comas |
+| `NEOID_MASTER_KEY_VERSION` | `1` | Generación de la master key usada para nuevas escrituras |
+| `NEOID_MASTER_KEY_PREVIOUS` | vacío | Clave anterior durante una rotación; admite `_FILE` |
 | `RUST_LOG` | `info,tower_http=warn` | Filtro de logs |
 
 ## Secretos
@@ -93,7 +95,50 @@ Los roles se crean al inicializar un volumen vacío. Si actualizas una instalaci
 
 Compose los monta como secretos en `/run/secrets/` y la aplicación los lee mediante las variables `NEOID_DATABASE_URL_FILE` y `NEOID_MASTER_KEY_FILE`. Cualquier variable `NEOID_*` admite el sufijo `_FILE`, también en systemd con `LoadCredential`.
 
-En producción, rota el `master_key` solo con un procedimiento que recifre los datos dependientes; hasta que exista, trátalo como inmutable.
+### Rotación de la master key
+
+La master key protege las claves de firma, los secretos TOTP y las credenciales de
+correo. La rotación es una operación de configuración más CLI y **no** cambia el
+material de firma ni los `kid`. Sigue el runbook de
+[ADR-0018](adr/0018-master-key-versioning.md):
+
+1. Backup de PostgreSQL y de la clave actual, en ubicaciones separadas. Conserva
+   ambas hasta completar la verificación y la ventana de rollback.
+2. Generar la clave nueva (32 bytes aleatorios) y guardarla en el gestor de
+   secretos **antes** de tocar nada.
+3. Configurar:
+   - `NEOID_MASTER_KEY` = clave nueva;
+   - `NEOID_MASTER_KEY_VERSION` = versión anterior + 1;
+   - `NEOID_MASTER_KEY_PREVIOUS` = clave anterior.
+   En Docker, montar un secreto `master_key_previous` y usar
+   `NEOID_MASTER_KEY_PREVIOUS_FILE`.
+4. Reiniciar todas las instancias (rolling restart). El servidor escribe con la
+   versión nueva y puede leer la anterior.
+5. Ejecutar `neoid-server keys reencrypt`. Migra firma, TOTP y correo.
+6. Ejecutar `neoid-server keys verify`. Descifra todas las filas de los tres
+   almacenes, comprueba el AAD de cada propósito y falla si queda alguna en una
+   versión distinta de la activa. Debe devolver 0 filas pendientes y 0 errores.
+7. Retirar `NEOID_MASTER_KEY_PREVIOUS`, reiniciar y repetir `keys verify`.
+   Los pares de correo sin ciphertext no necesitan clave: sus versiones no se
+   tienen en cuenta y el recifrado las normaliza.
+8. Archivar la clave anterior según la política de retención.
+
+Al arrancar, `serve` comprueba las versiones y descifra una muestra de cada
+almacén (un secreto TOTP, las credenciales de correo y las claves de firma). Si
+la master key configurada no descifra esos datos, el proceso no abre el puerto.
+Un almacén con filas en formato heredado se omite solo a sí mismo y no desactiva
+el sondeo de los demás.
+
+La verificación completa sigue siendo `keys verify`; el sondeo de arranque no
+sustituye al comando antes de retirar la clave anterior.
+
+`NEOID_MASTER_KEY_NEW[_FILE]` ya no se usa: el CLI lee la misma configuración que
+el servidor. Para revertir una migración completa antes de retirar la clave
+anterior, usa `keys reencrypt --target-version <anterior>`.
+
+Perder la clave activa y la anterior antes de completar la migración destruye los
+secretos TOTP y las credenciales de correo. No hay recuperación criptográfica sin
+una de las dos.
 
 ## Administración
 
@@ -110,7 +155,7 @@ export NEOID_ADMIN_IDENTITIES=085592d9-c876-4311-93bf-d300c28982c7
 docker compose up -d
 ```
 
-`NEOID_ADMIN_IDENTITIES` solo hace bootstrap: los UUID se persisten en `platform_admins`. Quitarlos de la variable no revoca el acceso. Para revocar, otro administrador debe llamar a `PUT /v1/admin/users/{id}/admin` con `{"is_admin": false}`.
+`NEOID_ADMIN_IDENTITIES` solo hace bootstrap: los UUID se persisten en `platform_admins`. Quitarlos de la variable no revoca el acceso. Para revocar, otro administrador debe llamar a `PUT /v1/admin/users/{id}/admin` con `{"is_admin": false}`. Si un usuario pierde su segundo factor, otro administrador con step-up puede desactivarlo con `DELETE /v1/admin/users/{id}/mfa` o con la acción **Restablecer segundo factor** de la consola de usuarios. La desactivación, la revocación de todas las sesiones del usuario y el evento `admin.user.mfa.reset` se confirman en una sola transacción: un fallo devuelve 500 sin cambios, un usuario inexistente 404 y el auto-reset 409. El aviso por correo se envía después del commit.
 
 ## Correo saliente
 
@@ -153,7 +198,7 @@ El comando imprime una URL y un código. Al autorizar, el refresh token queda ci
 | `NEOID_EMAIL_OAUTH2_CLIENT_SECRET` | vacío | Secreto del cliente; admite `_FILE` |
 | `NEOID_EMAIL_OAUTH2_SCOPE` | `https://outlook.office.com/SMTP.Send offline_access` | Scopes solicitados |
 
-Para desconectar y volver a contraseña: guarda `auth = password` en la consola o llama a `DELETE /v1/admin/email/oauth2`; el refresh token se borra. Rotar `master_key` invalida el token y exige repetir el paso 4. El detalle está en [ADR-0010](adr/0010-email-oauth2.md).
+Para desconectar y volver a contraseña: guarda `auth = password` en la consola o llama a `DELETE /v1/admin/email/oauth2`; el refresh token se borra. Rotar la master key con el runbook anterior recifra el refresh token y no exige repetir el flujo; solo hay que repetirlo si se restaura un backup de una generación cuya clave ya no se posee. El detalle está en [ADR-0010](adr/0010-email-oauth2.md).
 
 ## Volúmenes
 
@@ -169,6 +214,17 @@ Copia de seguridad:
 ```bash
 docker compose exec -T db pg_dump -U neoid_owner -Fc neoid > neoid-$(date +%F).dump
 ```
+
+Simulacro de restauración con verificación criptográfica:
+
+```bash
+NEOID_RESTORE_ALLOW=1 NEOID_RESTORE_VERIFY=1 \
+  ./scripts/restore-verify.sh neoid-$(date +%F).dump
+```
+
+El simulacro restaura en una base desechable y ejecuta `neoid-server keys verify`
+con la master key actual. Un backup cifrado con otra generación de clave falla el
+simulacro en lugar de pasar solo por conteo de filas.
 
 Restauración sobre una base vacía:
 
@@ -187,6 +243,22 @@ git pull
 docker compose build
 docker compose up -d
 ```
+
+### Actualización al formato criptográfico v2
+
+La migración `0023` añade `crypto_version`. Las filas existentes quedan en la
+versión 1 (formato heredado) y el servidor las sigue leyendo, pero `keys verify`
+falla hasta completar la actualización. Tras desplegar esta versión, ejecuta una
+vez con la master key actual:
+
+```bash
+neoid-server keys reencrypt
+neoid-server keys verify
+```
+
+El recifrado conserva la generación de la master key y solo actualiza el formato
+(HKDF-SHA-256 y AAD ligado a fila). Después, la rotación normal de la master key
+sigue el runbook de [ADR-0018](adr/0018-master-key-versioning.md).
 
 Compose vuelve a ejecutar `migrate`; si una migración falla, `neoid` no arranca y `/readyz` lo refleja. Para inspeccionar el estado:
 
@@ -248,7 +320,7 @@ El throttle de login, MFA y recuperación persiste en PostgreSQL (`throttle_entr
 
 ### Retención
 
-`cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días) y entradas de throttle sin actividad (1 día). La auditoría no se purga automáticamente en 0.x; su retención es una decisión del operador.
+`cleanup` purga `email_tokens` (7 días), sesiones caducadas o revocadas (7 días), challenges MFA (1 día), invitaciones (30 días), entradas de throttle sin actividad (1 día), factores TOTP desactivados (30 días) y claves de firma retiradas (30 días). La auditoría no se purga automáticamente en 0.x; su retención es una decisión del operador.
 
 ## Problemas frecuentes
 
@@ -260,6 +332,10 @@ El throttle de login, MFA y recuperación persiste en PostgreSQL (`throttle_entr
 | Caddy no obtiene certificado | DNS sin apuntar al host, puertos 80/443 cerrados o dominio duplicado |
 | `permission denied` al leer un secreto | Fichero sin permisos de lectura para el usuario 65532 |
 | `neoid` no arranca y menciona `master_key` | Secreto ausente o de menos de 32 bytes en producción |
+| `previous master key is not configured` | Quedan filas de la generación anterior y falta `NEOID_MASTER_KEY_PREVIOUS`; ejecuta `keys reencrypt` con ambas claves o restaura la clave anterior |
+| `unsupported master key version` | `NEOID_MASTER_KEY_VERSION` no coincide con la generación de las filas; revisa la configuración antes de escribir |
+| `keys verify` falla con filas pendientes | La migración se interrumpió o una instancia antigua escribió después; relanza `keys reencrypt` y repite la verificación |
+| `audit verify` falla tras borrar una identidad u organización | La base se migró antes de `0024` y conserva eventos mutados; no se reparan automáticamente. Restaura el backup o abre una época de cadena con un procedimiento auditado |
 
 ## Referencias
 

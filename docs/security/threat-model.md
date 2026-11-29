@@ -57,8 +57,11 @@ PostgreSQL  ── red privada, sin exposición pública
 | Token de acceso robado | Red del cliente | TTL 10 min, `aud` estricto, denylist `jti` | Uso dentro del TTL |
 | Escalada de privilegios | Roles y grupos | Permisos en backend, no amplificación, step-up, último owner | Error de implementación; matriz de tests |
 | IDOR cross-tenant | IDs en rutas | `TenantScope`, FKs compuestas, 404 uniforme, tests | Consulta nueva sin test |
+| Bypass de política MFA por tenant | Membresía o política añadida tras el login | Política evaluada en cada operación de tenant y OIDC, no solo en el login; el cambio de organización no persiste el destino sin step-up | Sesión ya emitida si se desactiva la comprobación en una ruta nueva |
+| Herencia de step-up | Token robado y rotación concurrente | Step-up y rotación en un compare-and-swap sobre el token presentado | Ventana si el atacante usa el token antes de la rotación |
 | Insider admin | Consola | Auditoría inmutable, separación de roles, step-up, revisión | Administrador de plataforma es root por diseño |
-| Robo de claves | Disco, backup | Envelope encryption, master key externa, rotación, permisos 0400 | Compromiso del host |
+| Robo de claves | Disco, backup | AES-256-GCM, HKDF-SHA-256, AAD ligado a fila, generaciones por fila, rotación verificada y permisos restringidos | Compromiso del host |
+| Borrado de entidad auditada | Identidad u organización eliminada | Referencias históricas sin FK mutable; el borrado no altera el evento ni la cadena | Manipulación por el owner de la base |
 | Fuga en logs | Errores y tracing | Redacción, `secrecy`, sin PII innecesaria | Logs de proxy mal configurados |
 | Supply chain | Dependencias e imagen | Lockfiles, `cargo-deny`, `cargo-audit`, imagen mínima, SBOM | Vulnerabilidad desconocida |
 | Denegación de servicio | Endpoints costosos | Límites de cuerpo, rate limit, Argon2 calibrado, timeouts | Ataque volumétrico; mitiga el proxy |
@@ -79,7 +82,18 @@ PostgreSQL  ── red privada, sin exposición pública
 ## Riesgos residuales aceptados
 
 - TOTP no es resistente a phishing en tiempo real; passkeys queda como evolución posterior a 1.0.
-- El administrador de plataforma puede operar sobre cualquier organización; se compensa con auditoría y step-up.
+- El administrador de plataforma puede operar sobre cualquier organización; se
+  compensa con auditoría y step-up. **Decisión recomendada:** exigir un factor
+  MFA a toda cuenta `platform_admin` (o documentar una excepción break-glass con
+  credenciales custodiadas), porque `require_step_up` es un no-op cuando el
+  administrador no tiene factor. No se cambia en esta remediación: afecta a la
+  política global y requiere decisión de producto.
+- Las sesiones de otros dispositivos no se revocan al desactivar MFA; conservan
+  `aal=2` hasta caducar y `require_step_up` deja de exigir código. Aceptado
+  hasta definir si la desactivación debe bloquearse cuando alguna organización
+  activa exige MFA.
+- Un cambio de organización no revoca access tokens ni familias de refresh OIDC
+  ya emitidos para el tenant anterior; siguen vigentes hasta su expiración.
 - La aplicación es un único proceso en 0.x; la alta disponibilidad no forma parte del alcance.
 - El throttle persiste en PostgreSQL y se comparte entre réplicas; si la base no está disponible, la autenticación falla cerrada.
 - La verificación de email depende del proveedor SMTP configurado.

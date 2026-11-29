@@ -40,7 +40,7 @@ No se implementan implicit, hybrid, client credentials ni device code en 0.x.
 }
 ```
 
-`issuer` debe ser una URL absoluta HTTPS sin barra final, configurada de forma explícita. Las claves de firma se persisten cifradas con la master key y sobreviven a reinicios y a varias instancias. `neoid-server keys rotate` rota la clave actual, publica el solapamiento en JWKS durante un día y permite verificar tokens anteriores; `neoid-server keys reencrypt` rota la master key de forma transaccional. Ver [ADR-0017](../adr/0017-key-rotation.md).
+`issuer` debe ser una URL absoluta HTTPS sin barra final, configurada de forma explícita. Las claves de firma se persisten cifradas con la master key (formato v2: HKDF-SHA-256 y AAD=`kid`) y sobreviven a reinicios y a varias instancias. `neoid-server keys rotate` rota el material de firma, publica el solapamiento en JWKS durante un día y permite verificar tokens anteriores. La master key se rota con versiones por fila: `neoid-server keys reencrypt` migra firma, TOTP y correo, y `neoid-server keys verify` comprueba el resultado. Ver [ADR-0017](../adr/0017-key-rotation.md) y [ADR-0018](../adr/0018-master-key-versioning.md).
 
 Los scopes de aplicación (`<app>.*`) se registran por aplicación y cliente; no se enumeran en discovery. Un cliente solo puede solicitar los que tenga en `client_allowed_scopes`.
 
@@ -79,6 +79,8 @@ El código se consume de forma atómica. Un segundo canje, un `code_verifier` in
 | `offline_access` | Habilita refresh token |
 
 `sub` es el UUID global de la identidad (D5). `acr` refleja el nivel de autenticación (`urn:neoid:aal1`, `urn:neoid:aal2`); `amr` lista los métodos usados (`pwd`, `totp`, `recovery`). `sid` identifica la sesión del OP para logout.
+
+Antes de emitir un código, `/oauth2/authorize` evalúa `mfa_required` de la organización que el flujo resolverá: el slug `neoid_organization`, la organización activa o la única membresía activa. Una sesión `aal=1` recibe `access_denied`/403 en lugar de un código para una organización que exige segundo factor. El consentimiento y el canje (incluido refresh) vuelven a comprobar membresía y política, de modo que un cambio durante la ventana de 10 minutos no emite tokens `aal1`.
 
 Los claims de organización (`org`, `org_id`) se incluyen siempre que haya una organización activa. Los permisos y roles solo se incluyen si el cliente pidió el scope correspondiente.
 

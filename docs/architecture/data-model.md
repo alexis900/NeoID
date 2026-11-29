@@ -35,11 +35,13 @@ La identidad no pertenece a ninguna organización. Es la cuenta única que se re
 
 ### `totp_factors`
 
-`id`, `identity_id`, `secret_ciphertext`, `secret_nonce`, `algorithm`, `digits`, `period`, `confirmed_at`, `last_used_step`, `disabled_at`.
+`id`, `identity_id`, `secret_ciphertext`, `secret_nonce`, `secret_key_version`, `secret_crypto_version`, `algorithm`, `digits`, `period`, `confirmed_at`, `last_used_step`, `disabled_at`.
 
 ### `recovery_codes`
 
-`id`, `identity_id`, `code_hash`, `used_at`, `created_at`.
+`id`, `identity_id`, `code_hash`, `used_at`, `created_at`. Al regenerarlos se
+borran todos los de la identidad y se insertan los nuevos en la misma
+transacción; solo los hashes llegan a la base de datos.
 
 ### `mfa_challenges`
 
@@ -177,7 +179,13 @@ org.audit.read             org.invitation.manage
 
 ### `sessions`
 
-`id`, `identity_id`, `kind` (`admin`, `sso`, `account`), `token_hash` (unique), `organization_id`, `amr` (text[]), `aal`, `step_up_at`, `idle_seconds`, `absolute_seconds`, `ip`, `user_agent`, `created_at`, `last_seen_at`, `idle_expires_at`, `absolute_expires_at`, `revoked_at`, `revoke_reason`.
+`id`, `identity_id`, `kind` (`admin`, `sso`, `account`), `token_hash` (unique), `organization_id`, `amr` (text[]), `aal`, `step_up_at`, `mfa_enrollment_required`, `idle_seconds`, `absolute_seconds`, `ip`, `user_agent`, `created_at`, `last_seen_at`, `idle_expires_at`, `absolute_expires_at`, `revoked_at`, `revoke_reason`.
+
+`mfa_enrollment_required` marca la sesión creada para inscribir un factor. La
+necesidad de verificar un factor ya existente (`mfa_verification_required`) se
+calcula por petición contra la política actual de la organización y no se
+almacena, para que un cambio de política o de membresía surta efecto en la
+siguiente operación.
 
 ### `authorization_requests`
 
@@ -201,7 +209,11 @@ org.audit.read             org.invitation.manage
 
 ### `signing_keys`
 
-`kid` PK, `alg`, `public_jwk` (jsonb), `private_key_ciphertext`, `private_key_nonce`, `status` (`next`, `current`, `retired`), `created_at`, `activated_at`, `retired_at`.
+`kid` PK, `alg`, `public_jwk` (jsonb), `private_key_ciphertext`, `private_key_nonce`, `key_version`, `crypto_version`, `status` (`next`, `current`, `retired`), `created_at`, `activated_at`, `retired_at`.
+
+### `email_settings`
+
+Fila única (`id` boolean). `mode`, `auth`, `host`, `port`, `username`, `from_address`, `tls`, `password_ciphertext`, `password_nonce`, `password_key_version`, `password_crypto_version`, `oauth2_refresh_ciphertext`, `oauth2_refresh_nonce`, `oauth2_refresh_key_version`, `oauth2_refresh_crypto_version`, `oauth2_connected_at`, `updated_at`, `updated_by`. Los pares ciphertext/nonce son ambos nulos o ambos presentes.
 
 ### `consents`
 
@@ -214,6 +226,7 @@ org.audit.read             org.invitation.manage
 `id` (bigserial), `occurred_at`, `actor_identity_id`, `organization_id`, `action`, `resource`, `outcome` (`allowed`, `denied`), `request_id`, `metadata` (jsonb), `prev_hash` (bytea), `hash` (bytea).
 
 - Append-only: sin `UPDATE` ni `DELETE`.
+- `actor_identity_id` y `organization_id` son referencias históricas sin FK mutable: borrar la entidad no modifica el evento.
 - Cadena SHA-256 verificable con `neoid-server audit verify`; `prev_hash` enlaza con el evento anterior y `hash` cubre el contenido canónico.
 - Particionado mensual cuando el volumen lo justifique.
 
