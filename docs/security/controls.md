@@ -41,6 +41,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Ventana | ±1 paso |
 | Secreto | AES-256-GCM; v2 con HKDF-SHA-256 y AAD=`factor_id ‖ identity_id` |
 | Replay | Rechazo si `step <= last_used_step` |
+| Reset de contraseña | Una nueva solicitud marca como usados los tokens anteriores; solo el más reciente puede consumirse |
 | Recovery codes | 10 códigos de 128 bits, hash SHA-256, un solo uso |
 | Challenge de login | 5 min, un solo uso, máximo 5 intentos |
 | Step-up | 5 min, rota el token de sesión |
@@ -59,6 +60,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Cambio de organización | El destino se evalúa en dominio antes de rotar. Sin factor se crea una sesión de inscripción; con factor y `aal<2` se responde `step-up required` y no se cambia el tenant. La rotación es transaccional y no amplía la caducidad ni los límites |
 | Step-up | Se aplica y rota el token en un único compare-and-swap sobre el token presentado; una rotación concurrente no hereda la elevación |
 | Login y cambio de contraseña | El login verifica la contraseña y crea el challenge o la sesión en una transacción con bloqueo compartido de identidad; `change_password` usa el mismo bloqueo (`FOR UPDATE`), verifica el hash dentro de la transacción y revoca sesiones. Un login en vuelo no sobrevive al cambio |
+| Reset de contraseña | Una nueva solicitud marca como usados los tokens anteriores; solo el más reciente puede consumirse |
 | Recovery codes | Se regeneran desde la cuenta con step-up fresco; el step-up se consume en la misma transacción y los códigos anteriores dejan de valer |
 | Identidad activa | `validate` y `verify_mfa` exigen `identities.status='active'`, también con challenges pendientes |
 | Reset administrativo | Factor, recovery codes, challenges, sesiones y evento de auditoría en una sola transacción |
