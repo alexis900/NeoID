@@ -426,6 +426,35 @@ async fn reauthentication_throttle_is_per_address() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn unknown_email_burst_cannot_exceed_the_ip_threshold() {
+    let fixture = fixture().await;
+    let mut tasks = Vec::new();
+    for index in 0..40 {
+        let auth = fixture.auth.clone();
+        let email = EmailAddress::parse(&format!("unknown-{index}@example.com")).expect("email");
+        tasks.push(tokio::spawn(async move {
+            auth.login(&email, "wrong password value", Some("10.9.0.6"))
+                .await
+        }));
+    }
+    let mut invalid = 0;
+    let mut locked = 0;
+    for task in tasks {
+        match task.await.expect("join") {
+            Err(AuthnError::InvalidCredentials) => invalid += 1,
+            Err(AuthnError::Locked(_)) => locked += 1,
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+    assert!(
+        invalid < 20,
+        "the unknown-email burst must be stopped by the IP throttle: {invalid} verified"
+    );
+    assert!(locked >= 20, "most of the burst must be locked");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn concurrent_password_reset_requests_are_throttled() {
     let fixture = fixture().await;
     let mut tasks = Vec::new();

@@ -297,6 +297,21 @@ impl SessionService {
         token: &str,
         method: &str,
     ) -> Result<SessionToken, SessionError> {
+        let mut transaction = self.pool.begin().await?;
+        let next = self
+            .elevate_and_rotate_in(&mut transaction, token, method)
+            .await?;
+        transaction.commit().await?;
+        Ok(next)
+    }
+
+    /// Applies a step-up and rotates the token inside a caller's transaction.
+    pub async fn elevate_and_rotate_in(
+        &self,
+        connection: &mut PgConnection,
+        token: &str,
+        method: &str,
+    ) -> Result<SessionToken, SessionError> {
         let hash = token::hash(token);
         let next = SessionToken::generate()?;
         let next_hash = token::hash(next.expose());
@@ -316,7 +331,7 @@ impl SessionService {
         .bind(hash.as_slice())
         .bind(next_hash.as_slice())
         .bind(method)
-        .execute(&self.pool)
+        .execute(&mut *connection)
         .await?;
         if updated.rows_affected() != 1 {
             return Err(SessionError::Invalid);

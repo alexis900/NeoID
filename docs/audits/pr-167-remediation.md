@@ -141,13 +141,15 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | NEOID-025b | El login conservaba la misma carrera de throttle | Corregido: advisory lock por cuenta e IP y check/verify/record en la misma transacción; test de ráfaga de login |
 | NEOID-025c | El throttle de MFA login y step-up tenía la misma carrera | Corregido: advisory lock por identidad e IP, check/verify/record en la transacción del challenge/factor |
 | NEOID-025d | El contador por IP no se serializaba entre cuentas | Corregido: advisory lock por IP en login, reauth y MFA; orden cuenta → IP → identidad |
-| NEOID-025e | La rama de email inexistente del login no tomaba el lock de IP | Corregido: también bloquea la IP antes del dummy hash |
+| NEOID-025e | La rama de email inexistente del login no tomaba el lock de IP | Corregido: también bloquea la IP antes del dummy hash; test de 40 emails desconocidos concurrentes |
+| NEOID-025g | Los advisory locks usaban `hashtext` de 32 bits | Corregido: `hashtextextended(..., 0)` de 64 bits |
 | NEOID-025f | `request_password_reset` tenía check/record no atómicos | Corregido: advisory locks de cuenta/IP y contabilización en la misma transacción; test de 20 solicitudes concurrentes |
 | NEOID-026 | Eventos de auditoría críticos se descartaban con `.ok()` | Corregido: emisión de tokens/código y consentimiento fallan cerrados; denegaciones/revocaciones registran el error; `set_status` y `remove` auditan y revocan en transacción |
 | NEOID-026b | `ServerError::Audit` se mapeaba a 422 con detalle interno | Corregido: 500 genérico en `oauth_api_error` |
 | NEOID-026c | `set_status`/`remove` perdían la atribución del usuario objetivo | Corregido: `resource=identity_id` y metadata de estado |
 | NEOID-026d | Auditoría de desactivar MFA, cambiar contraseña y reset seguía post-commit | Corregido: eventos dentro de la transacción; un fallo revierte la operación |
-| NEOID-026e | Auditoría de éxito de login/MFA seguía post-commit | Corregido: `auth.login.succeeded`, `session.created` y `auth.mfa.verified` dentro de la transacción |
+| NEOID-026e | Auditoría de éxito de login/MFA/step-up seguía post-commit | Corregido: `auth.login.succeeded`, `session.created` y `auth.mfa.verified` dentro de la transacción, incluido step-up |
+| NEOID-026g | `confirm_password_reset` no invalidaba challenges MFA pendientes | Corregido: se consumen en la misma transacción que el reset |
 | NEOID-026f | `confirm_password_reset` pedía otra conexión al pool bajo lock | Corregido: la política se resuelve antes de abrir la transacción |
 | NEOID-027 | `.trim()` alteraba contraseñas en inscripción/confirmación MFA | Corregido: se usa el valor exacto; solo se rechaza la cadena vacía; tests con espacios iniciales/finales y solo espacios |
 | NEOID-028 | El informe no coincidía con el HEAD real | Actualizado al HEAD final, con cifras y evidencias de esta ronda |
@@ -211,10 +213,10 @@ compartido en NAT y break-glass sin rotación de contraseña.
 |---|---|
 | `cargo fmt --all --check` | OK |
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | OK |
-| `cargo test --workspace --all-features` | **101 unitarias, 0 failed** |
+| `cargo test --workspace --all-features` | **101 pruebas no ignoradas (90 unitarias + 11 de integración), 0 failed** |
 | PostgreSQL 17 desechable + `migrate` (incluye `0025` y `0026`) | OK |
-| **134 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **134 passed, 0 failed** |
-| `neoid-server audit verify` tras la suite | `audit chain ok: 621 events` |
+| **135 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **135 passed, 0 failed** |
+| `neoid-server audit verify` tras la suite | `audit chain ok: 622 events` |
 | `cargo xtask check-arch` | OK |
 | OpenAPI regenerado y comparado | Sin deriva |
 | `node --test "web/test/**/*.test.mjs"` | 15 passed |
@@ -232,6 +234,7 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | `concurrent_reauth_burst_cannot_exceed_the_threshold` | OK: 20 intentos concurrentes no superan el umbral |
 | `concurrent_login_burst_cannot_exceed_the_threshold` | OK: 20 logins concurrentes no superan el umbral |
 | `concurrent_password_reset_requests_are_throttled` | OK: 20 solicitudes concurrentes generan un solo token de reset |
+| `unknown_email_burst_cannot_exceed_the_ip_threshold` | OK: 40 emails desconocidos concurrentes quedan frenados por el throttle de IP |
 | `mfa_reauthentication_does_not_trim_passwords` / `spaces_only_passwords_are_not_treated_as_empty` | OK: espacios iniciales/finales y solo espacios se respetan |
 | `token_issuance_fails_closed_when_the_audit_fails` | OK: fallo de auditoría → 500, familia del canje revocada y otras familias intactas |
 | `platform_auditor_roles_require_mfa` | OK: rol `platform_auditor` sin factor recibe 403 |

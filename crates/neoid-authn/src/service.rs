@@ -295,7 +295,7 @@ impl AuthnService {
         transaction: &mut PgConnection,
         account: &str,
     ) -> Result<(), AuthnError> {
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)")
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
             .bind(account)
             .execute(&mut *transaction)
             .await?;
@@ -441,6 +441,7 @@ impl AuthnService {
         let Some(row) = row else {
             let mut transaction = self.pool.begin().await?;
             Self::lock_login_throttle(&mut transaction, account).await?;
+            self.throttle.lock_ip_in(&mut transaction, ip_key).await?;
             if let Some(retry_after) = self
                 .throttle
                 .check_in(&mut transaction, account, ip_key)
@@ -801,14 +802,23 @@ impl AuthnService {
                 return Err(error.into());
             }
         };
-        let rotated = self.sessions.elevate_and_rotate(token, method).await?;
-        self.audit_allowed(
-            session.identity_id,
-            "auth.mfa.verified",
-            Some("step_up"),
-            None,
-        )
-        .await;
+        let mut transaction = self.pool.begin().await?;
+        let rotated = self
+            .sessions
+            .elevate_and_rotate_in(&mut transaction, token, method)
+            .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(session.identity_id),
+                None,
+                "auth.mfa.verified",
+                Some("step_up"),
+                None,
+                &serde_json::json!({}),
+            )
+            .await?;
+        transaction.commit().await?;
         Ok(rotated)
     }
 
@@ -1681,6 +1691,13 @@ impl AuthnService {
         sqlx::query(
             "UPDATE sessions SET revoked_at = now(), revoke_reason = 'password reset'
               WHERE identity_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(identity_id)
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            "UPDATE mfa_challenges SET consumed_at = now()
+              WHERE identity_id = $1 AND consumed_at IS NULL",
         )
         .bind(identity_id)
         .execute(&mut *transaction)
