@@ -142,10 +142,10 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | DB167-08 | `verify_mfa` retenía una conexión y pedía otras, con riesgo de agotar el pool | Corregido: lock, consumo del challenge, comprobación de estado e inserción de sesión comparten una transacción |
 | AUTH167-10 | `change_password` podía revocar sesiones mientras `verify_mfa` creaba otra | Corregido: bloqueo de identidad, invalidación de challenges y revocación en la misma transacción |
 | AUTH167-11 | Dos cambios de contraseña concurrentes verificaban la misma contraseña antigua fuera del lock | Corregido: el hash se lee y verifica dentro de la transacción con `FOR UPDATE` |
-| DB167-06 | Rotación de refresh no atómica | Corregido: claim condicional, gracia de 5 s para reintentos concurrentes, revocación de familia si falla la emisión, revalidación de sesión en canje y refresh antes de responder |
+| DB167-06 | Rotación de refresh no atómica | Corregido: claim condicional, gracia de 2 s para reintentos concurrentes, revocación de familia si falla la emisión, revalidación de sesión en canje y refresh antes de responder |
 | AUTH167-12 | Un login en vuelo podía crear sesión después de `change_password` | Corregido: el login verifica la contraseña y crea challenge/sesión bajo el bloqueo compartido de identidad |
 | AUTH167-13 | El throttle de reautenticación bloqueaba la cuenta globalmente | Corregido: cuenta por identidad y dirección, más un contador global con umbral alto para fuerza bruta distribuida |
-| AUTH167-15 | Un contador solo por dirección permitía fuerza bruta distribuida | Corregido: contador global por identidad (50 fallos) además del contador por dirección |
+| AUTH167-15 | Un contador solo por dirección permitía fuerza bruta distribuida | Corregido: contador global por identidad (100 fallos) además del contador por dirección |
 | AUTH167-14 | `change_password` no tenía throttle | Corregido: mismo throttle de reautenticación por identidad y dirección |
 | DB167-09 | La siembra del bootstrap y el marcador no eran atómicos | Corregido: lock de asesoría y una sola transacción; test con esquema aislado y tabla vacía |
 | DB167-10 | La auditoría de `set_admin` iba después del commit y no retiraba roles de plataforma | Corregido: evento en la misma transacción y `DELETE FROM platform_role_assignments` |
@@ -188,7 +188,7 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | `cargo test --workspace --all-features` | **101 unitarias, 0 failed** |
 | PostgreSQL 17 desechable + `migrate` (incluye `0025` y `0026`) | OK |
 | **128 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **128 passed, 0 failed** |
-| `neoid-server audit verify` tras la suite | `audit chain ok: 545 events` |
+| `neoid-server audit verify` tras la suite | `audit chain ok: 595 events` |
 | `cargo xtask check-arch` | OK |
 | OpenAPI regenerado y comparado | Sin deriva |
 | `node --test "web/test/**/*.test.mjs"` | 15 passed |
@@ -202,7 +202,7 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | `bootstrap_marker_prevents_reseeding_an_empty_table` | OK: esquema aislado, tabla vacía y marcador |
 | `revoking_platform_admin_revokes_existing_sessions` | OK: roles de plataforma y auditoría en la transacción |
 | `reauthentication_throttle_is_per_address` / `password_change_attempts_are_throttled` | OK: el bloqueo no cruza direcciones |
-| `distributed_reauthentication_is_globally_throttled` | OK: 50 fallos desde IPs distintas bloquean la cuenta |
+| `distributed_reauthentication_is_globally_throttled` | OK: 100 fallos desde IPs distintas bloquean la cuenta |
 | `platform_auditor_roles_require_mfa` | OK: rol `platform_auditor` sin factor recibe 403 |
 | Confirmación TOTP con contraseña incorrecta | 401, sin activar el factor |
 | GitHub Actions de la PR #167 (`architecture`, `backend`, `dependencies`, `database`, `commits`, `web`, GitGuardian) | **pass** |
@@ -229,11 +229,11 @@ compartido en NAT y break-glass sin rotación de contraseña.
    sesión y política; un validador offline no. Eliminarlo exige introspección opaca o
    validación online en todos los recursos, decisión de arquitectura fuera de esta PR.
 3. **Throttle de reautenticación:** hay contador por identidad+dirección y un contador
-   global por identidad con umbral 50. Un atacante en la misma IP/NAT que la víctima aún
-   puede provocar un bloqueo temporal; el umbral global también permite un DoS tras 50
+   global por identidad con umbral 100. Un atacante en la misma IP/NAT que la víctima aún
+   puede provocar un bloqueo temporal; el umbral global también permite un DoS tras 100
    fallos distribuidos. Es un compromiso entre disponibilidad y fuerza bruta.
 4. **Refresh, gracia de concurrencia y revocación:** un reintento concurrente dentro de
-   5 s se rechaza sin revocar la familia; un token robado usado dentro de esa ventana
+   2 s se rechaza sin revocar la familia; un token robado usado dentro de esa ventana
    tampoco dispara reuse, que es el coste de no cerrar sesiones por reintentos de red. Si
    la sesión se revoca después de la revalidación final, el access token ya emitido sigue
    válido offline hasta `exp`; UserInfo lo rechaza. Es un límite del JWT offline.

@@ -141,6 +141,19 @@ impl OidcService {
         if matches!(result, Err(ServerError::AccessDenied)) {
             self.revoke_session(session_id, "mfa policy").await?;
         }
+        if result.is_err() {
+            // The code is already consumed. Do not leave a refresh family that
+            // can never be used consistently after a partial issuance failure.
+            sqlx::query(
+                "UPDATE refresh_token_families
+                    SET revoked_at = now(), revoke_reason = 'code exchange failure'
+                  WHERE session_id = $1 AND revoked_at IS NULL",
+            )
+            .bind(session_id)
+            .execute(&self.pool)
+            .await?;
+            return result;
+        }
         if result.is_ok() {
             // A revocation may have committed while the code was being
             // exchanged. Do not hand out tokens for a session that is no
@@ -339,7 +352,7 @@ impl OidcService {
 
     async fn refresh_used_recently(&self, token_id: Uuid) -> Result<bool, ServerError> {
         let recent: bool = sqlx::query_scalar(
-            "SELECT used_at IS NOT NULL AND used_at > now() - interval '5 seconds'
+            "SELECT used_at IS NOT NULL AND used_at > now() - interval '2 seconds'
                FROM refresh_tokens WHERE id = $1",
         )
         .bind(token_id)

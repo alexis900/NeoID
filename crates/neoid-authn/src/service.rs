@@ -244,7 +244,7 @@ impl AuthnService {
             reauth_global_throttle: Arc::new(DbThrottle::new(
                 pool,
                 ThrottleConfig {
-                    account_threshold: 50,
+                    account_threshold: 100,
                     base_backoff: Duration::ZERO,
                     max_backoff: Duration::ZERO,
                     ..ThrottleConfig::default()

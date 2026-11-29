@@ -428,7 +428,7 @@ async fn reauthentication_throttle_is_per_address() {
 #[ignore = "requires PostgreSQL"]
 async fn distributed_reauthentication_is_globally_throttled() {
     let fixture = fixture().await;
-    for attempt in 0..50_u16 {
+    for attempt in 0..100_u16 {
         let ip = format!("10.1.{}.{}", attempt / 250, attempt % 250 + 1);
         let error = fixture
             .auth
