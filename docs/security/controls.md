@@ -43,6 +43,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Replay | Rechazo si `step <= last_used_step` |
 | Redirección post-login | `safeContinue` exige mismo origen, protocolo http/https y path absoluto normalizado; rechaza `\`, controles, `%5C`, `%09`, `..`, esquemas, usuario/clave |
 | Logs y exportación | El path de invitación se registra como `/v1/invitations/{token}`; `X-Request-Id` se genera en servidor; CSV prefija `=`, `+`, `-`, `@`, tabulador y retorno |
+| Invitaciones | Cuota por organización/actor contada e insertada en la misma transacción con advisory lock; aceptar solo reactiva `invited`, nunca `suspended`/`removed` |
 | Verificación de email | Reenvío público con throttle por email/IP, inserción atómica de un solo token por ventana y envío SMTP en `spawn_blocking`; respuesta 202 uniforme |
 | Reset de contraseña | Una nueva solicitud marca como usados los tokens anteriores; solo el más reciente puede consumirse |
 | Recovery codes | 10 códigos de 128 bits, hash SHA-256, un solo uso |
@@ -65,6 +66,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Login y cambio de contraseña | El login verifica la contraseña y crea el challenge o la sesión en una transacción con bloqueo compartido de identidad; `change_password` usa el mismo bloqueo (`FOR UPDATE`), verifica el hash dentro de la transacción y revoca sesiones. Un login en vuelo no sobrevive al cambio |
 | Redirección post-login | `safeContinue` exige mismo origen, protocolo http/https y path absoluto normalizado; rechaza `\`, controles, `%5C`, `%09`, `..`, esquemas, usuario/clave |
 | Logs y exportación | El path de invitación se registra como `/v1/invitations/{token}`; `X-Request-Id` se genera en servidor; CSV prefija `=`, `+`, `-`, `@`, tabulador y retorno |
+| Invitaciones | Cuota por organización/actor contada e insertada en la misma transacción con advisory lock; aceptar solo reactiva `invited`, nunca `suspended`/`removed` |
 | Verificación de email | Reenvío público con throttle por email/IP, inserción atómica de un solo token por ventana y envío SMTP en `spawn_blocking`; respuesta 202 uniforme |
 | Reset de contraseña | Una nueva solicitud marca como usados los tokens anteriores; solo el más reciente puede consumirse |
 | Recovery codes | Se regeneran desde la cuenta con step-up fresco; el step-up se consume en la misma transacción y los códigos anteriores dejan de valer |

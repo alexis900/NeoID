@@ -437,3 +437,76 @@ async fn suspended_organizations_cannot_be_resolved_or_invited() {
         .await;
     assert!(matches!(invite, Err(MembershipError::OrganizationNotFound)));
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn concurrent_invitations_cannot_exceed_the_hourly_limit() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let mailer = Arc::new(CapturingMailer::default());
+    let memberships = MembershipService::new(pool.clone(), mailer);
+    let (identity_id, _) = verified_identity(&pool).await;
+    let organization_id = organization(&organizations).await;
+    let mut tasks = Vec::new();
+    for index in 0..20 {
+        let service = memberships.clone();
+        let email = EmailAddress::parse(&format!("burst-{index}-{}@example.com", Uuid::now_v7()))
+            .expect("email");
+        tasks.push(tokio::spawn(async move {
+            service
+                .invite(organization_id, &email, Some(identity_id))
+                .await
+        }));
+    }
+    let mut accepted = 0;
+    let mut limited = 0;
+    for task in tasks {
+        match task.await.expect("join") {
+            Ok(_) => accepted += 1,
+            Err(MembershipError::RateLimited) => limited += 1,
+            Err(error) => panic!("unexpected error: {error}"),
+        }
+    }
+    assert_eq!(accepted, 10);
+    assert_eq!(limited, 10);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn suspended_memberships_cannot_be_reactivated_by_invitation() {
+    let pool = pool().await;
+    let organizations = OrganizationService::new(pool.clone());
+    let mailer = Arc::new(CapturingMailer::default());
+    let memberships = MembershipService::new(pool.clone(), mailer.clone());
+    let (identity_id, email) = verified_identity(&pool).await;
+    let organization_id = organization(&organizations).await;
+    memberships
+        .invite(organization_id, &email, None)
+        .await
+        .expect("invite");
+    memberships
+        .accept(&mailer.last_token(), identity_id)
+        .await
+        .expect("accept");
+    sqlx::query(
+        "UPDATE memberships SET status = 'suspended'
+          WHERE organization_id = $1 AND identity_id = $2",
+    )
+    .bind(organization_id)
+    .bind(identity_id)
+    .execute(&pool)
+    .await
+    .expect("suspend");
+    memberships
+        .invite(organization_id, &email, None)
+        .await
+        .expect("reinvite");
+    let error = memberships
+        .accept(&mailer.last_token(), identity_id)
+        .await
+        .expect_err("suspended");
+    assert!(
+        matches!(error, MembershipError::InactiveMembership),
+        "{error}"
+    );
+}
