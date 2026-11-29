@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Dialog, Stack, TextField } from '@neoui/react';
 import { useI18n } from '../i18n.js';
 import type { ApiClient } from '../api/types.js';
@@ -18,7 +18,22 @@ export function useStepUp(
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fresh, setFresh] = useState(initialFresh);
+  const freshUntil = useRef(initialFresh ? Date.now() + 5 * 60 * 1000 : 0);
   const [action, setAction] = useState<(() => Promise<void>) | null>(null);
+
+  useEffect(() => {
+    if (initialFresh) {
+      freshUntil.current = Math.max(freshUntil.current, Date.now() + 5 * 60 * 1000);
+    }
+    setFresh(Date.now() < freshUntil.current);
+  }, [initialFresh]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setFresh(Date.now() < freshUntil.current);
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   function run(next: () => Promise<void>) {
     if (!mfaEnabled || fresh) {
@@ -36,6 +51,7 @@ export function useStepUp(
     setError(null);
     try {
       await client.stepUp(code.trim());
+      freshUntil.current = Date.now() + 5 * 60 * 1000;
       setFresh(true);
       setOpen(false);
       const pendingAction = action;

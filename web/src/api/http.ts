@@ -49,6 +49,21 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
+/** Typed API failure carrying the problem+json type and status. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly type: string | null;
+  readonly retryAfter: number | null;
+
+  constructor(status: number, message: string, type: string | null, retryAfter: number | null = null) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.type = type;
+    this.retryAfter = retryAfter;
+  }
+}
+
 /** The server requires a fresh second factor before repeating the operation. */
 export class StepUpRequiredError extends Error {
   constructor() {
@@ -68,7 +83,22 @@ async function problemType(response: Response): Promise<string | null> {
 
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await request(path, init);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) {
+    const type = await problemType(response);
+    if (type === 'urn:neoid:step-up-required') throw new StepUpRequiredError();
+    if (response.status === 401 && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('neoid:unauthorized'));
+    }
+    const retry = response.headers.get('retry-after');
+    const retryAfter = retry ? Number.parseInt(retry, 10) : null;
+    const message =
+      response.status === 429
+        ? 'Demasiados intentos. Espera unos minutos.'
+        : response.status >= 500
+          ? 'Error del servidor. Inténtalo más tarde.'
+          : `HTTP ${response.status}`;
+    throw new ApiError(response.status, message, type, Number.isFinite(retryAfter) ? retryAfter : null);
+  }
   return (await response.json()) as T;
 }
 
@@ -321,6 +351,12 @@ export const httpClient: ApiClient = {
         mfaEnrollmentRequired: body.mfa_enrollment_required ?? false,
         challenge: body.challenge,
       } satisfies LoginResult;
+    }
+    if (response.status === 429) {
+      throw new Error('Demasiados intentos. Espera unos minutos.');
+    }
+    if (response.status >= 500) {
+      throw new Error('Error del servidor. Inténtalo más tarde.');
     }
     throw new Error('Credenciales incorrectas');
   },

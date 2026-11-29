@@ -362,4 +362,6 @@ export const es: Record<string, string> = {
   "Códigos regenerados": "Códigos regenerados",
   "Regenerar": "Regenerar",
   "Si los pierdes, puedes generar unos nuevos desde tu cuenta.": "Si los pierdes, puedes generar unos nuevos desde tu cuenta.",
+  "Demasiados intentos. Espera unos minutos.": "Demasiados intentos. Espera unos minutos.",
+  "Error del servidor. Inténtalo más tarde.": "Error del servidor. Inténtalo más tarde.",
 };
