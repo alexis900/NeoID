@@ -135,6 +135,28 @@ impl AuditService {
         .await
     }
 
+    /// Records an allowed action with structured, non-secret metadata.
+    pub async fn record_allowed_with_metadata(
+        &self,
+        actor_identity_id: Option<Uuid>,
+        organization_id: Option<Uuid>,
+        action: &str,
+        resource: Option<&str>,
+        request_id: Option<&str>,
+        metadata: &Value,
+    ) -> Result<(), AuditError> {
+        self.append(
+            actor_identity_id,
+            organization_id,
+            action,
+            resource,
+            Outcome::Allowed,
+            request_id,
+            metadata,
+        )
+        .await
+    }
+
     /// Records a denial. Failures are returned so the caller can log them,
     /// but they never change the authorization decision.
     pub async fn record_denied(

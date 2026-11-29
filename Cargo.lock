@@ -1595,6 +1595,7 @@ dependencies = [
  "base64 0.22.1",
  "data-encoding",
  "getrandom 0.3.4",
+ "hkdf",
  "hmac 0.12.1",
  "neoid-audit",
  "neoid-core",
@@ -1609,6 +1610,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -1628,11 +1630,14 @@ dependencies = [
 name = "neoid-core"
 version = "0.5.0"
 dependencies = [
+ "hkdf",
  "serde",
+ "sha2 0.10.9",
  "thiserror 2.0.21",
  "toml",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -1641,6 +1646,7 @@ version = "0.5.0"
 dependencies = [
  "aes-gcm",
  "getrandom 0.3.4",
+ "hkdf",
  "lettre",
  "neoid-core",
  "neoid-identity",
@@ -1653,6 +1659,7 @@ dependencies = [
  "tracing",
  "ureq",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -1680,11 +1687,13 @@ version = "0.5.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
+ "hkdf",
  "jsonwebtoken",
  "neoid-applications",
  "neoid-audit",
  "neoid-authn",
  "neoid-authz",
+ "neoid-core",
  "neoid-identity",
  "rand",
  "rsa",
@@ -1694,9 +1703,11 @@ dependencies = [
  "sqlx",
  "subtle",
  "thiserror 2.0.21",
+ "tokio",
  "url",
  "utoipa",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -1722,10 +1733,12 @@ dependencies = [
  "axum",
  "neoid-api",
  "neoid-audit",
+ "neoid-authn",
  "neoid-core",
  "neoid-email",
  "neoid-identity",
  "neoid-oidc",
+ "serde_json",
  "sqlx",
  "tokio",
  "tracing",

@@ -75,6 +75,7 @@ use utoipa::OpenApi;
         crate::admin::list_users,
         crate::admin::create_user,
         crate::admin::set_admin,
+        crate::admin::reset_mfa,
         crate::admin::list_organizations,
         crate::admin::set_status,
         crate::admin::update_profile,

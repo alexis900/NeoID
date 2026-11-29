@@ -139,13 +139,18 @@ pub async fn enroll(
     responses((status = 200, body = RecoveryCodesResponse), (status = 401), (status = 422)))]
 pub async fn confirm(
     State(state): State<AppState>,
-    identity: CurrentIdentity,
+    session: CurrentSession,
     Json(request): Json<ConfirmEnrollmentRequest>,
 ) -> ApiResult<Json<RecoveryCodesResponse>> {
     let code = non_empty(&request.code)?;
     let codes = state
         .auth()
-        .confirm_mfa_enrollment(identity.0, request.factor_id, code)
+        .confirm_mfa_enrollment_for_session(
+            session.identity_id,
+            request.factor_id,
+            code,
+            session.session_id,
+        )
         .await
         .map_err(auth_error)?;
     Ok(Json(RecoveryCodesResponse {

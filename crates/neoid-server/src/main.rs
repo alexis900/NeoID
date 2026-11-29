@@ -10,6 +10,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use neoid_api::{AppState, router};
 use neoid_core::Config;
+use neoid_core::crypto::{CURRENT_CRYPTO_VERSION, supports_crypto_version};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -53,12 +54,62 @@ fn load_config() -> Result<Config> {
     Config::load(&path).with_context(|| format!("invalid configuration at {path}"))
 }
 
+async fn check_key_versions(pool: &sqlx::PgPool, ring: &neoid_core::MasterKeyRing) -> Result<()> {
+    for (table, column) in [
+        ("totp_factors", "secret_key_version"),
+        ("email_settings", "password_key_version"),
+        ("email_settings", "oauth2_refresh_key_version"),
+        ("signing_keys", "key_version"),
+    ] {
+        let versions: Vec<i16> =
+            sqlx::query_scalar(&format!("SELECT DISTINCT {column} FROM {table}"))
+                .fetch_all(pool)
+                .await
+                .with_context(|| format!("cannot read {table}.{column}"))?;
+        for version in versions {
+            ring.key_for(version)
+                .with_context(|| format!("{table}.{column} uses master key version {version}"))?;
+        }
+    }
+    for (table, column) in [
+        ("totp_factors", "secret_crypto_version"),
+        ("email_settings", "password_crypto_version"),
+        ("email_settings", "oauth2_refresh_crypto_version"),
+        ("signing_keys", "crypto_version"),
+    ] {
+        let versions: Vec<i16> =
+            sqlx::query_scalar(&format!("SELECT DISTINCT {column} FROM {table}"))
+                .fetch_all(pool)
+                .await
+                .with_context(|| format!("cannot read {table}.{column}"))?;
+        for version in versions {
+            if !supports_crypto_version(version) {
+                anyhow::bail!(
+                    "{table}.{column} uses unsupported ciphertext format version {version}"
+                );
+            }
+            if version < CURRENT_CRYPTO_VERSION {
+                tracing::warn!(
+                    table,
+                    column,
+                    version,
+                    "legacy ciphertext format; run `keys reencrypt` to upgrade"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn serve() -> Result<()> {
     telemetry::init();
     let config = load_config()?;
     let pool = db::connect(&config).await?;
-    let email_settings =
-        neoid_email::EmailSettingsService::new(pool.clone(), config.security.master_key.expose());
+    let ring = config.security.key_ring();
+    check_key_versions(&pool, &ring)
+        .await
+        .context("cannot resolve encrypted data with the configured master keys")?;
+    let email_settings = neoid_email::EmailSettingsService::new(pool.clone(), ring.clone());
     let mailer: Arc<dyn neoid_identity::mailer::Mailer> =
         Arc::new(neoid_email::DynamicMailer::new(
             email_settings.clone(),
@@ -71,9 +122,9 @@ async fn serve() -> Result<()> {
         .with_production(config.environment.is_production())
         .with_trusted_proxies(config.security.trusted_proxies.clone())
         .with_issuer_origin(config.issuer.origin().ascii_serialization())
-        .with_master_key(config.security.master_key.expose(), "NeoID")
+        .with_key_ring(ring.clone(), "NeoID")
         .with_admin_identities(config.admin.identity_ids.clone())
-        .with_oidc_configured(config.issuer.as_ref(), config.security.master_key.expose())
+        .with_oidc_configured(config.issuer.as_ref(), ring)
         .await
         .context("cannot initialize the OIDC signing key")?;
 
@@ -131,10 +182,11 @@ async fn keys_command() -> Result<()> {
     let action = std::env::args().nth(2).unwrap_or_default();
     let config = load_config()?;
     let pool = db::connect(&config).await?;
+    let ring = config.security.key_ring();
     let audit = neoid_audit::AuditService::new(pool.clone());
     match action.as_str() {
         "rotate" => {
-            neoid_oidc::rotate_signing_keys(pool, config.security.master_key.expose())
+            neoid_oidc::rotate_signing_keys(pool, ring)
                 .await
                 .context("cannot rotate the signing keys")?;
             audit
@@ -145,35 +197,178 @@ async fn keys_command() -> Result<()> {
             Ok(())
         }
         "reencrypt" => {
-            let new_master_key = new_master_key()?;
-            let events = neoid_oidc::reencrypt_signing_keys(
-                pool,
-                config.security.master_key.expose(),
-                &new_master_key,
-            )
-            .await
-            .context("cannot re-encrypt the signing keys")?;
-            audit
-                .record_allowed(None, None, "oidc.master_key.rotated", Some("signing"), None)
-                .await
-                .context("cannot audit the master key rotation")?;
-            println!("master key rotated: {events} keys re-encrypted");
-            Ok(())
+            let target = target_version()?;
+            rotate_master_key(&pool, &ring, target, &audit).await
         }
-        other => anyhow::bail!("unknown keys action {other:?}; expected rotate or reencrypt"),
+        "verify" => verify_master_key(&pool, &ring, &audit).await,
+        other => {
+            anyhow::bail!("unknown keys action {other:?}; expected rotate, reencrypt or verify")
+        }
     }
 }
 
-fn new_master_key() -> Result<String> {
-    if let Ok(path) = std::env::var("NEOID_MASTER_KEY_NEW_FILE") {
-        return std::fs::read_to_string(&path)
-            .map(|value| value.trim_end().to_owned())
-            .with_context(|| format!("cannot read the new master key at {path}"));
+fn target_version() -> Result<Option<i16>> {
+    let mut args = std::env::args().skip(3);
+    match args.next() {
+        None => Ok(None),
+        Some(flag) if flag == "--target-version" => {
+            let value = args
+                .next()
+                .context("--target-version requires a master key version")?;
+            let version: i16 = value
+                .parse()
+                .context("--target-version must be an integer")?;
+            Ok(Some(version))
+        }
+        Some(other) => anyhow::bail!("unknown argument {other:?}; expected --target-version"),
     }
-    if let Ok(value) = std::env::var("NEOID_MASTER_KEY_NEW") {
-        return Ok(value);
+}
+
+async fn rotate_master_key(
+    pool: &sqlx::PgPool,
+    ring: &neoid_core::MasterKeyRing,
+    target: Option<i16>,
+    audit: &neoid_audit::AuditService,
+) -> Result<()> {
+    check_key_versions(pool, ring)
+        .await
+        .context("cannot resolve encrypted data with the configured master keys")?;
+    let target_version = target.unwrap_or_else(|| ring.active_version());
+    let from_version = if target_version == ring.active_version() {
+        ring.previous_version().unwrap_or(ring.active_version())
+    } else {
+        ring.active_version()
+    };
+    let started = serde_json::json!({
+        "from_version": from_version,
+        "to_version": target_version,
+    });
+    audit
+        .record_allowed_with_metadata(
+            None,
+            None,
+            "crypto.master_key.rotation.started",
+            Some("master_key"),
+            None,
+            &started,
+        )
+        .await
+        .context("cannot audit the start of the master key rotation")?;
+
+    let result = async {
+        let signing =
+            neoid_oidc::reencrypt_signing_keys(pool.clone(), ring.clone(), Some(target_version))
+                .await
+                .context("cannot re-encrypt the signing keys")?;
+        let totp = neoid_authn::reencrypt_totp_secrets(pool, ring, target_version, 100)
+            .await
+            .context("cannot re-encrypt the TOTP secrets")?;
+        let email = neoid_email::reencrypt_credentials(pool, ring, target_version)
+            .await
+            .context("cannot re-encrypt the email credentials")?;
+        Ok::<_, anyhow::Error>((signing, totp, email))
     }
-    anyhow::bail!("set NEOID_MASTER_KEY_NEW_FILE or NEOID_MASTER_KEY_NEW")
+    .await;
+
+    match result {
+        Ok((signing, totp, email)) => {
+            let completed = serde_json::json!({
+                "from_version": from_version,
+                "to_version": target_version,
+                "signing_keys": signing,
+                "totp_secrets": totp,
+                "email_credentials": email,
+            });
+            audit
+                .record_allowed_with_metadata(
+                    None,
+                    None,
+                    "crypto.master_key.rotation.completed",
+                    Some("master_key"),
+                    None,
+                    &completed,
+                )
+                .await
+                .context("cannot audit the master key rotation")?;
+            println!(
+                "master key rotated to version {target_version}: \
+                 {signing} signing keys, {totp} TOTP secrets, {email} email credentials"
+            );
+            Ok(())
+        }
+        Err(error) => {
+            let failed = serde_json::json!({ "to_version": target_version });
+            let _ = audit
+                .record_allowed_with_metadata(
+                    None,
+                    None,
+                    "crypto.master_key.rotation.failed",
+                    Some("master_key"),
+                    None,
+                    &failed,
+                )
+                .await;
+            Err(error)
+        }
+    }
+}
+
+async fn verify_master_key(
+    pool: &sqlx::PgPool,
+    ring: &neoid_core::MasterKeyRing,
+    audit: &neoid_audit::AuditService,
+) -> Result<()> {
+    let result = async {
+        let signing = neoid_oidc::verify_signing_keys(pool.clone(), ring.clone())
+            .await
+            .context("signing key verification failed")?;
+        let totp = neoid_authn::verify_totp_secrets(pool, ring)
+            .await
+            .context("TOTP secret verification failed")?;
+        let email = neoid_email::verify_credentials(pool, ring)
+            .await
+            .context("email credential verification failed")?;
+        Ok::<_, anyhow::Error>((signing, totp, email))
+    }
+    .await;
+
+    match result {
+        Ok((signing, totp, email)) => {
+            let completed = serde_json::json!({
+                "signing_keys": signing,
+                "totp_secrets": totp,
+                "email_credentials": email,
+            });
+            audit
+                .record_allowed_with_metadata(
+                    None,
+                    None,
+                    "crypto.master_key.verification.completed",
+                    Some("master_key"),
+                    None,
+                    &completed,
+                )
+                .await
+                .context("cannot audit the master key verification")?;
+            println!(
+                "master key verified: {signing} signing keys, {totp} TOTP secrets, \
+                 {email} email credentials"
+            );
+            Ok(())
+        }
+        Err(error) => {
+            let _ = audit
+                .record_allowed(
+                    None,
+                    None,
+                    "crypto.master_key.verification.failed",
+                    Some("master_key"),
+                    None,
+                )
+                .await;
+            Err(error)
+        }
+    }
 }
 
 async fn audit_command() -> Result<()> {
@@ -228,7 +423,7 @@ async fn email_oauth2() -> Result<()> {
     let refresh = grant.refresh_token.ok_or_else(|| {
         anyhow::anyhow!("the provider returned no refresh token; add offline_access to the scope")
     })?;
-    let service = neoid_email::EmailSettingsService::new(pool, config.security.master_key.expose());
+    let service = neoid_email::EmailSettingsService::new(pool, config.security.key_ring());
     service
         .connect_oauth2(&refresh)
         .await
@@ -311,6 +506,20 @@ async fn cleanup() -> Result<()> {
           WHERE expires_at < now() - interval '7 days'",
     )
     .await?;
+    let totp_factors = purge(
+        &pool,
+        "disabled TOTP factors",
+        "DELETE FROM totp_factors
+          WHERE disabled_at IS NOT NULL AND disabled_at < now() - interval '30 days'",
+    )
+    .await?;
+    let signing_keys = purge(
+        &pool,
+        "retired signing keys",
+        "DELETE FROM signing_keys
+          WHERE status = 'retired' AND retired_at < now() - interval '30 days'",
+    )
+    .await?;
     tracing::info!(
         email_tokens,
         sessions,
@@ -320,6 +529,8 @@ async fn cleanup() -> Result<()> {
         authorization_requests,
         refresh_families,
         access_token_revocations,
+        totp_factors,
+        signing_keys,
         "cleanup finished"
     );
     Ok(())

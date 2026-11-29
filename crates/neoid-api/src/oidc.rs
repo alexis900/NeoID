@@ -345,9 +345,11 @@ fn token_response(tokens: TokenResponse) -> Response {
 fn oauth_error(error: &ServerError) -> Response {
     let status = match error {
         ServerError::InvalidClient => StatusCode::UNAUTHORIZED,
-        ServerError::Crypto | ServerError::Key | ServerError::Token | ServerError::Database(_) => {
-            StatusCode::INTERNAL_SERVER_ERROR
-        }
+        ServerError::Crypto
+        | ServerError::Key
+        | ServerError::KeyRing(_)
+        | ServerError::Token
+        | ServerError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
         _ => StatusCode::BAD_REQUEST,
     };
     let description = if status == StatusCode::INTERNAL_SERVER_ERROR {

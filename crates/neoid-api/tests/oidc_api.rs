@@ -13,6 +13,7 @@ use http_body_util::BodyExt as _;
 use neoid_api::{AppState, router};
 use neoid_applications::{AccessPolicy, ApplicationService, ClientType, NewApplication, NewClient};
 use neoid_authz::AuthorizationService;
+use neoid_core::MasterKeyRing;
 use neoid_identity::{DiscardingMailer, EmailAddress, IdentityService, Registration};
 use neoid_oidc::OidcService;
 use neoid_oidc::server::AccessTokenClaims;
@@ -412,7 +413,10 @@ async fn oidc_flow_supports_multiple_applications() {
 
     let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
         .with_csrf(false)
-        .with_oidc_configured("https://id.example.test", MASTER_KEY)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
         .await
         .expect("oidc");
     let oidc = state.oidc().expect("oidc").clone();
@@ -906,13 +910,14 @@ async fn oidc_flow_supports_multiple_applications() {
     assert!(location.contains("error=access_denied"), "{location}");
 
     // The master key can be rotated without losing the stored keys.
-    neoid_oidc::reencrypt_signing_keys(pool.clone(), MASTER_KEY, NEW_MASTER_KEY)
+    let rotation = MasterKeyRing::new(2, NEW_MASTER_KEY.into(), Some((1, MASTER_KEY.into())));
+    neoid_oidc::reencrypt_signing_keys(pool.clone(), rotation.clone(), Some(2))
         .await
         .expect("reencrypt");
     let reloaded = OidcService::new(
         pool.clone(),
         "https://id.example.test",
-        NEW_MASTER_KEY,
+        MasterKeyRing::single(2, NEW_MASTER_KEY),
         ApplicationService::new(pool.clone()),
         AuthorizationService::new(pool.clone()),
     )
@@ -924,9 +929,21 @@ async fn oidc_flow_supports_multiple_applications() {
             .expect("keys")
             .is_empty()
     );
-    neoid_oidc::reencrypt_signing_keys(pool.clone(), NEW_MASTER_KEY, MASTER_KEY)
+    assert!(
+        neoid_oidc::verify_signing_keys(pool.clone(), rotation.clone())
+            .await
+            .expect("verify v2")
+            > 0
+    );
+    neoid_oidc::reencrypt_signing_keys(pool.clone(), rotation, Some(1))
         .await
         .expect("restore master key");
+    assert!(
+        neoid_oidc::verify_signing_keys(pool.clone(), MasterKeyRing::single(1, MASTER_KEY),)
+            .await
+            .expect("verify v1")
+            > 0
+    );
 
     let audit_actions: Vec<String> =
         sqlx::query_scalar("SELECT DISTINCT action FROM audit_events WHERE organization_id = $1")

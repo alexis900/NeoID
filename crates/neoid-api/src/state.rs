@@ -9,6 +9,7 @@ use neoid_admin::AdminService;
 use neoid_applications::ApplicationService;
 use neoid_authn::{AuthnService, SessionConfig, ThrottleConfig};
 use neoid_authz::AuthorizationService;
+use neoid_core::crypto::MasterKeyRing;
 use neoid_email::EmailSettingsService;
 use neoid_identity::mailer::Mailer;
 use neoid_identity::{DiscardingMailer, IdentityService};
@@ -222,12 +223,12 @@ impl AppState {
     pub async fn with_oidc_configured(
         mut self,
         issuer: &str,
-        master_key: &str,
+        ring: MasterKeyRing,
     ) -> Result<Self, neoid_oidc::ServerError> {
         let oidc = OidcService::new(
             self.pool.clone(),
             issuer,
-            master_key,
+            ring,
             self.applications.clone(),
             self.authz.clone(),
         )
@@ -278,12 +279,18 @@ impl AppState {
         &self.authz
     }
 
-    /// Enables TOTP storage and encryption with the instance master key.
+    /// Enables TOTP storage and encryption with the instance master key ring.
     #[must_use]
-    pub fn with_master_key(mut self, master_key: &str, issuer: impl Into<String>) -> Self {
-        let mfa = neoid_authn::MfaService::new(self.pool.clone(), master_key).with_issuer(issuer);
+    pub fn with_key_ring(mut self, ring: MasterKeyRing, issuer: impl Into<String>) -> Self {
+        let mfa = neoid_authn::MfaService::new(self.pool.clone(), ring).with_issuer(issuer);
         self.auth = self.auth.clone().with_mfa(mfa);
         self
+    }
+
+    /// Convenience for tests and single-generation setups.
+    #[must_use]
+    pub fn with_master_key(self, master_key: &str, issuer: impl Into<String>) -> Self {
+        self.with_key_ring(MasterKeyRing::single(1, master_key), issuer)
     }
 
     /// Whether cookies must be `Secure`.

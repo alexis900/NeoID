@@ -39,6 +39,13 @@ pub enum Login {
         /// Identity waiting for the second factor.
         identity_id: Uuid,
     },
+    /// The organization requires MFA and the identity has no factor yet.
+    MfaEnrollmentRequired {
+        /// Limited session that only allows enrollment and session endpoints.
+        token: SessionToken,
+        /// Identity that must enroll.
+        identity_id: Uuid,
+    },
 }
 
 /// Authentication failures.
@@ -205,6 +212,7 @@ impl AuthnService {
     }
 
     /// Authenticates an email and password, recording the request id.
+    #[allow(clippy::too_many_lines)]
     pub async fn login_with_request(
         &self,
         email: &EmailAddress,
@@ -289,10 +297,33 @@ impl AuthnService {
                 identity_id,
             });
         }
-        let limits = self.session_limits(identity_id).await?;
+        let policy = self.effective_policy(identity_id).await?;
+        let limits = SessionLimits {
+            idle_seconds: policy.session_idle_seconds,
+            absolute_seconds: policy.session_absolute_seconds,
+        };
+        if policy.mfa_required {
+            if self.mfa.is_none() {
+                return Err(AuthnError::MfaNotConfigured);
+            }
+            let token = self
+                .sessions
+                .create_authenticated(identity_id, ip, None, &["pwd"], 1, limits, true)
+                .await?;
+            self.audit_allowed(
+                identity_id,
+                "auth.mfa.enrollment_required",
+                None,
+                request_id,
+            )
+            .await;
+            self.audit_allowed(identity_id, "session.created", None, request_id)
+                .await;
+            return Ok(Login::MfaEnrollmentRequired { token, identity_id });
+        }
         let token = self
             .sessions
-            .create_authenticated(identity_id, ip, None, &["pwd"], 1, limits)
+            .create_authenticated(identity_id, ip, None, &["pwd"], 1, limits, false)
             .await?;
         self.audit_allowed(identity_id, "auth.login.succeeded", None, request_id)
             .await;
@@ -331,6 +362,7 @@ impl AuthnService {
                 &["pwd", verified.method],
                 2,
                 limits,
+                false,
             )
             .await?;
         self.audit_allowed(
@@ -436,6 +468,33 @@ impl AuthnService {
                 .to_owned(),
         )
         .await;
+        Ok(codes)
+    }
+
+    /// Confirms enrollment and upgrades only the session that completed it.
+    pub async fn confirm_mfa_enrollment_for_session(
+        &self,
+        identity_id: Uuid,
+        factor_id: Uuid,
+        code: &str,
+        session_id: Uuid,
+    ) -> Result<Vec<String>, AuthnError> {
+        let codes = self
+            .confirm_mfa_enrollment(identity_id, factor_id, code)
+            .await?;
+        sqlx::query(
+            "UPDATE sessions
+                SET mfa_enrollment_required = false,
+                    aal = GREATEST(aal, 2),
+                    step_up_at = now(),
+                    amr = CASE WHEN 'totp' = ANY(amr)
+                               THEN amr ELSE array_append(amr, 'totp') END
+              WHERE id = $2 AND identity_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(identity_id)
+        .bind(session_id)
+        .execute(&self.pool)
+        .await?;
         Ok(codes)
     }
 
@@ -641,6 +700,28 @@ impl AuthnService {
         self.audit_allowed(identity_id, "session.revoked", Some("all"), None)
             .await;
         Ok(revoked)
+    }
+
+    /// Disables MFA for an identity after a platform administrator decision.
+    ///
+    /// This is the break-glass path for a user who cannot complete the second
+    /// factor. It is intentionally separate from the password-and-step-up
+    /// self-service flow and must be authorized and audited by the caller.
+    pub async fn reset_mfa(&self, identity_id: Uuid) -> Result<(), AuthnError> {
+        let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
+        mfa.disable(identity_id).await?;
+        self.sessions
+            .revoke_all(identity_id, "admin mfa reset")
+            .await?;
+        self.send_security_notice(
+            identity_id,
+            "Segundo factor desactivado por un administrador",
+            "Un administrador de la plataforma ha desactivado tu verificación en dos pasos. \
+             Vuelve a configurarla y cambia tu contraseña si no lo solicitaste.\n"
+                .to_owned(),
+        )
+        .await;
+        Ok(())
     }
 
     /// Validates a session token.

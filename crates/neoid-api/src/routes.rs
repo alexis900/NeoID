@@ -71,6 +71,10 @@ pub fn router(state: AppState) -> Router {
             axum::routing::put(crate::admin::set_admin),
         )
         .route(
+            "/v1/admin/users/{user_id}/mfa",
+            axum::routing::delete(crate::admin::reset_mfa),
+        )
+        .route(
             "/v1/admin/users/{user_id}/move",
             post(crate::admin::move_user),
         )

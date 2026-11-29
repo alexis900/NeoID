@@ -70,6 +70,8 @@ pub struct OrganizationSummary {
 /// Organizations may tighten the platform defaults, never relax them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EffectivePolicy {
+    /// Whether any active organization requires a second factor.
+    pub mfa_required: bool,
     /// Largest minimum password length required by any organization.
     pub password_min_length: u8,
     /// Shortest idle timeout required by any organization.
@@ -81,6 +83,7 @@ pub struct EffectivePolicy {
 impl Default for EffectivePolicy {
     fn default() -> Self {
         Self {
+            mfa_required: false,
             password_min_length: crate::policy::DEFAULT_PASSWORD_MIN_LENGTH,
             session_idle_seconds: crate::policy::DEFAULT_SESSION_IDLE_SECONDS,
             session_absolute_seconds: crate::policy::DEFAULT_SESSION_ABSOLUTE_SECONDS,
@@ -237,7 +240,8 @@ impl OrganizationService {
         identity_id: Uuid,
     ) -> Result<EffectivePolicy, OrganizationError> {
         let row = sqlx::query(
-            "SELECT MAX(o.password_min_length) AS password_min_length,
+            "SELECT BOOL_OR(o.mfa_required) AS mfa_required,
+                    MAX(o.password_min_length) AS password_min_length,
                     MIN(o.session_idle_seconds) AS session_idle_seconds,
                     MIN(o.session_absolute_seconds) AS session_absolute_seconds
                FROM memberships m
@@ -251,10 +255,12 @@ impl OrganizationService {
         .await?;
 
         let defaults = EffectivePolicy::default();
+        let mfa_required: Option<bool> = row.try_get("mfa_required")?;
         let password_min_length: Option<i16> = row.try_get("password_min_length")?;
         let session_idle_seconds: Option<i32> = row.try_get("session_idle_seconds")?;
         let session_absolute_seconds: Option<i32> = row.try_get("session_absolute_seconds")?;
         Ok(EffectivePolicy {
+            mfa_required: mfa_required.unwrap_or(false),
             password_min_length: password_min_length
                 .map_or(defaults.password_min_length, |value| {
                     u8::try_from(value).unwrap_or(defaults.password_min_length)

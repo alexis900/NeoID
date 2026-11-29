@@ -59,8 +59,22 @@ impl FromRequestParts<AppState> for CurrentSession {
             .session(&token)
             .await
             .map_err(|_| ApiError::Unauthorized)?;
+        if session.mfa_enrollment_required && !enrollment_path(parts.uri.path()) {
+            return Err(ApiError::Forbidden);
+        }
         Ok(Self(session))
     }
+}
+
+fn enrollment_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/v1/auth/session"
+            | "/v1/auth/logout"
+            | "/v1/auth/mfa"
+            | "/v1/auth/mfa/enroll"
+            | "/v1/auth/mfa/enroll/confirm"
+    )
 }
 
 impl FromRequestParts<AppState> for neoid_organizations::TenantScope {

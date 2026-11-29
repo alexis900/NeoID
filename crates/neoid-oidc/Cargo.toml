@@ -10,11 +10,13 @@ license.workspace = true
 [dependencies]
 aes-gcm.workspace = true
 base64.workspace = true
+hkdf.workspace = true
 jsonwebtoken.workspace = true
 neoid-applications.workspace = true
 neoid-audit.workspace = true
 neoid-authn.workspace = true
 neoid-authz.workspace = true
+neoid-core.workspace = true
 neoid-identity.workspace = true
 rand.workspace = true
 rsa.workspace = true
@@ -27,6 +29,10 @@ thiserror.workspace = true
 url.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
 
 [lints]
 workspace = true

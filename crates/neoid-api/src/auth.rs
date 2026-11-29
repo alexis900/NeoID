@@ -157,6 +157,8 @@ pub struct SessionResponse {
     pub aal: i16,
     /// Whether the last step-up is still recent.
     pub step_up_fresh: bool,
+    /// Whether the session only allows enrolling the required second factor.
+    pub mfa_enrollment_required: bool,
 }
 
 /// Live session summary for the owner.
@@ -179,8 +181,11 @@ pub struct SessionSummary {
 /// Login response when a second factor is required.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct LoginResponse {
-    /// Always true in this response.
+    /// Whether a second factor must be verified.
     pub mfa_required: bool,
+    /// Whether the session only allows enrolling the required second factor.
+    #[serde(default)]
+    pub mfa_enrollment_required: bool,
     /// Single-use challenge for `/v1/auth/mfa/verify`.
     pub challenge: Option<String>,
 }
@@ -229,10 +234,26 @@ pub async fn login(
             StatusCode::OK,
             Json(LoginResponse {
                 mfa_required: true,
+                mfa_enrollment_required: false,
                 challenge: Some(challenge),
             }),
         )
             .into_response()),
+        Login::MfaEnrollmentRequired { token, .. } => {
+            let mut response = (
+                StatusCode::OK,
+                Json(LoginResponse {
+                    mfa_required: false,
+                    mfa_enrollment_required: true,
+                    challenge: None,
+                }),
+            )
+                .into_response();
+            response
+                .headers_mut()
+                .insert(header::SET_COOKIE, session_cookie(&state, token.expose()));
+            Ok(response)
+        }
     }
 }
 
@@ -294,6 +315,7 @@ pub async fn current(
         amr: session.amr,
         aal: session.aal,
         step_up_fresh: session.step_up_fresh,
+        mfa_enrollment_required: session.mfa_enrollment_required,
     }))
 }
 

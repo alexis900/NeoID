@@ -530,6 +530,20 @@
         }
       }
     },
+    "/v1/admin/users/{user_id}/mfa": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Disables a user's MFA and revokes every session of that user.",
+        "operationId": "reset_mfa",
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {}
+        }
+      }
+    },
     "/v1/admin/users/{user_id}/move": {
       "post": {
         "tags": [
@@ -2720,9 +2734,13 @@
             ],
             "description": "Single-use challenge for `/v1/auth/mfa/verify`."
           },
+          "mfa_enrollment_required": {
+            "type": "boolean",
+            "description": "Whether the session only allows enrolling the required second factor."
+          },
           "mfa_required": {
             "type": "boolean",
-            "description": "Always true in this response."
+            "description": "Whether a second factor must be verified."
           }
         }
       },
@@ -3182,7 +3200,8 @@
           "mfa_enabled",
           "amr",
           "aal",
-          "step_up_fresh"
+          "step_up_fresh",
+          "mfa_enrollment_required"
         ],
         "properties": {
           "aal": {
@@ -3213,6 +3232,10 @@
           "mfa_enabled": {
             "type": "boolean",
             "description": "Whether a second factor is active."
+          },
+          "mfa_enrollment_required": {
+            "type": "boolean",
+            "description": "Whether the session only allows enrolling the required second factor."
           },
           "notify_security_email": {
             "type": "boolean",

@@ -4,6 +4,7 @@
 //!
 //! The test resets the single `email_settings` row in the target database.
 
+use neoid_core::MasterKeyRing;
 use neoid_core::config::{EmailAuth, EmailMode};
 use neoid_email::EmailSettingsService;
 use sqlx::PgPool;
@@ -40,7 +41,10 @@ async fn stores_oauth2_tokens_encrypted_and_clears_them() {
         .await
         .expect("reset settings");
     let actor = actor(&pool).await;
-    let service = EmailSettingsService::new(pool.clone(), "test-master-key-used-only-here");
+    let service = EmailSettingsService::new(
+        pool.clone(),
+        MasterKeyRing::single(1, "test-master-key-used-only-here"),
+    );
 
     service
         .connect_oauth2("refresh-token-value")

@@ -103,3 +103,35 @@ async fn concurrent_appends_preserve_the_chain() {
         "chain count regressed: {before} -> {after}"
     );
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn deleting_an_identity_keeps_the_chain_verifiable() {
+    let pool = pool().await;
+    let audit = AuditService::new(pool.clone());
+    let identity = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO identities (id, status, display_name)
+         VALUES ($1, 'active', 'audit-delete')",
+    )
+    .bind(identity)
+    .execute(&pool)
+    .await
+    .expect("identity");
+    audit
+        .record_allowed(
+            Some(identity),
+            None,
+            "test.chain.identity_deleted",
+            Some("test"),
+            None,
+        )
+        .await
+        .expect("append");
+    sqlx::query("DELETE FROM identities WHERE id = $1")
+        .bind(identity)
+        .execute(&pool)
+        .await
+        .expect("delete identity");
+    audit.verify_chain().await.expect("chain remains intact");
+}

@@ -84,6 +84,8 @@ pub struct SessionContext {
     pub aal: i16,
     /// Whether the last step-up is still inside the configured window.
     pub step_up_fresh: bool,
+    /// Whether the session was created only to enroll a required second factor.
+    pub mfa_enrollment_required: bool,
 }
 
 /// A live session shown to its owner.
@@ -137,11 +139,12 @@ impl SessionService {
         user_agent: Option<&str>,
     ) -> Result<SessionToken, SessionError> {
         let limits = SessionLimits::from_config(&self.config);
-        self.create_authenticated(identity_id, ip, user_agent, &["pwd"], 1, limits)
+        self.create_authenticated(identity_id, ip, user_agent, &["pwd"], 1, limits, false)
             .await
     }
 
     /// Creates a session with explicit authentication methods and assurance.
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_authenticated(
         &self,
         identity_id: Uuid,
@@ -150,6 +153,7 @@ impl SessionService {
         amr: &[&str],
         aal: i16,
         limits: SessionLimits,
+        mfa_enrollment_required: bool,
     ) -> Result<SessionToken, SessionError> {
         let token = SessionToken::generate()?;
         let hash = token::hash(token.expose());
@@ -160,13 +164,14 @@ impl SessionService {
         sqlx::query(
             "INSERT INTO sessions
                 (id, identity_id, token_hash, amr, aal, step_up_at, ip, user_agent,
-                 idle_expires_at, absolute_expires_at, idle_seconds, absolute_seconds)
+                 idle_expires_at, absolute_expires_at, idle_seconds, absolute_seconds,
+                 mfa_enrollment_required)
              VALUES ($1, $2, $3, $4, $5,
                      CASE WHEN $5 >= 2 THEN now() ELSE NULL END,
                      CAST($6 AS inet), $7,
                      now() + make_interval(secs => $8),
                      now() + make_interval(secs => $9),
-                     $10, $11)",
+                     $10, $11, $12)",
         )
         .bind(Uuid::now_v7())
         .bind(identity_id)
@@ -179,6 +184,7 @@ impl SessionService {
         .bind(f64::from(limits.absolute_seconds))
         .bind(i32::try_from(limits.idle_seconds).unwrap_or(i32::MAX))
         .bind(i32::try_from(limits.absolute_seconds).unwrap_or(i32::MAX))
+        .bind(mfa_enrollment_required)
         .execute(&self.pool)
         .await?;
         Ok(token)
@@ -190,6 +196,7 @@ impl SessionService {
         let mut transaction = self.pool.begin().await?;
         let row = sqlx::query(
             "SELECT id, identity_id, organization_id, amr, aal,
+                    mfa_enrollment_required,
                     (step_up_at IS NOT NULL
                      AND step_up_at > now() - make_interval(secs => $2))
                         AS step_up_fresh
@@ -213,6 +220,7 @@ impl SessionService {
             amr: row.try_get("amr")?,
             aal: row.try_get("aal")?,
             step_up_fresh: row.try_get("step_up_fresh")?,
+            mfa_enrollment_required: row.try_get("mfa_enrollment_required")?,
         };
 
         sqlx::query(

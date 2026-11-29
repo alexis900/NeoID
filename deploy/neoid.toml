@@ -10,6 +10,9 @@ max_connections = 10
 
 [security]
 cookie_secure = true
+# The master key itself arrives as NEOID_MASTER_KEY_FILE. This is the generation
+# used for new writes; keep it at 1 until the rotation runbook says otherwise.
+master_key_version = 1
 
 [metrics]
 enabled = true

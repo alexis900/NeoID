@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Restores a dump into a scratch database and checks basic counts.
+# With NEOID_RESTORE_VERIFY=1 it also decrypts every encrypted row with the
+# current master key; a backup from another key generation fails the drill.
 # It never touches the live database.
 #
-#   NEOID_RESTORE_ALLOW=1 ./scripts/restore-verify.sh backups/neoid-....dump
+#   NEOID_RESTORE_ALLOW=1 NEOID_RESTORE_VERIFY=1 \
+#     ./scripts/restore-verify.sh backups/neoid-....dump
 set -euo pipefail
 
 if [[ "${NEOID_RESTORE_ALLOW:-0}" != "1" ]]; then
@@ -31,6 +34,12 @@ docker compose exec -T db psql -U neoid_bootstrap -d "$scratch" -c \
     "SELECT 'identities' AS table, count(*) FROM identities
      UNION ALL SELECT 'organizations', count(*) FROM organizations
      UNION ALL SELECT 'identity_emails', count(*) FROM identity_emails"
+
+if [[ "${NEOID_RESTORE_VERIFY:-0}" == "1" ]]; then
+    echo "verifying encrypted rows with the current master key"
+    scratch_url="postgres://neoid_app:$(cat deploy/secrets/app_password)@db:5432/$scratch?sslmode=verify-full&sslrootcert=/certs/ca.crt"
+    docker compose run --rm -e NEOID_DATABASE_URL="$scratch_url" migrate keys verify
+fi
 
 echo "dropping $scratch"
 docker compose exec -T db psql -U neoid_bootstrap -d postgres \

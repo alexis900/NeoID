@@ -10,6 +10,7 @@ use std::path::Path as FsPath;
 
 use serde::Deserialize;
 use url::Url;
+use zeroize::Zeroize as _;
 
 /// Runtime environment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -65,6 +66,12 @@ impl fmt::Debug for Secret {
     }
 }
 
+impl Drop for Secret {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
 impl From<String> for Secret {
     fn from(value: String) -> Self {
         Self(value)
@@ -115,7 +122,7 @@ fn default_max_connections() -> u32 {
 }
 
 /// Security settings.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SecurityConfig {
     /// Send cookies only over HTTPS. Required in production.
@@ -124,9 +131,49 @@ pub struct SecurityConfig {
     /// Key material for encrypting sensitive values at rest.
     #[serde(default)]
     pub master_key: Secret,
+    /// Previous key material, kept only while a rotation is in progress.
+    #[serde(default)]
+    pub master_key_previous: Secret,
+    /// Generation of `master_key`. Rows store the generation they use.
+    #[serde(default = "default_master_key_version")]
+    pub master_key_version: i16,
     /// IP addresses or CIDR blocks allowed to set forwarding headers.
     #[serde(default)]
     pub trusted_proxies: Vec<String>,
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            cookie_secure: false,
+            master_key: Secret::default(),
+            master_key_previous: Secret::default(),
+            master_key_version: default_master_key_version(),
+            trusted_proxies: Vec::new(),
+        }
+    }
+}
+
+impl SecurityConfig {
+    /// Builds the key ring used by the encryption services.
+    #[must_use]
+    pub fn key_ring(&self) -> crate::crypto::MasterKeyRing {
+        let previous = (!self.master_key_previous.is_empty()).then(|| {
+            (
+                self.master_key_version.saturating_sub(1),
+                self.master_key_previous.clone(),
+            )
+        });
+        crate::crypto::MasterKeyRing::new(
+            self.master_key_version,
+            self.master_key.clone(),
+            previous,
+        )
+    }
+}
+
+const fn default_master_key_version() -> i16 {
+    1
 }
 
 /// Email delivery mode.
@@ -452,6 +499,15 @@ impl Config {
         if let Some(value) = lookup("NEOID_MASTER_KEY") {
             self.security.master_key = Secret::new(value);
         }
+        if let Some(value) = lookup("NEOID_MASTER_KEY_PREVIOUS") {
+            self.security.master_key_previous = Secret::new(value);
+        }
+        if let Some(value) = lookup("NEOID_MASTER_KEY_VERSION") {
+            self.security.master_key_version =
+                value.parse().map_err(|_| ConfigError::Environment {
+                    variable: "NEOID_MASTER_KEY_VERSION",
+                })?;
+        }
         if let Some(value) = lookup("NEOID_METRICS_ENABLED") {
             self.metrics.enabled = value.parse().map_err(|_| ConfigError::Environment {
                 variable: "NEOID_METRICS_ENABLED",
@@ -614,6 +670,29 @@ impl Config {
                 "must be at least 32 bytes in production",
             ));
         }
+        if self.security.master_key_version < 1 {
+            return Err(invalid("security.master_key_version", "must be at least 1"));
+        }
+        if !self.security.master_key_previous.is_empty() {
+            if self.security.master_key_version < 2 {
+                return Err(invalid(
+                    "security.master_key_previous",
+                    "requires security.master_key_version >= 2",
+                ));
+            }
+            if self.security.master_key_previous == self.security.master_key {
+                return Err(invalid(
+                    "security.master_key_previous",
+                    "must differ from security.master_key",
+                ));
+            }
+            if production && self.security.master_key_previous.len() < 32 {
+                return Err(invalid(
+                    "security.master_key_previous",
+                    "must be at least 32 bytes in production",
+                ));
+            }
+        }
         for proxy in &self.security.trusted_proxies {
             if !is_address_or_cidr(proxy) {
                 return Err(invalid(
@@ -636,6 +715,8 @@ const ENVIRONMENT_VARIABLES: &[&str] = &[
     "NEOID_DATABASE_MAX_CONNECTIONS",
     "NEOID_COOKIE_SECURE",
     "NEOID_MASTER_KEY",
+    "NEOID_MASTER_KEY_PREVIOUS",
+    "NEOID_MASTER_KEY_VERSION",
     "NEOID_METRICS_ENABLED",
     "NEOID_TRUSTED_PROXIES",
     "NEOID_ADMIN_IDENTITIES",
@@ -1011,5 +1092,65 @@ mod tests {
         let debug = format!("{config:?}");
         assert!(!debug.contains("client-secret-value"), "{debug}");
         assert!(!debug.contains("refresh-token-value"), "{debug}");
+    }
+
+    #[test]
+    fn defaults_master_key_version_to_one() {
+        let config = Config::from_toml(DEVELOPMENT).expect("valid");
+        assert_eq!(config.security.master_key_version, 1);
+        assert!(config.security.master_key_previous.is_empty());
+        let ring = config.security.key_ring();
+        assert_eq!(ring.active_version(), 1);
+        assert_eq!(ring.previous_version(), None);
+    }
+
+    #[test]
+    fn builds_a_key_ring_with_a_previous_key() {
+        let mut config = Config::from_toml(PRODUCTION).expect("valid");
+        config.security.master_key = Secret::new("new-master-key-0123456789abcdef0");
+        config.security.master_key_previous = Secret::new("old-master-key-0123456789abcdef0");
+        config.security.master_key_version = 2;
+        config.validate().expect("valid rotation config");
+        let ring = config.security.key_ring();
+        assert_eq!(ring.active_version(), 2);
+        assert_eq!(ring.previous_version(), Some(1));
+        assert_eq!(ring.active_key(), "new-master-key-0123456789abcdef0");
+        assert_eq!(
+            ring.key_for(1).expect("previous"),
+            "old-master-key-0123456789abcdef0"
+        );
+    }
+
+    #[test]
+    fn rejects_previous_key_without_a_bumped_version() {
+        let error = production_with(|config| {
+            config.security.master_key_previous = Secret::new("old-master-key-0123456789abcdef");
+        })
+        .expect_err("must fail");
+        assert!(error.to_string().contains("master_key_previous"));
+    }
+
+    #[test]
+    fn rejects_a_previous_key_equal_to_the_active_one() {
+        let error = production_with(|config| {
+            config.security.master_key_previous = Secret::new("0123456789abcdef0123456789abcdef");
+            config.security.master_key_version = 2;
+        })
+        .expect_err("must fail");
+        assert!(error.to_string().contains("master_key_previous"));
+    }
+
+    #[test]
+    fn applies_master_key_version_overrides() {
+        let mut config = Config::from_toml(DEVELOPMENT).expect("valid");
+        config
+            .apply_environment(|name| match name {
+                "NEOID_MASTER_KEY_VERSION" => Some("3".to_owned()),
+                "NEOID_MASTER_KEY_PREVIOUS" => Some("old-key".to_owned()),
+                _ => None,
+            })
+            .expect("overrides");
+        assert_eq!(config.security.master_key_version, 3);
+        assert_eq!(config.security.master_key_previous.expose(), "old-key");
     }
 }
