@@ -530,6 +530,22 @@
         }
       }
     },
+    "/v1/admin/users/{user_id}/mfa": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Disables a user's MFA and revokes every session of that user.",
+        "operationId": "reset_mfa",
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {},
+          "409": {}
+        }
+      }
+    },
     "/v1/admin/users/{user_id}/move": {
       "post": {
         "tags": [
@@ -748,6 +764,28 @@
           },
           "401": {},
           "422": {}
+        }
+      }
+    },
+    "/v1/auth/mfa/recovery-codes": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Regenerates the recovery codes after a fresh step-up.",
+        "operationId": "regenerate_recovery_codes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodesResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {}
         }
       }
     },
@@ -2297,6 +2335,7 @@
         "description": "Consent screen data.",
         "required": [
           "client_name",
+          "organization_id",
           "organization_name",
           "scopes"
         ],
@@ -2304,6 +2343,11 @@
           "client_name": {
             "type": "string",
             "description": "Client display name."
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Organization the request will issue for."
           },
           "organization_name": {
             "type": "string",
@@ -2720,9 +2764,13 @@
             ],
             "description": "Single-use challenge for `/v1/auth/mfa/verify`."
           },
+          "mfa_enrollment_required": {
+            "type": "boolean",
+            "description": "Whether the session only allows enrolling the required second factor."
+          },
           "mfa_required": {
             "type": "boolean",
-            "description": "Always true in this response."
+            "description": "Whether a second factor must be verified."
           }
         }
       },
@@ -3182,7 +3230,9 @@
           "mfa_enabled",
           "amr",
           "aal",
-          "step_up_fresh"
+          "step_up_fresh",
+          "mfa_enrollment_required",
+          "mfa_verification_required"
         ],
         "properties": {
           "aal": {
@@ -3213,6 +3263,14 @@
           "mfa_enabled": {
             "type": "boolean",
             "description": "Whether a second factor is active."
+          },
+          "mfa_enrollment_required": {
+            "type": "boolean",
+            "description": "Whether the session only allows enrolling the required second factor."
+          },
+          "mfa_verification_required": {
+            "type": "boolean",
+            "description": "Whether the active tenant requires verifying an existing second factor."
           },
           "notify_security_email": {
             "type": "boolean",

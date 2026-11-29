@@ -6,9 +6,12 @@ pub mod service;
 pub mod session;
 pub mod throttle;
 
-pub use mfa::{Enrollment, MfaError, MfaService, MfaStatus};
+pub use mfa::{
+    Enrollment, MfaError, MfaService, MfaStatus, reencrypt_totp_secrets,
+    reencrypt_totp_secrets_for_identity, verify_totp_secrets, verify_totp_secrets_for_identity,
+};
 pub use password::{PasswordPolicy, hash as hash_password};
-pub use service::{AuthnError, AuthnService, Login};
+pub use service::{AuthnError, AuthnService, Login, MfaRequirement};
 pub use session::{
     SessionConfig, SessionContext, SessionError, SessionInfo, SessionLimits, SessionService,
     SessionToken,

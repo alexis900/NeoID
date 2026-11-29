@@ -22,6 +22,7 @@ use neoid_applications::{ApplicationService, ClientType};
 use neoid_audit::AuditService;
 use neoid_authn::SessionContext;
 use neoid_authz::AuthorizationService;
+use neoid_core::crypto::MasterKeyRing;
 use serde::Serialize;
 use sqlx::{PgPool, Row as _};
 use subtle::ConstantTimeEq as _;
@@ -42,7 +43,7 @@ pub struct OidcService {
     authz: AuthorizationService,
     audit: AuditService,
     keys: Arc<RwLock<KeySet>>,
-    master_key: Arc<String>,
+    ring: MasterKeyRing,
     last_refresh: Arc<AtomicI64>,
 }
 
@@ -51,11 +52,11 @@ impl OidcService {
     pub async fn new(
         pool: PgPool,
         issuer: impl Into<String>,
-        master_key: &str,
+        ring: MasterKeyRing,
         applications: ApplicationService,
         authz: AuthorizationService,
     ) -> Result<Self, ServerError> {
-        let keys = load_keys(&pool, master_key).await?;
+        let keys = load_keys(&pool, &ring).await?;
         Ok(Self {
             pool: pool.clone(),
             issuer: issuer.into().trim_end_matches('/').to_owned(),
@@ -63,7 +64,7 @@ impl OidcService {
             authz,
             audit: AuditService::new(pool),
             keys: Arc::new(RwLock::new(keys)),
-            master_key: Arc::new(master_key.to_owned()),
+            ring,
             last_refresh: Arc::new(AtomicI64::new(unix_now())),
         })
     }
@@ -73,7 +74,7 @@ impl OidcService {
         if !force && now.saturating_sub(self.last_refresh.load(Ordering::Relaxed)) < 5 {
             return Ok(());
         }
-        let loaded = load_keys(&self.pool, &self.master_key).await?;
+        let loaded = load_keys(&self.pool, &self.ring).await?;
         *self
             .keys
             .write()
@@ -89,7 +90,7 @@ impl OidcService {
 
     /// Rotates signing keys and reloads the current key set.
     pub async fn rotate_keys(&self) -> Result<(), ServerError> {
-        keys::rotate_keys(&self.pool, &self.master_key).await?;
+        keys::rotate_keys(&self.pool, &self.ring).await?;
         self.reload_keys().await
     }
 
@@ -169,6 +170,27 @@ impl OidcService {
         keys.verification_key(header.kid.as_deref())
             .cloned()
             .ok_or(ServerError::Token)
+    }
+
+    /// Returns the organization the authorization flow will actually use.
+    ///
+    /// The caller uses it to enforce tenant policy with the same resolution as
+    /// `authorize`, including the single-membership fallback when the session
+    /// has no active organization.
+    pub async fn authorization_organization(
+        &self,
+        identity_id: Uuid,
+        session_organization: Option<Uuid>,
+        requested_slug: Option<&str>,
+    ) -> Result<Option<Uuid>, ServerError> {
+        match self
+            .resolve_organization(identity_id, session_organization, requested_slug)
+            .await
+        {
+            Ok(OrganizationResolution::One { id, .. }) => Ok(Some(id)),
+            Ok(OrganizationResolution::Many(_)) | Err(ServerError::AccessDenied) => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
     pub(super) async fn resolve_organization(
@@ -266,16 +288,22 @@ pub(super) enum OrganizationResolution {
     Many(Vec<OrganizationChoice>),
 }
 
-/// Rotates signing keys without a running server.
-pub async fn rotate_signing_keys(pool: PgPool, master_key: &str) -> Result<(), ServerError> {
-    keys::rotate_keys(&pool, master_key).await
+/// Rotates the signing key material. This does not change the master key.
+pub async fn rotate_signing_keys(pool: PgPool, ring: MasterKeyRing) -> Result<(), ServerError> {
+    keys::rotate_keys(&pool, &ring).await
 }
 
-/// Re-encrypts stored signing keys with a new master key.
+/// Re-encrypts stored signing keys with the active master key, or with the
+/// previous one when `target_version` asks for a reverse migration.
 pub async fn reencrypt_signing_keys(
     pool: PgPool,
-    old_master_key: &str,
-    new_master_key: &str,
+    ring: MasterKeyRing,
+    target_version: Option<i16>,
 ) -> Result<u64, ServerError> {
-    keys::reencrypt_keys(&pool, old_master_key, new_master_key).await
+    keys::reencrypt_keys(&pool, &ring, target_version).await
+}
+
+/// Verifies that every signing key decrypts and matches its published JWK.
+pub async fn verify_signing_keys(pool: PgPool, ring: MasterKeyRing) -> Result<u64, ServerError> {
+    keys::verify_keys(&pool, &ring).await
 }

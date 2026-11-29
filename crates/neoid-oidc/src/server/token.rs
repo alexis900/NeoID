@@ -276,13 +276,20 @@ impl OidcService {
             .application_by_id(client.application_id)
             .await
             .map_err(|_| ServerError::InvalidClient)?;
-        let organization: (String, String) = sqlx::query_as(
-            "SELECT slug, name FROM organizations WHERE id = $1 AND status = 'active'",
+        let organization: (String, String, bool) = sqlx::query_as(
+            "SELECT slug, name, mfa_required
+               FROM organizations WHERE id = $1 AND status = 'active'",
         )
         .bind(organization_id)
         .fetch_optional(&self.pool)
         .await?
         .ok_or(ServerError::AccessDenied)?;
+        if organization.2 && aal < 2 {
+            // The policy may have changed after the authorization request.
+            // Never issue an aal1 token for an organization that now requires
+            // a second factor.
+            return Err(ServerError::AccessDenied);
+        }
         let profile = self.identity_profile(&identity_id.to_string()).await?;
         let wants_profile = scopes.iter().any(|scope| scope == "profile");
         let wants_email = scopes.iter().any(|scope| scope == "email");

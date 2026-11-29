@@ -23,6 +23,9 @@ x-app: &app
     NEOID_CONFIG: /etc/neoid/neoid.toml
     NEOID_DATABASE_URL_FILE: /run/secrets/database_url
     NEOID_MASTER_KEY_FILE: /run/secrets/master_key
+    # During a master key rotation, add the new generation and the previous key:
+    # NEOID_MASTER_KEY_VERSION: 2
+    # NEOID_MASTER_KEY_PREVIOUS_FILE: /run/secrets/master_key_previous
     NEOID_ISSUER: ${NEOID_ISSUER:-https://localhost}
     NEOID_TRUSTED_PROXIES: 172.28.0.0/16
     NEOID_ADMIN_IDENTITIES: ${NEOID_ADMIN_IDENTITIES:-}
@@ -174,6 +177,8 @@ secrets:
     file: ./deploy/secrets/migration_database_url
   master_key:
     file: ./deploy/secrets/master_key
+  # master_key_previous:
+  #   file: ./deploy/secrets/master_key_previous
 
 volumes:
   db-data:

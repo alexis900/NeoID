@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::Extension;
-use axum::http::{Request, StatusCode};
+use axum::http::{Request, StatusCode, header};
 use axum::routing::get;
 use http_body_util::BodyExt as _;
-use neoid_api::{AppState, CurrentIdentity};
+use neoid_api::AppState;
+use neoid_authn::{SessionConfig, SessionLimits, SessionService};
 use neoid_identity::{EmailAddress, IdentityService, Mailer, MailerError, Registration};
 use neoid_organizations::{
     NewOrganization, OrganizationPolicy, OrganizationService, Slug, TenantScope,
@@ -45,6 +45,7 @@ async fn probe(scope: TenantScope) -> String {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+#[allow(clippy::too_many_lines)]
 async fn extracts_the_scope_and_denies_foreign_tenants() {
     let pool = pool().await;
     let organizations = OrganizationService::new(pool.clone());
@@ -61,6 +62,11 @@ async fn extracts_the_scope_and_denies_foreign_tenants() {
         .execute(&pool)
         .await
         .expect("verify");
+    sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("activate");
 
     let organization = organizations
         .create(NewOrganization {
@@ -92,16 +98,25 @@ async fn extracts_the_scope_and_denies_foreign_tenants() {
     .await
     .expect("membership");
 
+    let config = SessionConfig::default();
+    let limits = SessionLimits::from_config(&config);
+    let sessions = SessionService::new(pool.clone(), config);
+    let token = sessions
+        .create_authenticated(identity_id, None, None, &["pwd"], 1, limits, false)
+        .await
+        .expect("session");
+    let cookie = format!("neoid_session={}", token.expose());
+
     let state = AppState::new(pool.clone(), false).with_csrf(false);
     let app = Router::new()
         .route("/organizations/{organization_id}/probe", get(probe))
-        .layer(Extension(CurrentIdentity(identity_id)))
         .with_state(state);
 
     let response = app
         .clone()
         .oneshot(
             Request::get(format!("/organizations/{}/probe", organization.id))
+                .header(header::COOKIE, &cookie)
                 .body(Body::empty())
                 .expect("request"),
         )
@@ -119,6 +134,7 @@ async fn extracts_the_scope_and_denies_foreign_tenants() {
     let response = app
         .oneshot(
             Request::get(format!("/organizations/{}/probe", foreign.id))
+                .header(header::COOKIE, &cookie)
                 .header("x-request-id", "req-api-denied")
                 .body(Body::empty())
                 .expect("request"),

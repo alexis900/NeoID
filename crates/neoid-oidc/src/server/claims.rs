@@ -62,6 +62,8 @@ pub enum AuthorizeOutcome {
 pub struct ConsentInfo {
     /// Client display name.
     pub client_name: String,
+    /// Organization the request will issue for.
+    pub organization_id: Uuid,
     /// Organization display name.
     pub organization_name: String,
     /// Requested scopes.

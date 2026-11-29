@@ -157,6 +157,10 @@ pub struct SessionResponse {
     pub aal: i16,
     /// Whether the last step-up is still recent.
     pub step_up_fresh: bool,
+    /// Whether the session only allows enrolling the required second factor.
+    pub mfa_enrollment_required: bool,
+    /// Whether the active tenant requires verifying an existing second factor.
+    pub mfa_verification_required: bool,
 }
 
 /// Live session summary for the owner.
@@ -179,8 +183,11 @@ pub struct SessionSummary {
 /// Login response when a second factor is required.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct LoginResponse {
-    /// Always true in this response.
+    /// Whether a second factor must be verified.
     pub mfa_required: bool,
+    /// Whether the session only allows enrolling the required second factor.
+    #[serde(default)]
+    pub mfa_enrollment_required: bool,
     /// Single-use challenge for `/v1/auth/mfa/verify`.
     pub challenge: Option<String>,
 }
@@ -229,10 +236,26 @@ pub async fn login(
             StatusCode::OK,
             Json(LoginResponse {
                 mfa_required: true,
+                mfa_enrollment_required: false,
                 challenge: Some(challenge),
             }),
         )
             .into_response()),
+        Login::MfaEnrollmentRequired { token, .. } => {
+            let mut response = (
+                StatusCode::OK,
+                Json(LoginResponse {
+                    mfa_required: false,
+                    mfa_enrollment_required: true,
+                    challenge: None,
+                }),
+            )
+                .into_response();
+            response
+                .headers_mut()
+                .insert(header::SET_COOKIE, session_cookie(&state, token.expose()));
+            Ok(response)
+        }
     }
 }
 
@@ -294,6 +317,8 @@ pub async fn current(
         amr: session.amr,
         aal: session.aal,
         step_up_fresh: session.step_up_fresh,
+        mfa_enrollment_required: session.mfa_enrollment_required,
+        mfa_verification_required: session.mfa_verification_required,
     }))
 }
 
@@ -461,6 +486,8 @@ pub async fn switch_organization(
     Json(request): Json<SwitchRequest>,
 ) -> ApiResult<Response> {
     let token = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
+    let session = state.auth().session(&token).await.map_err(auth_error)?;
+    crate::tenant::ensure_enrollment_complete(&session)?;
     let request_id = headers
         .get(crate::request_id::REQUEST_ID_HEADER)
         .and_then(|value| value.to_str().ok());
@@ -588,7 +615,7 @@ pub(crate) fn auth_error(error: AuthnError) -> ApiError {
             ApiError::TooMany(retry_after.as_secs())
         }
         AuthnError::WeakPassword(reason) => ApiError::Validation(reason.to_owned()),
-        AuthnError::Tenant(_) => ApiError::NotFound,
+        AuthnError::Tenant(_) | AuthnError::NotFound => ApiError::NotFound,
         AuthnError::StepUpRequired => ApiError::StepUpRequired,
         AuthnError::Mfa(MfaError::InvalidCode | MfaError::Replayed | MfaError::NotEnabled) => {
             ApiError::Unauthorized
@@ -598,6 +625,9 @@ pub(crate) fn auth_error(error: AuthnError) -> ApiError {
         }
         AuthnError::MfaNotConfigured => {
             ApiError::Internal(anyhow::anyhow!("second factor is not configured"))
+        }
+        AuthnError::Conflict => {
+            ApiError::Conflict("the operation conflicts with the current state".to_owned())
         }
         other => ApiError::Internal(anyhow::Error::new(other)),
     }

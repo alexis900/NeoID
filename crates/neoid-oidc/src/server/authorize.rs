@@ -173,7 +173,7 @@ impl OidcService {
         identity_id: Uuid,
     ) -> Result<ConsentInfo, ServerError> {
         let row = sqlx::query(
-            "SELECT a.name AS client_name, o.name AS organization_name, r.scope
+            "SELECT a.name AS client_name, o.id AS organization_id, o.name AS organization_name, r.scope
                FROM authorization_requests r
                JOIN oauth_clients c ON c.id = r.client_id
                JOIN applications a ON a.id = c.application_id
@@ -190,6 +190,7 @@ impl OidcService {
         .ok_or(ServerError::InvalidGrant)?;
         Ok(ConsentInfo {
             client_name: row.try_get("client_name")?,
+            organization_id: row.try_get("organization_id")?,
             organization_name: row.try_get("organization_name")?,
             scopes: parse_scopes(&row.try_get::<String, _>("scope")?),
         })

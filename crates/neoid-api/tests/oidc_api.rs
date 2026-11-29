@@ -13,6 +13,7 @@ use http_body_util::BodyExt as _;
 use neoid_api::{AppState, router};
 use neoid_applications::{AccessPolicy, ApplicationService, ClientType, NewApplication, NewClient};
 use neoid_authz::AuthorizationService;
+use neoid_core::MasterKeyRing;
 use neoid_identity::{DiscardingMailer, EmailAddress, IdentityService, Registration};
 use neoid_oidc::OidcService;
 use neoid_oidc::server::AccessTokenClaims;
@@ -26,6 +27,10 @@ use uuid::Uuid;
 
 const MASTER_KEY: &str = "test-master-key-for-oidc";
 const NEW_MASTER_KEY: &str = "test-master-key-for-oidc-rotated";
+
+// The signing keys are a singleton table and these tests rotate or reset them.
+// Serialize the binary so they do not race with each other.
+static OIDC_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn pool() -> PgPool {
     let url = std::env::var("TEST_DATABASE_URL")
@@ -334,6 +339,7 @@ async fn exchange(
 #[ignore = "requires PostgreSQL"]
 #[allow(clippy::too_many_lines)]
 async fn oidc_flow_supports_multiple_applications() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
     let pool = pool().await;
     // Signing keys are encrypted with a test master key. Remove any key left
     // by another run so the shared CI database can start the server later.
@@ -412,7 +418,10 @@ async fn oidc_flow_supports_multiple_applications() {
 
     let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
         .with_csrf(false)
-        .with_oidc_configured("https://id.example.test", MASTER_KEY)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
         .await
         .expect("oidc");
     let oidc = state.oidc().expect("oidc").clone();
@@ -906,13 +915,14 @@ async fn oidc_flow_supports_multiple_applications() {
     assert!(location.contains("error=access_denied"), "{location}");
 
     // The master key can be rotated without losing the stored keys.
-    neoid_oidc::reencrypt_signing_keys(pool.clone(), MASTER_KEY, NEW_MASTER_KEY)
+    let rotation = MasterKeyRing::new(2, NEW_MASTER_KEY.into(), Some((1, MASTER_KEY.into())));
+    neoid_oidc::reencrypt_signing_keys(pool.clone(), rotation.clone(), Some(2))
         .await
         .expect("reencrypt");
     let reloaded = OidcService::new(
         pool.clone(),
         "https://id.example.test",
-        NEW_MASTER_KEY,
+        MasterKeyRing::single(2, NEW_MASTER_KEY),
         ApplicationService::new(pool.clone()),
         AuthorizationService::new(pool.clone()),
     )
@@ -924,9 +934,21 @@ async fn oidc_flow_supports_multiple_applications() {
             .expect("keys")
             .is_empty()
     );
-    neoid_oidc::reencrypt_signing_keys(pool.clone(), NEW_MASTER_KEY, MASTER_KEY)
+    assert!(
+        neoid_oidc::verify_signing_keys(pool.clone(), rotation.clone())
+            .await
+            .expect("verify v2")
+            > 0
+    );
+    neoid_oidc::reencrypt_signing_keys(pool.clone(), rotation, Some(1))
         .await
         .expect("restore master key");
+    assert!(
+        neoid_oidc::verify_signing_keys(pool.clone(), MasterKeyRing::single(1, MASTER_KEY),)
+            .await
+            .expect("verify v1")
+            > 0
+    );
 
     let audit_actions: Vec<String> =
         sqlx::query_scalar("SELECT DISTINCT action FROM audit_events WHERE organization_id = $1")
@@ -986,4 +1008,404 @@ struct IdClaims {
     sub: String,
     aud: String,
     nonce: Option<String>,
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn authorize_denies_a_password_only_session_for_an_mfa_organization() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let organizations = OrganizationService::new(pool.clone());
+    let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
+    let applications = ApplicationService::new(pool.clone());
+    let authz = AuthorizationService::new(pool.clone());
+
+    let organization = organizations
+        .create(NewOrganization {
+            slug: Slug::parse(&format!("mfa-org-{}", Uuid::now_v7().simple())).expect("slug"),
+            name: "Protected".to_owned(),
+            policy: OrganizationPolicy {
+                mfa_required: true,
+                ..OrganizationPolicy::default()
+            },
+        })
+        .await
+        .expect("organization");
+    let email =
+        EmailAddress::parse(&format!("oidc-mfa-{}@example.com", Uuid::now_v7())).expect("email");
+    let identity_id = identities
+        .register(Registration::new(email))
+        .await
+        .expect("identity");
+    sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("verify");
+    sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
+        .bind(identity_id)
+        .execute(&pool)
+        .await
+        .expect("activate");
+    let membership_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO memberships (id, organization_id, identity_id, status, joined_at)
+         VALUES ($1, $2, $3, 'active', now())",
+    )
+    .bind(membership_id)
+    .bind(organization.id)
+    .bind(identity_id)
+    .execute(&pool)
+    .await
+    .expect("membership");
+    sqlx::query(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+         SELECT $1, $2, id FROM roles WHERE organization_id = $1 AND key = 'owner'",
+    )
+    .bind(organization.id)
+    .bind(membership_id)
+    .execute(&pool)
+    .await
+    .expect("owner role");
+
+    let app_config = create_app(
+        &applications,
+        &authz,
+        organization.id,
+        identity_id,
+        membership_id,
+        "mfa",
+    )
+    .await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session(&pool, identity_id, organization.id).await;
+
+    let call = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        "openid profile",
+        &organization.slug.to_string(),
+        "verifier-123456789012345678901234567890123456789012345678901234567890",
+    )
+    .await;
+    assert_eq!(call.response.status(), StatusCode::FORBIDDEN);
+    let _ = (&call.state, &call.nonce, app_config.permission);
+}
+
+async fn session_without_organization(pool: &PgPool, identity_id: Uuid) -> String {
+    let token = format!("session-{}", Uuid::now_v7());
+    let hash = neoid_identity::token::hash(&token);
+    sqlx::query(
+        "INSERT INTO sessions
+            (id, identity_id, organization_id, token_hash, amr, aal,
+             idle_expires_at, absolute_expires_at, idle_seconds, absolute_seconds)
+         VALUES ($1, $2, NULL, $3, ARRAY['pwd'], 1,
+                 now() + interval '1 hour', now() + interval '2 hours', 3600, 7200)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(identity_id)
+    .bind(hash.as_slice())
+    .execute(pool)
+    .await
+    .expect("session");
+    format!("neoid_session={token}")
+}
+
+async fn authorize_without_organization(
+    app: &Router,
+    cookie: &str,
+    client_id: &str,
+    redirect_uri: &str,
+    scope: &str,
+    verifier: &str,
+) -> Response<Body> {
+    let challenge = neoid_oidc::code_challenge(verifier);
+    let query = form(&[
+        ("client_id", client_id),
+        ("redirect_uri", redirect_uri),
+        ("response_type", "code"),
+        ("scope", scope),
+        ("state", "state-null-org"),
+        ("nonce", "nonce-null-org"),
+        ("code_challenge", &challenge),
+        ("code_challenge_method", "S256"),
+    ]);
+    app.clone()
+        .oneshot(
+            Request::get(format!("/oauth2/authorize?{query}"))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response")
+}
+
+async fn consent_decision(
+    app: &Router,
+    cookie: &str,
+    location: &str,
+    allow: bool,
+) -> Response<Body> {
+    let base = url::Url::parse("https://id.example.test").expect("base");
+    let url = base.join(location).expect("consent url");
+    let request_id = url
+        .query_pairs()
+        .find(|(key, _)| key == "consent")
+        .map(|(_, value)| value.into_owned())
+        .expect("consent id");
+    app.clone()
+        .oneshot(
+            Request::post(format!("/v1/oauth/consent/{request_id}"))
+                .header(header::COOKIE, cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(format!(r#"{{"allow":{allow}}}"#)))
+                .expect("request"),
+        )
+        .await
+        .expect("response")
+}
+
+async fn oidc_fixture(pool: &PgPool, mfa_required: bool) -> (String, Uuid, Uuid, App) {
+    let organizations = OrganizationService::new(pool.clone());
+    let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
+    let applications = ApplicationService::new(pool.clone());
+    let authz = AuthorizationService::new(pool.clone());
+    let organization = organizations
+        .create(NewOrganization {
+            slug: Slug::parse(&format!("org-{}", Uuid::now_v7().simple())).expect("slug"),
+            name: "Policy".to_owned(),
+            policy: OrganizationPolicy {
+                mfa_required,
+                ..OrganizationPolicy::default()
+            },
+        })
+        .await
+        .expect("organization");
+    let email =
+        EmailAddress::parse(&format!("oidc-policy-{}@example.com", Uuid::now_v7())).expect("email");
+    let identity_id = identities
+        .register(Registration::new(email))
+        .await
+        .expect("identity");
+    sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
+        .bind(identity_id)
+        .execute(pool)
+        .await
+        .expect("verify");
+    sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
+        .bind(identity_id)
+        .execute(pool)
+        .await
+        .expect("activate");
+    let membership_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO memberships (id, organization_id, identity_id, status, joined_at)
+         VALUES ($1, $2, $3, 'active', now())",
+    )
+    .bind(membership_id)
+    .bind(organization.id)
+    .bind(identity_id)
+    .execute(pool)
+    .await
+    .expect("membership");
+    sqlx::query(
+        "INSERT INTO membership_roles (organization_id, membership_id, role_id)
+         SELECT $1, $2, id FROM roles WHERE organization_id = $1 AND key = 'owner'",
+    )
+    .bind(organization.id)
+    .bind(membership_id)
+    .execute(pool)
+    .await
+    .expect("owner role");
+    let app_config = create_app(
+        &applications,
+        &authz,
+        organization.id,
+        identity_id,
+        membership_id,
+        "policy",
+    )
+    .await;
+    (
+        organization.slug.to_string(),
+        organization.id,
+        identity_id,
+        app_config,
+    )
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn authorize_without_organization_denies_a_null_org_session() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, _, identity_id, app_config) = oidc_fixture(&pool, true).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    // The session has no active organization; the only membership is the MFA
+    // tenant, which is what the flow would select.
+    let cookie = session_without_organization(&pool, identity_id).await;
+    let response = authorize_without_organization(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        "openid profile",
+        "verifier-123456789012345678901234567890123456789012345678901234567890",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let _ = slug;
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn consent_rechecks_the_mfa_policy() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session_without_organization(&pool, identity_id).await;
+    let response = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        "openid profile",
+        &slug,
+        "verifier-123456789012345678901234567890123456789012345678901234567890",
+    )
+    .await
+    .response;
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let location = response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .expect("location")
+        .to_owned();
+    sqlx::query("UPDATE organizations SET mfa_required = true WHERE id = $1")
+        .bind(organization_id)
+        .execute(&pool)
+        .await
+        .expect("policy");
+    let denied = consent_decision(&app, &cookie, &location, true).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn token_exchange_rechecks_the_mfa_policy() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session_without_organization(&pool, identity_id).await;
+    let verifier = "verifier-123456789012345678901234567890123456789012345678901234567890";
+    let response = authorize(
+        &app,
+        &cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        "openid profile",
+        &slug,
+        verifier,
+    )
+    .await
+    .response;
+    let location = response
+        .headers()
+        .get(header::LOCATION)
+        .and_then(|value| value.to_str().ok())
+        .expect("location")
+        .to_owned();
+    let decision = consent_decision(&app, &cookie, &location, true).await;
+    assert_eq!(decision.status(), StatusCode::OK);
+    let redirect: Value = serde_json::from_str(&body_of(decision).await).expect("decision");
+    let redirect = redirect["redirect"].as_str().expect("redirect");
+    let code = url::Url::parse(redirect)
+        .expect("url")
+        .query_pairs()
+        .find(|(key, _)| key == "code")
+        .map(|(_, value)| value.into_owned())
+        .expect("code");
+
+    sqlx::query("UPDATE organizations SET mfa_required = true WHERE id = $1")
+        .bind(organization_id)
+        .execute(&pool)
+        .await
+        .expect("policy");
+    let response = exchange(
+        &app,
+        &app_config.client_id,
+        &code,
+        &app_config.redirect_uri,
+        verifier,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body: Value = serde_json::from_str(&body_of(response).await).expect("error");
+    assert_eq!(body["error"], "access_denied");
 }

@@ -38,6 +38,9 @@ pub enum ServerError {
     /// Cryptographic operation failed.
     #[error("cryptographic error")]
     Crypto,
+    /// Master key material for a stored generation is unavailable.
+    #[error(transparent)]
+    KeyRing(#[from] neoid_core::crypto::CryptoError),
     /// Signing key is unavailable.
     #[error("signing key error")]
     Key,
@@ -65,9 +68,12 @@ impl ServerError {
             Self::AccessDenied => "access_denied",
             Self::ConsentRequired => "consent_required",
             Self::OrganizationRequired => "organization_required",
-            Self::Crypto | Self::Key | Self::Token | Self::Database(_) | Self::Random(_) => {
-                "server_error"
-            }
+            Self::Crypto
+            | Self::Key
+            | Self::KeyRing(_)
+            | Self::Token
+            | Self::Database(_)
+            | Self::Random(_) => "server_error",
         }
     }
 }

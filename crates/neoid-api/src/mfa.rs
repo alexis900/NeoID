@@ -139,13 +139,18 @@ pub async fn enroll(
     responses((status = 200, body = RecoveryCodesResponse), (status = 401), (status = 422)))]
 pub async fn confirm(
     State(state): State<AppState>,
-    identity: CurrentIdentity,
+    session: CurrentSession,
     Json(request): Json<ConfirmEnrollmentRequest>,
 ) -> ApiResult<Json<RecoveryCodesResponse>> {
     let code = non_empty(&request.code)?;
     let codes = state
         .auth()
-        .confirm_mfa_enrollment(identity.0, request.factor_id, code)
+        .confirm_mfa_enrollment_for_session(
+            session.identity_id,
+            request.factor_id,
+            code,
+            session.session_id,
+        )
         .await
         .map_err(auth_error)?;
     Ok(Json(RecoveryCodesResponse {
@@ -188,6 +193,8 @@ pub async fn step_up(
     Json(request): Json<StepUpRequest>,
 ) -> ApiResult<Response> {
     let token = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
+    let session = state.auth().session(&token).await.map_err(auth_error)?;
+    crate::tenant::ensure_enrollment_complete(&session)?;
     let code = non_empty(&request.code)?;
     let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
     let rotated = state
@@ -200,6 +207,27 @@ pub async fn step_up(
         .headers_mut()
         .insert(header::SET_COOKIE, session_cookie(&state, rotated.expose()));
     Ok(response)
+}
+
+/// Regenerates the recovery codes after a fresh step-up.
+#[utoipa::path(post, path = "/v1/auth/mfa/recovery-codes", tag = "auth",
+    responses((status = 200, body = RecoveryCodesResponse), (status = 401), (status = 403)))]
+pub async fn regenerate_recovery_codes(
+    State(state): State<AppState>,
+    session: CurrentSession,
+    headers: HeaderMap,
+) -> ApiResult<Json<RecoveryCodesResponse>> {
+    let request_id = headers
+        .get(crate::request_id::REQUEST_ID_HEADER)
+        .and_then(|value| value.to_str().ok());
+    let codes = state
+        .auth()
+        .regenerate_recovery_codes(&session, request_id)
+        .await
+        .map_err(auth_error)?;
+    Ok(Json(RecoveryCodesResponse {
+        recovery_codes: codes,
+    }))
 }
 
 /// Disables MFA after checking the password and a recent step-up.

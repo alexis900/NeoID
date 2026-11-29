@@ -13,12 +13,16 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use data_encoding::{BASE32_NOPAD, HEXLOWER};
 use hmac::{Hmac, Mac as _};
+use neoid_core::crypto::{
+    CURRENT_CRYPTO_VERSION, CryptoError, MasterKeyRing, hkdf_sha256, supports_crypto_version,
+};
 use qrcode::QrCode;
 use qrcode::render::svg;
 use sha1::Sha1;
 use sha2::{Digest as _, Sha256};
-use sqlx::{PgPool, Row as _};
+use sqlx::{PgConnection, PgPool, Row as _};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::throttle::{DbThrottle, ThrottleConfig};
 
@@ -100,6 +104,9 @@ pub enum MfaError {
     /// PostgreSQL failed.
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+    /// The factor secret cannot be decrypted with the configured master keys.
+    #[error(transparent)]
+    Crypto(#[from] CryptoError),
 }
 
 impl From<neoid_identity::token::TokenError> for MfaError {
@@ -112,24 +119,19 @@ impl From<neoid_identity::token::TokenError> for MfaError {
 #[derive(Clone)]
 pub struct MfaService {
     pool: PgPool,
-    key: [u8; 32],
+    ring: MasterKeyRing,
     issuer: String,
     throttle: Arc<DbThrottle>,
     mfa_login_throttle: Arc<DbThrottle>,
 }
 
 impl MfaService {
-    /// Builds the service from the instance master key.
+    /// Builds the service from the instance key ring.
     #[must_use]
-    pub fn new(pool: PgPool, master_key: &str) -> Self {
-        let mut hasher = Sha256::new();
-        hasher.update(master_key.as_bytes());
-        hasher.update(b"neoid.mfa.v1");
-        let mut key = [0_u8; 32];
-        key.copy_from_slice(&hasher.finalize());
+    pub fn new(pool: PgPool, ring: MasterKeyRing) -> Self {
         Self {
             pool: pool.clone(),
-            key,
+            ring,
             issuer: "NeoID".to_owned(),
             throttle: Arc::new(DbThrottle::new(
                 pool.clone(),
@@ -157,28 +159,35 @@ impl MfaService {
         self
     }
 
-    fn encrypt(&self, value: &[u8], aad: &[u8]) -> Result<(Vec<u8>, Vec<u8>), MfaError> {
-        let cipher = Aes256Gcm::new_from_slice(&self.key).map_err(|_| MfaError::Random)?;
-        let mut nonce = [0_u8; 12];
-        getrandom::fill(&mut nonce).map_err(|_| MfaError::Random)?;
-        let ciphertext = cipher
-            .encrypt(Nonce::from_slice(&nonce), Payload { msg: value, aad })
-            .map_err(|_| MfaError::Random)?;
-        Ok((ciphertext, nonce.to_vec()))
+    fn encrypt(
+        &self,
+        value: &[u8],
+        factor_id: Uuid,
+        identity_id: Uuid,
+    ) -> Result<(Vec<u8>, Vec<u8>, i16, i16), MfaError> {
+        let key_version = self.ring.active_version();
+        let crypto_version = CURRENT_CRYPTO_VERSION;
+        let key = Zeroizing::new(derive_key(self.ring.active_key(), crypto_version)?);
+        let aad = factor_aad(crypto_version, factor_id, identity_id);
+        let (ciphertext, nonce) = encrypt_value(&key, value, &aad)?;
+        Ok((ciphertext, nonce, key_version, crypto_version))
     }
 
-    fn decrypt(&self, ciphertext: &[u8], nonce: &[u8], aad: &[u8]) -> Result<Vec<u8>, MfaError> {
-        let cipher = Aes256Gcm::new_from_slice(&self.key).map_err(|_| MfaError::Random)?;
-        let nonce: &[u8; 12] = nonce.try_into().map_err(|_| MfaError::InvalidCode)?;
-        cipher
-            .decrypt(
-                Nonce::from_slice(nonce),
-                Payload {
-                    msg: ciphertext,
-                    aad,
-                },
-            )
-            .map_err(|_| MfaError::InvalidCode)
+    fn decrypt(
+        &self,
+        ciphertext: &[u8],
+        nonce: &[u8],
+        key_version: i16,
+        crypto_version: i16,
+        factor_id: Uuid,
+        identity_id: Uuid,
+    ) -> Result<Vec<u8>, MfaError> {
+        if !supports_crypto_version(crypto_version) {
+            return Err(CryptoError::UnsupportedVersion(crypto_version).into());
+        }
+        let key = Zeroizing::new(derive_key(self.ring.key_for(key_version)?, crypto_version)?);
+        let aad = factor_aad(crypto_version, factor_id, identity_id);
+        Ok(decrypt_value(&key, ciphertext, nonce, &aad)?)
     }
 
     /// Whether the identity has a confirmed, enabled factor.
@@ -247,16 +256,20 @@ impl MfaService {
 
         let factor_id = Uuid::now_v7();
         let secret = random_secret()?;
-        let (ciphertext, nonce) = self.encrypt(secret.as_bytes(), factor_id.as_bytes())?;
+        let (ciphertext, nonce, key_version, crypto_version) =
+            self.encrypt(secret.as_bytes(), factor_id, identity_id)?;
         sqlx::query(
             "INSERT INTO totp_factors
-                (id, identity_id, secret_ciphertext, secret_nonce)
-             VALUES ($1, $2, $3, $4)",
+                (id, identity_id, secret_ciphertext, secret_nonce,
+                 secret_key_version, secret_crypto_version)
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(factor_id)
         .bind(identity_id)
         .bind(ciphertext)
         .bind(nonce)
+        .bind(key_version)
+        .bind(crypto_version)
         .execute(&self.pool)
         .await?;
 
@@ -286,10 +299,26 @@ impl MfaService {
         factor_id: Uuid,
         code: &str,
     ) -> Result<Vec<String>, MfaError> {
-        let now = unix_now();
         let mut transaction = self.pool.begin().await?;
+        let codes = self
+            .confirm_enrollment_in(&mut transaction, identity_id, factor_id, code)
+            .await?;
+        transaction.commit().await?;
+        Ok(codes)
+    }
+
+    /// Confirms enrollment inside a caller's transaction.
+    pub(crate) async fn confirm_enrollment_in(
+        &self,
+        transaction: &mut PgConnection,
+        identity_id: Uuid,
+        factor_id: Uuid,
+        code: &str,
+    ) -> Result<Vec<String>, MfaError> {
+        let now = unix_now();
         let factor = sqlx::query(
-            "SELECT secret_ciphertext, secret_nonce, digits, period
+            "SELECT secret_ciphertext, secret_nonce, secret_key_version,
+                    secret_crypto_version, digits, period
                FROM totp_factors
               WHERE id = $1 AND identity_id = $2
                 AND confirmed_at IS NULL AND disabled_at IS NULL
@@ -301,7 +330,9 @@ impl MfaService {
         .await?
         .ok_or(MfaError::NotEnabled)?;
 
-        let step = self.verify_factor_row(factor_id, &factor, code, now)?;
+        let Some(step) = self.verify_factor_row(factor_id, identity_id, &factor, code, now)? else {
+            return Err(MfaError::InvalidCode);
+        };
         sqlx::query(
             "UPDATE totp_factors
                 SET confirmed_at = now(), last_used_step = $2
@@ -329,7 +360,49 @@ impl MfaService {
             .execute(&mut *transaction)
             .await?;
         }
-        transaction.commit().await?;
+        Ok(codes)
+    }
+
+    /// Replaces the recovery codes inside a caller's transaction.
+    ///
+    /// The factor row is locked, so two concurrent regenerations serialize and
+    /// only one set is valid. The caller must have verified a fresh step-up
+    /// before calling this.
+    pub(crate) async fn regenerate_recovery_codes_in(
+        &self,
+        transaction: &mut sqlx::PgConnection,
+        identity_id: Uuid,
+    ) -> Result<Vec<String>, MfaError> {
+        let factor = sqlx::query(
+            "SELECT id FROM totp_factors
+              WHERE identity_id = $1
+                AND confirmed_at IS NOT NULL
+                AND disabled_at IS NULL
+              FOR UPDATE",
+        )
+        .bind(identity_id)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        if factor.is_none() {
+            return Err(MfaError::NotEnabled);
+        }
+        let codes = generate_recovery_codes()?;
+        sqlx::query("DELETE FROM recovery_codes WHERE identity_id = $1")
+            .bind(identity_id)
+            .execute(&mut *transaction)
+            .await?;
+        for code in &codes {
+            let hash = code_hash(code);
+            sqlx::query(
+                "INSERT INTO recovery_codes (id, identity_id, code_hash)
+                 VALUES ($1, $2, $3)",
+            )
+            .bind(Uuid::now_v7())
+            .bind(identity_id)
+            .bind(hash.as_slice())
+            .execute(&mut *transaction)
+            .await?;
+        }
         Ok(codes)
     }
 
@@ -411,6 +484,12 @@ impl MfaService {
                     method,
                 })
             }
+            Err(error @ MfaError::Crypto(_)) => {
+                // A broken key is an operational failure, not a wrong code.
+                // Leave the challenge and the throttle untouched.
+                transaction.rollback().await?;
+                Err(error)
+            }
             Err(error) => {
                 sqlx::query(
                     "UPDATE mfa_challenges
@@ -455,6 +534,10 @@ impl MfaService {
                 self.throttle.record_success(&account).await?;
                 Ok(method)
             }
+            Err(error @ MfaError::Crypto(_)) => {
+                transaction.rollback().await?;
+                Err(error)
+            }
             Err(error) => {
                 transaction.rollback().await?;
                 self.throttle.record_failure(&account, ip_key).await?;
@@ -471,7 +554,8 @@ impl MfaService {
         now: u64,
     ) -> Result<&'static str, MfaError> {
         let factor = sqlx::query(
-            "SELECT id, secret_ciphertext, secret_nonce, digits, period, last_used_step
+            "SELECT id, secret_ciphertext, secret_nonce, secret_key_version,
+                    secret_crypto_version, digits, period, last_used_step
                FROM totp_factors
               WHERE identity_id = $1
                 AND confirmed_at IS NOT NULL
@@ -484,24 +568,41 @@ impl MfaService {
         .ok_or(MfaError::NotEnabled)?;
         let factor_id: Uuid = factor.try_get("id")?;
 
-        if let Some(step) = self.verify_factor_row(factor_id, &factor, code, now)? {
-            let updated = sqlx::query(
-                "UPDATE totp_factors SET last_used_step = $2
-                  WHERE id = $1
-                    AND (last_used_step IS NULL OR last_used_step < $2)",
-            )
-            .bind(factor_id)
-            .bind(step)
-            .execute(&mut *transaction)
-            .await?;
-            if updated.rows_affected() == 0 {
-                return Err(MfaError::Replayed);
+        // A decryption failure must not be reported as a wrong code: the user
+        // still owns recovery codes, which are hashes and do not depend on the
+        // master key. Try them before surfacing the operational failure.
+        let mut crypto_error = None;
+        match self.verify_factor_row(factor_id, identity_id, &factor, code, now) {
+            Ok(Some(step)) => {
+                let updated = sqlx::query(
+                    "UPDATE totp_factors SET last_used_step = $2
+                      WHERE id = $1
+                        AND (last_used_step IS NULL OR last_used_step < $2)",
+                )
+                .bind(factor_id)
+                .bind(step)
+                .execute(&mut *transaction)
+                .await?;
+                if updated.rows_affected() == 0 {
+                    return Err(MfaError::Replayed);
+                }
+                return Ok("totp");
             }
-            return Ok("totp");
+            Ok(None) => {}
+            Err(error @ MfaError::Crypto(_)) => {
+                tracing::error!(
+                    %error,
+                    %identity_id,
+                    %factor_id,
+                    "cannot decrypt the TOTP secret; trying recovery codes"
+                );
+                crypto_error = Some(error);
+            }
+            Err(error) => return Err(error),
         }
 
         let Some(hash) = recovery_hash(code) else {
-            return Err(MfaError::InvalidCode);
+            return Err(crypto_error.unwrap_or(MfaError::InvalidCode));
         };
         let used = sqlx::query(
             "UPDATE recovery_codes SET used_at = now()
@@ -515,24 +616,36 @@ impl MfaService {
         if used.is_some() {
             Ok("recovery")
         } else {
-            Err(MfaError::InvalidCode)
+            Err(crypto_error.unwrap_or(MfaError::InvalidCode))
         }
     }
 
     fn verify_factor_row(
         &self,
         factor_id: Uuid,
+        identity_id: Uuid,
         factor: &sqlx::postgres::PgRow,
         code: &str,
         now: u64,
     ) -> Result<Option<i64>, MfaError> {
         let ciphertext: Vec<u8> = factor.try_get("secret_ciphertext")?;
         let nonce: Vec<u8> = factor.try_get("secret_nonce")?;
-        let secret = self.decrypt(&ciphertext, &nonce, factor_id.as_bytes())?;
-        let secret = String::from_utf8(secret).map_err(|_| MfaError::InvalidCode)?;
-        let secret = BASE32_NOPAD
-            .decode(secret.as_bytes())
-            .map_err(|_| MfaError::InvalidCode)?;
+        let key_version: i16 = factor.try_get("secret_key_version")?;
+        let crypto_version: i16 = factor.try_get("secret_crypto_version")?;
+        let secret = self.decrypt(
+            &ciphertext,
+            &nonce,
+            key_version,
+            crypto_version,
+            factor_id,
+            identity_id,
+        )?;
+        let secret = Zeroizing::new(String::from_utf8(secret).map_err(|_| MfaError::InvalidCode)?);
+        let secret = Zeroizing::new(
+            BASE32_NOPAD
+                .decode(secret.as_bytes())
+                .map_err(|_| MfaError::InvalidCode)?,
+        );
         let digits = u32::try_from(factor.try_get::<i16, _>("digits")?)
             .map_err(|_| MfaError::InvalidCode)?;
         let period = u64::try_from(factor.try_get::<i16, _>("period")?)
@@ -545,6 +658,17 @@ impl MfaService {
     /// Disables the factor and deletes the recovery codes.
     pub async fn disable(&self, identity_id: Uuid) -> Result<(), MfaError> {
         let mut transaction = self.pool.begin().await?;
+        self.disable_in(&mut transaction, identity_id).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Disables the factor inside a caller's transaction.
+    pub(crate) async fn disable_in(
+        &self,
+        transaction: &mut PgConnection,
+        identity_id: Uuid,
+    ) -> Result<(), MfaError> {
         sqlx::query(
             "UPDATE totp_factors SET disabled_at = now()
               WHERE identity_id = $1 AND disabled_at IS NULL",
@@ -560,9 +684,216 @@ impl MfaService {
             .bind(identity_id)
             .execute(&mut *transaction)
             .await?;
-        transaction.commit().await?;
         Ok(())
     }
+}
+
+fn derive_key(master_key: &str, crypto_version: i16) -> Result<[u8; 32], CryptoError> {
+    if !supports_crypto_version(crypto_version) {
+        return Err(CryptoError::UnsupportedVersion(crypto_version));
+    }
+    if crypto_version >= 2 {
+        return hkdf_sha256(master_key, b"neoid/mfa/v2");
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(master_key.as_bytes());
+    hasher.update(b"neoid.mfa.v1");
+    Ok(hasher.finalize().into())
+}
+
+fn factor_aad(crypto_version: i16, factor_id: Uuid, identity_id: Uuid) -> Vec<u8> {
+    if crypto_version >= 2 {
+        let mut aad = Vec::with_capacity(32);
+        aad.extend_from_slice(factor_id.as_bytes());
+        aad.extend_from_slice(identity_id.as_bytes());
+        aad
+    } else {
+        factor_id.as_bytes().to_vec()
+    }
+}
+
+fn encrypt_value(
+    key: &[u8; 32],
+    value: &[u8],
+    aad: &[u8],
+) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoError::Encrypt)?;
+    let mut nonce = [0_u8; 12];
+    getrandom::fill(&mut nonce).map_err(|_| CryptoError::Random)?;
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&nonce), Payload { msg: value, aad })
+        .map_err(|_| CryptoError::Encrypt)?;
+    Ok((ciphertext, nonce.to_vec()))
+}
+
+fn decrypt_value(
+    key: &[u8; 32],
+    ciphertext: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    let nonce: &[u8; 12] = nonce.try_into().map_err(|_| CryptoError::InvalidNonce)?;
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoError::Decrypt)?;
+    cipher
+        .decrypt(
+            Nonce::from_slice(nonce),
+            Payload {
+                msg: ciphertext,
+                aad,
+            },
+        )
+        .map_err(|_| CryptoError::Decrypt)
+}
+
+/// Re-encrypts every TOTP secret with the active master key.
+///
+/// Rows already at the active version are skipped, so the operation is
+/// idempotent and can resume after an interruption. Each batch is a separate
+/// transaction and locks only the rows it reads.
+pub async fn reencrypt_totp_secrets(
+    pool: &PgPool,
+    ring: &MasterKeyRing,
+    target_version: i16,
+    batch_size: i64,
+) -> Result<u64, MfaError> {
+    reencrypt_totp_secrets_scoped(pool, ring, target_version, batch_size, None).await
+}
+
+/// Re-encrypts the TOTP secrets of one identity. Useful for targeted recovery
+/// and for tests that must not touch factors created by other scenarios.
+pub async fn reencrypt_totp_secrets_for_identity(
+    pool: &PgPool,
+    ring: &MasterKeyRing,
+    target_version: i16,
+    identity_id: Uuid,
+) -> Result<u64, MfaError> {
+    reencrypt_totp_secrets_scoped(pool, ring, target_version, 100, Some(identity_id)).await
+}
+
+async fn reencrypt_totp_secrets_scoped(
+    pool: &PgPool,
+    ring: &MasterKeyRing,
+    target_version: i16,
+    batch_size: i64,
+    scope: Option<Uuid>,
+) -> Result<u64, MfaError> {
+    let batch = batch_size.clamp(1, 1_000);
+    let target_crypto_version = CURRENT_CRYPTO_VERSION;
+    let target_key = Zeroizing::new(derive_key(
+        ring.key_for(target_version)?,
+        target_crypto_version,
+    )?);
+    let mut total = 0_u64;
+    loop {
+        let mut transaction = pool.begin().await?;
+        let rows = sqlx::query(
+            "SELECT id, identity_id, secret_ciphertext, secret_nonce,
+                    secret_key_version, secret_crypto_version
+               FROM totp_factors
+              WHERE (secret_key_version <> $1 OR secret_crypto_version <> $4)
+                AND ($3::uuid IS NULL OR identity_id = $3)
+              ORDER BY id
+              LIMIT $2
+              FOR UPDATE SKIP LOCKED",
+        )
+        .bind(target_version)
+        .bind(batch)
+        .bind(scope)
+        .bind(target_crypto_version)
+        .fetch_all(&mut *transaction)
+        .await?;
+        if rows.is_empty() {
+            transaction.commit().await?;
+            break;
+        }
+        for row in &rows {
+            let id: Uuid = row.try_get("id")?;
+            let identity_id: Uuid = row.try_get("identity_id")?;
+            let ciphertext: Vec<u8> = row.try_get("secret_ciphertext")?;
+            let nonce: Vec<u8> = row.try_get("secret_nonce")?;
+            let key_version: i16 = row.try_get("secret_key_version")?;
+            let crypto_version: i16 = row.try_get("secret_crypto_version")?;
+            if !supports_crypto_version(crypto_version) {
+                return Err(CryptoError::UnsupportedVersion(crypto_version).into());
+            }
+            let old_key = Zeroizing::new(derive_key(ring.key_for(key_version)?, crypto_version)?);
+            let old_aad = factor_aad(crypto_version, id, identity_id);
+            let secret = Zeroizing::new(decrypt_value(&old_key, &ciphertext, &nonce, &old_aad)?);
+            let new_aad = factor_aad(target_crypto_version, id, identity_id);
+            let (ciphertext, nonce) = encrypt_value(&target_key, &secret, &new_aad)?;
+            let updated = sqlx::query(
+                "UPDATE totp_factors
+                    SET secret_ciphertext = $2, secret_nonce = $3,
+                        secret_key_version = $4, secret_crypto_version = $5
+                  WHERE id = $1 AND secret_key_version = $6
+                    AND secret_crypto_version = $7",
+            )
+            .bind(id)
+            .bind(ciphertext)
+            .bind(nonce)
+            .bind(target_version)
+            .bind(target_crypto_version)
+            .bind(key_version)
+            .bind(crypto_version)
+            .execute(&mut *transaction)
+            .await?;
+            total += updated.rows_affected();
+        }
+        transaction.commit().await?;
+    }
+    Ok(total)
+}
+
+/// Checks that every TOTP secret decrypts and uses the active generation.
+pub async fn verify_totp_secrets(pool: &PgPool, ring: &MasterKeyRing) -> Result<u64, MfaError> {
+    verify_totp_secrets_scoped(pool, ring, None).await
+}
+
+/// Verifies the TOTP secrets of one identity.
+pub async fn verify_totp_secrets_for_identity(
+    pool: &PgPool,
+    ring: &MasterKeyRing,
+    identity_id: Uuid,
+) -> Result<u64, MfaError> {
+    verify_totp_secrets_scoped(pool, ring, Some(identity_id)).await
+}
+
+async fn verify_totp_secrets_scoped(
+    pool: &PgPool,
+    ring: &MasterKeyRing,
+    scope: Option<Uuid>,
+) -> Result<u64, MfaError> {
+    let rows = sqlx::query(
+        "SELECT id, identity_id, secret_ciphertext, secret_nonce,
+                secret_key_version, secret_crypto_version
+           FROM totp_factors
+          WHERE ($1::uuid IS NULL OR identity_id = $1)",
+    )
+    .bind(scope)
+    .fetch_all(pool)
+    .await?;
+    let mut total = 0_u64;
+    for row in &rows {
+        let id: Uuid = row.try_get("id")?;
+        let identity_id: Uuid = row.try_get("identity_id")?;
+        let ciphertext: Vec<u8> = row.try_get("secret_ciphertext")?;
+        let nonce: Vec<u8> = row.try_get("secret_nonce")?;
+        let key_version: i16 = row.try_get("secret_key_version")?;
+        let crypto_version: i16 = row.try_get("secret_crypto_version")?;
+        if key_version != ring.active_version() {
+            return Err(MfaError::Crypto(CryptoError::PendingRotation(key_version)));
+        }
+        if crypto_version != CURRENT_CRYPTO_VERSION {
+            return Err(MfaError::Crypto(CryptoError::PendingRotation(
+                crypto_version,
+            )));
+        }
+        let key = Zeroizing::new(derive_key(ring.key_for(key_version)?, crypto_version)?);
+        let aad = factor_aad(crypto_version, id, identity_id);
+        decrypt_value(&key, &ciphertext, &nonce, &aad)?;
+        total += 1;
+    }
+    Ok(total)
 }
 
 /// Current Unix time in seconds.
@@ -693,9 +1024,13 @@ fn percent_encode(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        RECOVERY_CODE_COUNT, code_at, generate_recovery_codes, matching_step,
-        normalize_recovery_code, recovery_hash,
+        CURRENT_CRYPTO_VERSION, CryptoError, RECOVERY_CODE_COUNT, code_at, decrypt_value,
+        derive_key, encrypt_value, factor_aad, generate_recovery_codes, matching_step,
+        normalize_recovery_code, recovery_hash, reencrypt_totp_secrets_for_identity,
+        verify_totp_secrets_for_identity,
     };
+    use neoid_core::MasterKeyRing;
+    use uuid::Uuid;
 
     // RFC 6238 appendix B, SHA-1, 8 digits, 30 second period.
     #[test]
@@ -748,5 +1083,104 @@ mod tests {
         assert!(recovery_hash(&codes[0]).is_some());
         assert!(recovery_hash("short").is_none());
         assert_ne!(codes[0], codes[1]);
+    }
+
+    #[test]
+    fn factor_secret_binds_the_factor_and_the_identity() {
+        let key = derive_key("master-key", CURRENT_CRYPTO_VERSION).expect("derive");
+        let factor = Uuid::now_v7();
+        let identity = Uuid::now_v7();
+        let aad = factor_aad(CURRENT_CRYPTO_VERSION, factor, identity);
+        let (ciphertext, nonce) = encrypt_value(&key, b"secret", &aad).expect("encrypt");
+        assert_eq!(
+            decrypt_value(&key, &ciphertext, &nonce, &aad).expect("decrypt"),
+            b"secret"
+        );
+        let other_identity = factor_aad(CURRENT_CRYPTO_VERSION, factor, Uuid::now_v7());
+        assert!(decrypt_value(&key, &ciphertext, &nonce, &other_identity).is_err());
+        assert!(matches!(
+            decrypt_value(&key, &ciphertext, &[0_u8; 11], &aad),
+            Err(CryptoError::InvalidNonce)
+        ));
+    }
+
+    #[test]
+    fn legacy_v1_factor_secrets_still_decrypt() {
+        let key = derive_key("master-key", 1).expect("legacy derive");
+        let factor = Uuid::now_v7();
+        let aad = factor_aad(1, factor, Uuid::now_v7());
+        let (ciphertext, nonce) = encrypt_value(&key, b"secret", &aad).expect("encrypt");
+        assert_eq!(
+            decrypt_value(&key, &ciphertext, &nonce, &aad).expect("decrypt"),
+            b"secret"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires TEST_DATABASE_URL"]
+    async fn reencrypt_upgrades_legacy_rows_to_the_current_format() {
+        let url = std::env::var("TEST_DATABASE_URL")
+            .expect("TEST_DATABASE_URL must point to a migrated PostgreSQL database");
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .expect("connect");
+        let identity = Uuid::now_v7();
+        let factor = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO identities (id, status, display_name)
+             VALUES ($1, 'active', 'legacy-format')",
+        )
+        .bind(identity)
+        .execute(&pool)
+        .await
+        .expect("identity");
+        let legacy_key = derive_key("legacy-upgrade-key", 1).expect("legacy key");
+        let aad = factor_aad(1, factor, identity);
+        let (ciphertext, nonce) =
+            encrypt_value(&legacy_key, b"legacy-secret", &aad).expect("encrypt");
+        sqlx::query(
+            "INSERT INTO totp_factors
+                (id, identity_id, secret_ciphertext, secret_nonce,
+                 secret_key_version, secret_crypto_version, confirmed_at)
+             VALUES ($1, $2, $3, $4, 1, 1, now())",
+        )
+        .bind(factor)
+        .bind(identity)
+        .bind(ciphertext)
+        .bind(nonce)
+        .execute(&pool)
+        .await
+        .expect("factor");
+
+        let ring = MasterKeyRing::single(1, "legacy-upgrade-key");
+        assert_eq!(
+            reencrypt_totp_secrets_for_identity(&pool, &ring, 1, identity)
+                .await
+                .expect("upgrade"),
+            1
+        );
+        let (key_version, crypto_version): (i16, i16) = sqlx::query_as(
+            "SELECT secret_key_version, secret_crypto_version
+               FROM totp_factors WHERE id = $1",
+        )
+        .bind(factor)
+        .fetch_one(&pool)
+        .await
+        .expect("row");
+        assert_eq!(key_version, 1);
+        assert_eq!(crypto_version, CURRENT_CRYPTO_VERSION);
+        assert_eq!(
+            verify_totp_secrets_for_identity(&pool, &ring, identity)
+                .await
+                .expect("verify"),
+            1
+        );
+        sqlx::query("DELETE FROM identities WHERE id = $1")
+            .bind(identity)
+            .execute(&pool)
+            .await
+            .expect("cleanup");
     }
 }

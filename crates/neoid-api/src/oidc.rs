@@ -179,6 +179,29 @@ pub async fn authorize(
     let Ok(session) = state.auth().session(&token).await else {
         return login_redirect(&uri);
     };
+    if crate::tenant::ensure_enrollment(uri.path(), &session).is_err() {
+        return ApiError::Forbidden.into_response();
+    }
+    // Use the same resolution as the authorization flow: explicit slug, the
+    // active organization, or the single active membership when the session has
+    // no organization yet. This is the organization that will receive the code.
+    let policy_organization = match oidc
+        .authorization_organization(
+            session.identity_id,
+            session.organization_id,
+            query.neoid_organization.as_deref(),
+        )
+        .await
+    {
+        Ok(organization) => organization,
+        Err(error) => return oauth_api_error(error).into_response(),
+    };
+    if let Some(organization_id) = policy_organization
+        && let Err(error) =
+            crate::tenant::enforce_tenant_mfa(&state, &session, organization_id).await
+    {
+        return error.into_response();
+    }
     let input = query.input();
     match oidc.authorize(&input, &session).await {
         Ok(AuthorizeOutcome::Redirect(target)) => Redirect::to(&target).into_response(),
@@ -225,6 +248,21 @@ pub async fn consent_decision(
     Json(decision): Json<ConsentDecision>,
 ) -> ApiResult<Json<ConsentResponse>> {
     let oidc = state.oidc().ok_or(ApiError::NotFound)?;
+    // A consent request lives for ten minutes: re-check the membership and the
+    // destination policy before it issues a code.
+    let info = oidc
+        .consent_info(request_id, session.identity_id)
+        .await
+        .map_err(oauth_api_error)?;
+    state
+        .memberships()
+        .resolve_tenant(session.identity_id, info.organization_id, None)
+        .await
+        .map_err(|error| match error {
+            neoid_organizations::MembershipError::NotAMember => ApiError::NotFound,
+            other => ApiError::Internal(anyhow::Error::new(other)),
+        })?;
+    crate::tenant::enforce_tenant_mfa(&state, &session, info.organization_id).await?;
     let redirect = oidc
         .complete_consent(request_id, &session, decision.allow)
         .await
@@ -345,9 +383,11 @@ fn token_response(tokens: TokenResponse) -> Response {
 fn oauth_error(error: &ServerError) -> Response {
     let status = match error {
         ServerError::InvalidClient => StatusCode::UNAUTHORIZED,
-        ServerError::Crypto | ServerError::Key | ServerError::Token | ServerError::Database(_) => {
-            StatusCode::INTERNAL_SERVER_ERROR
-        }
+        ServerError::Crypto
+        | ServerError::Key
+        | ServerError::KeyRing(_)
+        | ServerError::Token
+        | ServerError::Database(_) => StatusCode::INTERNAL_SERVER_ERROR,
         _ => StatusCode::BAD_REQUEST,
     };
     let description = if status == StatusCode::INTERNAL_SERVER_ERROR {

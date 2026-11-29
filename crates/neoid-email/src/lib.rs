@@ -5,16 +5,59 @@ pub mod oauth2;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use lettre::message::{Mailbox, header::ContentType};
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::transport::smtp::client::Tls;
 use lettre::{Message, SmtpTransport, Transport};
 use neoid_core::config::{EmailAuth, EmailConfig, EmailMode, Secret};
+use neoid_core::crypto::{
+    CURRENT_CRYPTO_VERSION, CryptoError, MasterKeyRing, hkdf_sha256, supports_crypto_version,
+};
 use neoid_identity::mailer::{DiscardingMailer, Mailer, MailerError};
 use sha2::{Digest, Sha256};
 use sqlx::{PgPool, Row as _};
+use zeroize::Zeroizing;
+
+/// Email settings failures.
+#[derive(Debug, thiserror::Error)]
+pub enum EmailSettingsError {
+    /// PostgreSQL failed.
+    #[error(transparent)]
+    Database(#[from] sqlx::Error),
+    /// The stored credential cannot be decrypted with the configured keys.
+    #[error(transparent)]
+    Crypto(#[from] CryptoError),
+}
+
+type EmailResult<T> = std::result::Result<T, EmailSettingsError>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CredentialPurpose {
+    Password,
+    OAuth2,
+}
+
+impl CredentialPurpose {
+    const fn info(self) -> &'static [u8] {
+        match self {
+            Self::Password => b"neoid/email/password/v2",
+            Self::OAuth2 => b"neoid/email/oauth2/v2",
+        }
+    }
+
+    const fn aad(self, crypto_version: i16) -> &'static [u8] {
+        if crypto_version < 2 {
+            // Legacy v1 encrypted email credentials without AAD.
+            return b"";
+        }
+        match self {
+            Self::Password => b"neoid.email.password.v2",
+            Self::OAuth2 => b"neoid.email.oauth2.v2",
+        }
+    }
+}
 
 /// Builds a console link whose token stays in the fragment. Fragments are not
 /// sent to the server, so proxy access logs never contain the token.
@@ -313,40 +356,59 @@ pub fn validate(settings: &EmailSettings) -> Result<(), String> {
 #[derive(Clone)]
 pub struct EmailSettingsService {
     pool: PgPool,
-    key: [u8; 32],
+    ring: MasterKeyRing,
 }
 
 impl EmailSettingsService {
-    /// Builds the service from the master key string.
+    /// Builds the service from the instance key ring.
     #[must_use]
-    pub fn new(pool: PgPool, master_key: &str) -> Self {
-        let mut hasher = Sha256::new();
-        hasher.update(master_key.as_bytes());
-        let mut key = [0_u8; 32];
-        key.copy_from_slice(&hasher.finalize());
-        Self { pool, key }
+    pub fn new(pool: PgPool, ring: MasterKeyRing) -> Self {
+        Self { pool, ring }
     }
 
-    fn encrypt(&self, value: &str) -> (Vec<u8>, Vec<u8>) {
-        let cipher = Aes256Gcm::new_from_slice(&self.key).expect("key length");
-        let mut nonce = [0_u8; 12];
-        getrandom::fill(&mut nonce).expect("nonce");
-        let encrypted = cipher
-            .encrypt(Nonce::from_slice(&nonce), value.as_bytes())
-            .expect("encrypt");
-        (encrypted, nonce.to_vec())
+    fn encrypt(
+        &self,
+        value: &str,
+        purpose: CredentialPurpose,
+    ) -> EmailResult<(Vec<u8>, Vec<u8>, i16, i16)> {
+        let key_version = self.ring.active_version();
+        let crypto_version = CURRENT_CRYPTO_VERSION;
+        let key = Zeroizing::new(derive_key(self.ring.active_key(), crypto_version, purpose)?);
+        let (ciphertext, nonce) =
+            encrypt_value(&key, value.as_bytes(), purpose.aad(crypto_version))?;
+        Ok((ciphertext, nonce, key_version, crypto_version))
     }
 
-    fn decrypt(&self, ciphertext: Option<Vec<u8>>, nonce: Option<Vec<u8>>) -> Option<String> {
-        let cipher = Aes256Gcm::new_from_slice(&self.key).ok()?;
-        let clear = cipher
-            .decrypt(Nonce::from_slice(&nonce?), ciphertext?.as_ref())
-            .ok()?;
-        String::from_utf8(clear).ok()
+    fn decrypt(
+        &self,
+        ciphertext: Option<Vec<u8>>,
+        nonce: Option<Vec<u8>>,
+        key_version: i16,
+        crypto_version: i16,
+        purpose: CredentialPurpose,
+    ) -> EmailResult<Option<String>> {
+        match (ciphertext, nonce) {
+            (None, None) => Ok(None),
+            (Some(ciphertext), Some(nonce)) => {
+                if !supports_crypto_version(crypto_version) {
+                    return Err(CryptoError::UnsupportedVersion(crypto_version).into());
+                }
+                let key = Zeroizing::new(derive_key(
+                    self.ring.key_for(key_version)?,
+                    crypto_version,
+                    purpose,
+                )?);
+                let clear = decrypt_value(&key, &ciphertext, &nonce, purpose.aad(crypto_version))?;
+                String::from_utf8(clear)
+                    .map(Some)
+                    .map_err(|_| CryptoError::Utf8.into())
+            }
+            _ => Err(CryptoError::IncompleteCiphertext.into()),
+        }
     }
 
     /// Reads the stored settings, if any.
-    pub async fn get(&self) -> Result<Option<EmailSettings>, sqlx::Error> {
+    pub async fn get(&self) -> EmailResult<Option<EmailSettings>> {
         let row = sqlx::query(
             "SELECT mode, auth, host, port, username, from_address, tls,
                     password_ciphertext IS NOT NULL AS password_configured,
@@ -377,37 +439,58 @@ impl EmailSettingsService {
     ///
     /// An empty password keeps the existing one; changing the authentication
     /// method removes the credentials that no longer apply.
+    #[allow(clippy::too_many_lines)]
     pub async fn update(
         &self,
         settings: &EmailSettings,
         password: Option<&str>,
         refresh: Option<&str>,
         actor: uuid::Uuid,
-    ) -> Result<(), sqlx::Error> {
-        let (password_ciphertext, password_nonce) = match password.filter(|value| !value.is_empty())
-        {
+    ) -> EmailResult<()> {
+        let (password_ciphertext, password_nonce, password_key_version, password_crypto_version) =
+            match password.filter(|value| !value.is_empty()) {
+                Some(value) => {
+                    let (ciphertext, nonce, key_version, crypto_version) =
+                        self.encrypt(value, CredentialPurpose::Password)?;
+                    (Some(ciphertext), Some(nonce), key_version, crypto_version)
+                }
+                None => (
+                    None,
+                    None,
+                    self.ring.active_version(),
+                    CURRENT_CRYPTO_VERSION,
+                ),
+            };
+        let (
+            refresh_ciphertext,
+            refresh_nonce,
+            oauth2_refresh_key_version,
+            oauth2_refresh_crypto_version,
+        ) = match refresh.filter(|value| !value.is_empty()) {
             Some(value) => {
-                let (ciphertext, nonce) = self.encrypt(value);
-                (Some(ciphertext), Some(nonce))
+                let (ciphertext, nonce, key_version, crypto_version) =
+                    self.encrypt(value, CredentialPurpose::OAuth2)?;
+                (Some(ciphertext), Some(nonce), key_version, crypto_version)
             }
-            None => (None, None),
-        };
-        let (refresh_ciphertext, refresh_nonce) = match refresh.filter(|value| !value.is_empty()) {
-            Some(value) => {
-                let (ciphertext, nonce) = self.encrypt(value);
-                (Some(ciphertext), Some(nonce))
-            }
-            None => (None, None),
+            None => (
+                None,
+                None,
+                self.ring.active_version(),
+                CURRENT_CRYPTO_VERSION,
+            ),
         };
         let auth = auth_name(settings.auth);
         sqlx::query(
             "INSERT INTO email_settings
                 (id, mode, auth, host, port, username, from_address, tls,
-                 password_ciphertext, password_nonce,
-                 oauth2_refresh_ciphertext, oauth2_refresh_nonce, oauth2_connected_at,
-                 updated_at, updated_by)
+                 password_ciphertext, password_nonce, password_key_version,
+                 password_crypto_version,
+                 oauth2_refresh_ciphertext, oauth2_refresh_nonce, oauth2_refresh_key_version,
+                 oauth2_refresh_crypto_version,
+                 oauth2_connected_at, updated_at, updated_by)
              VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-                     CASE WHEN $2 = 'oauth2' THEN now() END, now(), $12)
+                     $12, $13, $14, $15,
+                     CASE WHEN $2 = 'oauth2' THEN now() END, now(), $16)
              ON CONFLICT (id) DO UPDATE SET
                 mode = EXCLUDED.mode,
                 auth = EXCLUDED.auth,
@@ -426,6 +509,16 @@ impl EmailSettingsService {
                         THEN COALESCE(EXCLUDED.password_nonce, email_settings.password_nonce)
                     ELSE NULL
                 END,
+                password_key_version = CASE
+                    WHEN EXCLUDED.auth = 'password' AND EXCLUDED.password_ciphertext IS NOT NULL
+                        THEN EXCLUDED.password_key_version
+                    ELSE email_settings.password_key_version
+                END,
+                password_crypto_version = CASE
+                    WHEN EXCLUDED.auth = 'password' AND EXCLUDED.password_ciphertext IS NOT NULL
+                        THEN EXCLUDED.password_crypto_version
+                    ELSE email_settings.password_crypto_version
+                END,
                 oauth2_refresh_ciphertext = CASE
                     WHEN EXCLUDED.auth = 'oauth2'
                         THEN COALESCE(EXCLUDED.oauth2_refresh_ciphertext, email_settings.oauth2_refresh_ciphertext)
@@ -435,6 +528,16 @@ impl EmailSettingsService {
                     WHEN EXCLUDED.auth = 'oauth2'
                         THEN COALESCE(EXCLUDED.oauth2_refresh_nonce, email_settings.oauth2_refresh_nonce)
                     ELSE NULL
+                END,
+                oauth2_refresh_key_version = CASE
+                    WHEN EXCLUDED.auth = 'oauth2' AND EXCLUDED.oauth2_refresh_ciphertext IS NOT NULL
+                        THEN EXCLUDED.oauth2_refresh_key_version
+                    ELSE email_settings.oauth2_refresh_key_version
+                END,
+                oauth2_refresh_crypto_version = CASE
+                    WHEN EXCLUDED.auth = 'oauth2' AND EXCLUDED.oauth2_refresh_ciphertext IS NOT NULL
+                        THEN EXCLUDED.oauth2_refresh_crypto_version
+                    ELSE email_settings.oauth2_refresh_crypto_version
                 END,
                 oauth2_connected_at = CASE
                     WHEN EXCLUDED.auth = 'oauth2'
@@ -453,8 +556,12 @@ impl EmailSettingsService {
         .bind(settings.tls)
         .bind(password_ciphertext)
         .bind(password_nonce)
+        .bind(password_key_version)
+        .bind(password_crypto_version)
         .bind(refresh_ciphertext)
         .bind(refresh_nonce)
+        .bind(oauth2_refresh_key_version)
+        .bind(oauth2_refresh_crypto_version)
         .bind(actor)
         .execute(&self.pool)
         .await?;
@@ -462,17 +569,21 @@ impl EmailSettingsService {
     }
 
     /// Stores an OAuth2 refresh token obtained with the device flow.
-    pub async fn connect_oauth2(&self, refresh: &str) -> Result<(), sqlx::Error> {
-        let (ciphertext, nonce) = self.encrypt(refresh);
+    pub async fn connect_oauth2(&self, refresh: &str) -> EmailResult<()> {
+        let (ciphertext, nonce, key_version, crypto_version) =
+            self.encrypt(refresh, CredentialPurpose::OAuth2)?;
         sqlx::query(
             "INSERT INTO email_settings
                 (id, mode, auth, oauth2_refresh_ciphertext, oauth2_refresh_nonce,
+                 oauth2_refresh_key_version, oauth2_refresh_crypto_version,
                  oauth2_connected_at, updated_at)
-             VALUES (true, 'smtp', 'oauth2', $1, $2, now(), now())
+             VALUES (true, 'smtp', 'oauth2', $1, $2, $3, $4, now(), now())
              ON CONFLICT (id) DO UPDATE SET
                 auth = 'oauth2',
                 oauth2_refresh_ciphertext = EXCLUDED.oauth2_refresh_ciphertext,
                 oauth2_refresh_nonce = EXCLUDED.oauth2_refresh_nonce,
+                oauth2_refresh_key_version = EXCLUDED.oauth2_refresh_key_version,
+                oauth2_refresh_crypto_version = EXCLUDED.oauth2_refresh_crypto_version,
                 oauth2_connected_at = now(),
                 password_ciphertext = NULL,
                 password_nonce = NULL,
@@ -480,13 +591,15 @@ impl EmailSettingsService {
         )
         .bind(ciphertext)
         .bind(nonce)
+        .bind(key_version)
+        .bind(crypto_version)
         .execute(&self.pool)
         .await?;
         Ok(())
     }
 
     /// Removes the stored refresh token and falls back to a password.
-    pub async fn disconnect_oauth2(&self) -> Result<(), sqlx::Error> {
+    pub async fn disconnect_oauth2(&self) -> EmailResult<()> {
         sqlx::query(
             "UPDATE email_settings SET
                 auth = 'password',
@@ -500,62 +613,327 @@ impl EmailSettingsService {
         Ok(())
     }
 
-    async fn persist_refresh_token(&self, refresh: &str) -> Result<(), sqlx::Error> {
-        let (ciphertext, nonce) = self.encrypt(refresh);
+    async fn persist_refresh_token(&self, refresh: &str) -> EmailResult<()> {
+        let (ciphertext, nonce, key_version, crypto_version) =
+            self.encrypt(refresh, CredentialPurpose::OAuth2)?;
         sqlx::query(
             "UPDATE email_settings SET
                 oauth2_refresh_ciphertext = $1,
                 oauth2_refresh_nonce = $2,
+                oauth2_refresh_key_version = $3,
+                oauth2_refresh_crypto_version = $4,
                 oauth2_connected_at = now(),
                 updated_at = now()",
         )
         .bind(ciphertext)
         .bind(nonce)
+        .bind(key_version)
+        .bind(crypto_version)
         .execute(&self.pool)
         .await?;
         Ok(())
     }
 
-    async fn resolved(&self, fallback: &EmailConfig) -> EmailConfig {
-        let Ok(Some(row)) = sqlx::query(
+    async fn resolved(&self, fallback: &EmailConfig) -> EmailResult<EmailConfig> {
+        let row = sqlx::query(
             "SELECT mode, auth, host, port, username, from_address, tls,
-                    password_ciphertext, password_nonce,
-                    oauth2_refresh_ciphertext, oauth2_refresh_nonce
+                    password_ciphertext, password_nonce, password_key_version,
+                    password_crypto_version,
+                    oauth2_refresh_ciphertext, oauth2_refresh_nonce,
+                    oauth2_refresh_key_version, oauth2_refresh_crypto_version
                FROM email_settings WHERE id",
         )
         .fetch_optional(&self.pool)
-        .await
-        else {
-            return fallback.clone();
+        .await?;
+        let Some(row) = row else {
+            return Ok(fallback.clone());
         };
-        let mode: String = row.try_get("mode").unwrap_or_else(|_| "discard".to_owned());
-        let auth: String = row
-            .try_get("auth")
-            .unwrap_or_else(|_| "password".to_owned());
-        let password = self
-            .decrypt(
-                row.try_get("password_ciphertext").ok().flatten(),
-                row.try_get("password_nonce").ok().flatten(),
-            )
-            .unwrap_or_default();
-        let refresh = self
-            .decrypt(
-                row.try_get("oauth2_refresh_ciphertext").ok().flatten(),
-                row.try_get("oauth2_refresh_nonce").ok().flatten(),
-            )
-            .unwrap_or_default();
+        let mode: String = row.try_get("mode")?;
+        let auth: String = row.try_get("auth")?;
+        let password = self.decrypt(
+            row.try_get("password_ciphertext")?,
+            row.try_get("password_nonce")?,
+            row.try_get("password_key_version")?,
+            row.try_get("password_crypto_version")?,
+            CredentialPurpose::Password,
+        )?;
+        let refresh = self.decrypt(
+            row.try_get("oauth2_refresh_ciphertext")?,
+            row.try_get("oauth2_refresh_nonce")?,
+            row.try_get("oauth2_refresh_key_version")?,
+            row.try_get("oauth2_refresh_crypto_version")?,
+            CredentialPurpose::OAuth2,
+        )?;
         let mut config = fallback.clone();
         config.mode = parse_mode(&mode);
         config.auth = parse_auth(&auth);
-        config.host = row.try_get("host").unwrap_or_default();
-        config.port = u16::try_from(row.try_get::<i32, _>("port").unwrap_or(587)).unwrap_or(587);
-        config.username = row.try_get("username").unwrap_or_default();
-        config.from = row.try_get("from_address").unwrap_or_default();
-        config.tls = row.try_get("tls").unwrap_or(true);
-        config.password = Secret::new(password);
-        config.oauth2.refresh_token = Secret::new(refresh);
-        config
+        config.host = row.try_get("host")?;
+        config.port = u16::try_from(row.try_get::<i32, _>("port")?).unwrap_or(587);
+        config.username = row.try_get("username")?;
+        config.from = row.try_get("from_address")?;
+        config.tls = row.try_get("tls")?;
+        config.password = Secret::new(password.unwrap_or_default());
+        config.oauth2.refresh_token = Secret::new(refresh.unwrap_or_default());
+        Ok(config)
     }
+}
+
+fn derive_key(
+    master_key: &str,
+    crypto_version: i16,
+    purpose: CredentialPurpose,
+) -> Result<[u8; 32], CryptoError> {
+    if !supports_crypto_version(crypto_version) {
+        return Err(CryptoError::UnsupportedVersion(crypto_version));
+    }
+    if crypto_version >= 2 {
+        return hkdf_sha256(master_key, purpose.info());
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(master_key.as_bytes());
+    Ok(hasher.finalize().into())
+}
+
+fn encrypt_value(key: &[u8; 32], value: &[u8], aad: &[u8]) -> EmailResult<(Vec<u8>, Vec<u8>)> {
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoError::Encrypt)?;
+    let mut nonce = [0_u8; 12];
+    getrandom::fill(&mut nonce).map_err(|_| CryptoError::Random)?;
+    let ciphertext = cipher
+        .encrypt(Nonce::from_slice(&nonce), Payload { msg: value, aad })
+        .map_err(|_| CryptoError::Encrypt)?;
+    Ok((ciphertext, nonce.to_vec()))
+}
+
+fn decrypt_value(
+    key: &[u8; 32],
+    ciphertext: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+) -> EmailResult<Vec<u8>> {
+    let nonce: &[u8; 12] = nonce.try_into().map_err(|_| CryptoError::InvalidNonce)?;
+    let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| CryptoError::Decrypt)?;
+    cipher
+        .decrypt(
+            Nonce::from_slice(nonce),
+            Payload {
+                msg: ciphertext,
+                aad,
+            },
+        )
+        .map_err(|_| CryptoError::Decrypt)
+        .map_err(EmailSettingsError::from)
+}
+
+/// Re-encrypts the stored SMTP password and OAuth2 refresh token with the
+/// active master key. The singleton row is updated atomically.
+#[allow(clippy::too_many_lines)]
+pub async fn reencrypt_credentials(
+    pool: &PgPool,
+    ring: &MasterKeyRing,
+    target_version: i16,
+) -> EmailResult<u64> {
+    let mut transaction = pool.begin().await?;
+    let row = sqlx::query(
+        "SELECT password_ciphertext, password_nonce, password_key_version,
+                password_crypto_version,
+                oauth2_refresh_ciphertext, oauth2_refresh_nonce, oauth2_refresh_key_version,
+                oauth2_refresh_crypto_version
+           FROM email_settings WHERE id
+           FOR UPDATE",
+    )
+    .fetch_optional(&mut *transaction)
+    .await?;
+    let Some(row) = row else {
+        transaction.commit().await?;
+        return Ok(0);
+    };
+    let target_crypto_version = CURRENT_CRYPTO_VERSION;
+    let target_password_key = Zeroizing::new(derive_key(
+        ring.key_for(target_version)?,
+        target_crypto_version,
+        CredentialPurpose::Password,
+    )?);
+    let target_oauth2_key = Zeroizing::new(derive_key(
+        ring.key_for(target_version)?,
+        target_crypto_version,
+        CredentialPurpose::OAuth2,
+    )?);
+    let mut count = 0_u64;
+
+    let password_ciphertext: Option<Vec<u8>> = row.try_get("password_ciphertext")?;
+    let password_nonce: Option<Vec<u8>> = row.try_get("password_nonce")?;
+    let password_key_version: i16 = row.try_get("password_key_version")?;
+    let password_crypto_version: i16 = row.try_get("password_crypto_version")?;
+    let (password_ciphertext, password_nonce, password_key_version, password_crypto_version) =
+        if let Some(ciphertext) = password_ciphertext {
+            let nonce = password_nonce.ok_or(CryptoError::IncompleteCiphertext)?;
+            if password_key_version == target_version
+                && password_crypto_version == target_crypto_version
+            {
+                (
+                    Some(ciphertext),
+                    Some(nonce),
+                    password_key_version,
+                    password_crypto_version,
+                )
+            } else {
+                if !supports_crypto_version(password_crypto_version) {
+                    return Err(CryptoError::UnsupportedVersion(password_crypto_version).into());
+                }
+                let old_key = Zeroizing::new(derive_key(
+                    ring.key_for(password_key_version)?,
+                    password_crypto_version,
+                    CredentialPurpose::Password,
+                )?);
+                let value = decrypt_value(
+                    &old_key,
+                    &ciphertext,
+                    &nonce,
+                    CredentialPurpose::Password.aad(password_crypto_version),
+                )?;
+                let (ciphertext, nonce) = encrypt_value(
+                    &target_password_key,
+                    &value,
+                    CredentialPurpose::Password.aad(target_crypto_version),
+                )?;
+                count += 1;
+                (
+                    Some(ciphertext),
+                    Some(nonce),
+                    target_version,
+                    target_crypto_version,
+                )
+            }
+        } else {
+            (None, None, target_version, target_crypto_version)
+        };
+
+    let refresh_ciphertext: Option<Vec<u8>> = row.try_get("oauth2_refresh_ciphertext")?;
+    let refresh_nonce: Option<Vec<u8>> = row.try_get("oauth2_refresh_nonce")?;
+    let refresh_key_version: i16 = row.try_get("oauth2_refresh_key_version")?;
+    let refresh_crypto_version: i16 = row.try_get("oauth2_refresh_crypto_version")?;
+    let (
+        refresh_ciphertext,
+        refresh_nonce,
+        oauth2_refresh_key_version,
+        oauth2_refresh_crypto_version,
+    ) = if let Some(ciphertext) = refresh_ciphertext {
+        let nonce = refresh_nonce.ok_or(CryptoError::IncompleteCiphertext)?;
+        if refresh_key_version == target_version && refresh_crypto_version == target_crypto_version
+        {
+            (
+                Some(ciphertext),
+                Some(nonce),
+                refresh_key_version,
+                refresh_crypto_version,
+            )
+        } else {
+            if !supports_crypto_version(refresh_crypto_version) {
+                return Err(CryptoError::UnsupportedVersion(refresh_crypto_version).into());
+            }
+            let old_key = Zeroizing::new(derive_key(
+                ring.key_for(refresh_key_version)?,
+                refresh_crypto_version,
+                CredentialPurpose::OAuth2,
+            )?);
+            let value = decrypt_value(
+                &old_key,
+                &ciphertext,
+                &nonce,
+                CredentialPurpose::OAuth2.aad(refresh_crypto_version),
+            )?;
+            let (ciphertext, nonce) = encrypt_value(
+                &target_oauth2_key,
+                &value,
+                CredentialPurpose::OAuth2.aad(target_crypto_version),
+            )?;
+            count += 1;
+            (
+                Some(ciphertext),
+                Some(nonce),
+                target_version,
+                target_crypto_version,
+            )
+        }
+    } else {
+        (None, None, target_version, target_crypto_version)
+    };
+
+    sqlx::query(
+        "UPDATE email_settings SET
+            password_ciphertext = $1, password_nonce = $2, password_key_version = $3,
+            password_crypto_version = $4,
+            oauth2_refresh_ciphertext = $5, oauth2_refresh_nonce = $6,
+            oauth2_refresh_key_version = $7, oauth2_refresh_crypto_version = $8,
+            updated_at = now()
+          WHERE id",
+    )
+    .bind(password_ciphertext)
+    .bind(password_nonce)
+    .bind(password_key_version)
+    .bind(password_crypto_version)
+    .bind(refresh_ciphertext)
+    .bind(refresh_nonce)
+    .bind(oauth2_refresh_key_version)
+    .bind(oauth2_refresh_crypto_version)
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(count)
+}
+
+/// Checks that every stored credential decrypts and uses the active generation.
+pub async fn verify_credentials(pool: &PgPool, ring: &MasterKeyRing) -> EmailResult<u64> {
+    let row = sqlx::query(
+        "SELECT password_ciphertext, password_nonce, password_key_version,
+                password_crypto_version,
+                oauth2_refresh_ciphertext, oauth2_refresh_nonce, oauth2_refresh_key_version,
+                oauth2_refresh_crypto_version
+           FROM email_settings WHERE id",
+    )
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(0);
+    };
+    let mut count = 0_u64;
+    for (ciphertext, nonce, key_version, crypto_version, purpose) in [
+        (
+            row.try_get::<Option<Vec<u8>>, _>("password_ciphertext")?,
+            row.try_get::<Option<Vec<u8>>, _>("password_nonce")?,
+            row.try_get::<i16, _>("password_key_version")?,
+            row.try_get::<i16, _>("password_crypto_version")?,
+            CredentialPurpose::Password,
+        ),
+        (
+            row.try_get::<Option<Vec<u8>>, _>("oauth2_refresh_ciphertext")?,
+            row.try_get::<Option<Vec<u8>>, _>("oauth2_refresh_nonce")?,
+            row.try_get::<i16, _>("oauth2_refresh_key_version")?,
+            row.try_get::<i16, _>("oauth2_refresh_crypto_version")?,
+            CredentialPurpose::OAuth2,
+        ),
+    ] {
+        match (ciphertext, nonce) {
+            (None, None) => {}
+            (Some(ciphertext), Some(nonce)) => {
+                if key_version != ring.active_version() {
+                    return Err(CryptoError::PendingRotation(key_version).into());
+                }
+                if crypto_version != CURRENT_CRYPTO_VERSION {
+                    return Err(CryptoError::PendingRotation(crypto_version).into());
+                }
+                let key = Zeroizing::new(derive_key(
+                    ring.key_for(key_version)?,
+                    crypto_version,
+                    purpose,
+                )?);
+                decrypt_value(&key, &ciphertext, &nonce, purpose.aad(crypto_version))?;
+                count += 1;
+            }
+            _ => return Err(CryptoError::IncompleteCiphertext.into()),
+        }
+    }
+    Ok(count)
 }
 
 fn parse_mode(value: &str) -> EmailMode {
@@ -614,9 +992,22 @@ impl DynamicMailer {
     }
 
     async fn inner(&self) -> Result<Arc<dyn Mailer>, MailerError> {
-        let mut config = self.settings.resolved(&self.fallback).await;
+        let mut config = self
+            .settings
+            .resolved(&self.fallback)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "cannot resolve the stored email credentials");
+                MailerError
+            })?;
         if config.auth == EmailAuth::OAuth2 {
             let refresh = config.oauth2.refresh_token.expose().to_owned();
+            if refresh.is_empty() {
+                tracing::error!(
+                    "oauth2 refresh token is missing or cannot be decrypted; reconnect the mailbox"
+                );
+                return Err(MailerError);
+            }
             let grant = tokio::task::block_in_place(|| self.tokens.access_token(&refresh))
                 .map_err(|error| {
                     tracing::error!(%error, "cannot obtain an oauth2 access token");
@@ -671,7 +1062,12 @@ fn block_on<F: std::future::Future>(future: F) -> F::Output {
 
 #[cfg(test)]
 mod tests {
-    use super::{action_link, uses_implicit_tls};
+    use super::{
+        CURRENT_CRYPTO_VERSION, CredentialPurpose, EmailSettingsError, action_link, decrypt_value,
+        derive_key, encrypt_value, reencrypt_credentials, uses_implicit_tls, verify_credentials,
+    };
+    use neoid_core::MasterKeyRing;
+    use neoid_core::crypto::CryptoError;
 
     #[test]
     fn implicit_tls_is_only_used_on_port_465() {
@@ -685,5 +1081,108 @@ mod tests {
         let link = action_link("https://id.example.com/", "verify", "secret");
         assert_eq!(link, "https://id.example.com/app/#verify=secret");
         assert!(!link.contains('?'));
+    }
+
+    #[test]
+    fn credentials_round_trip_and_reject_invalid_nonces() {
+        let purpose = CredentialPurpose::Password;
+        let key = derive_key("master-key", CURRENT_CRYPTO_VERSION, purpose).expect("derive");
+        let aad = purpose.aad(CURRENT_CRYPTO_VERSION);
+        let (ciphertext, nonce) = encrypt_value(&key, b"secret", aad).expect("encrypt");
+        assert_eq!(
+            decrypt_value(&key, &ciphertext, &nonce, aad).expect("decrypt"),
+            b"secret"
+        );
+        assert!(
+            decrypt_value(
+                &key,
+                &ciphertext,
+                &nonce,
+                CredentialPurpose::OAuth2.aad(CURRENT_CRYPTO_VERSION)
+            )
+            .is_err()
+        );
+        assert!(matches!(
+            decrypt_value(&key, &ciphertext, &[0_u8; 11], aad),
+            Err(EmailSettingsError::Crypto(CryptoError::InvalidNonce))
+        ));
+        let other = derive_key("other", CURRENT_CRYPTO_VERSION, purpose).expect("derive other");
+        assert!(decrypt_value(&other, &ciphertext, &nonce, aad).is_err());
+    }
+
+    #[test]
+    fn legacy_v1_credentials_still_decrypt() {
+        let purpose = CredentialPurpose::Password;
+        let key = derive_key("master-key", 1, purpose).expect("legacy derive");
+        let (ciphertext, nonce) = encrypt_value(&key, b"secret", purpose.aad(1)).expect("encrypt");
+        assert_eq!(
+            decrypt_value(&key, &ciphertext, &nonce, purpose.aad(1)).expect("decrypt"),
+            b"secret"
+        );
+        assert!(
+            decrypt_value(
+                &key,
+                &ciphertext,
+                &nonce,
+                purpose.aad(CURRENT_CRYPTO_VERSION)
+            )
+            .is_err(),
+            "legacy email ciphertext must not authenticate with the v2 AAD"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires TEST_DATABASE_URL"]
+    async fn reencrypt_upgrades_legacy_rows_to_the_current_format() {
+        let url = std::env::var("TEST_DATABASE_URL")
+            .expect("TEST_DATABASE_URL must point to a migrated PostgreSQL database");
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .expect("connect");
+        sqlx::query("DELETE FROM email_settings")
+            .execute(&pool)
+            .await
+            .expect("reset");
+        let purpose = CredentialPurpose::Password;
+        let key = derive_key("legacy-email-key", 1, purpose).expect("legacy key");
+        let (ciphertext, nonce) =
+            encrypt_value(&key, b"legacy-password", purpose.aad(1)).expect("encrypt");
+        sqlx::query(
+            "INSERT INTO email_settings
+                (id, mode, auth, host, port, username, from_address, tls,
+                 password_ciphertext, password_nonce,
+                 password_key_version, password_crypto_version)
+             VALUES (true, 'smtp', 'password', 'smtp.example.com', 587,
+                     'user', 'from@example.com', true, $1, $2, 1, 1)",
+        )
+        .bind(ciphertext)
+        .bind(nonce)
+        .execute(&pool)
+        .await
+        .expect("settings");
+
+        let ring = MasterKeyRing::single(1, "legacy-email-key");
+        assert_eq!(
+            reencrypt_credentials(&pool, &ring, 1)
+                .await
+                .expect("upgrade"),
+            1
+        );
+        let (key_version, crypto_version): (i16, i16) = sqlx::query_as(
+            "SELECT password_key_version, password_crypto_version
+               FROM email_settings WHERE id",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("row");
+        assert_eq!(key_version, 1);
+        assert_eq!(crypto_version, CURRENT_CRYPTO_VERSION);
+        assert_eq!(verify_credentials(&pool, &ring).await.expect("verify"), 1);
+        sqlx::query("DELETE FROM email_settings")
+            .execute(&pool)
+            .await
+            .expect("cleanup");
     }
 }

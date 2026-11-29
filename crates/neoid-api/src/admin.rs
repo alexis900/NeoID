@@ -211,6 +211,25 @@ pub async fn set_admin(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Disables a user's MFA and revokes every session of that user.
+#[utoipa::path(delete, path = "/v1/admin/users/{user_id}/mfa", tag = "admin",
+    responses((status = 204), (status = 401), (status = 403), (status = 404), (status = 409)))]
+pub async fn reset_mfa(
+    session: CurrentSession,
+    State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
+    Path(parameters): Path<BTreeMap<String, String>>,
+) -> ApiResult<StatusCode> {
+    require_admin_step_up(&state, &session).await?;
+    let user_id = parse_user_id(&parameters)?;
+    state
+        .auth()
+        .reset_mfa(session.identity_id, user_id, request_id(&headers))
+        .await
+        .map_err(crate::auth::auth_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Lists users for administrators.
 #[utoipa::path(get, path = "/v1/admin/users", tag = "admin", responses((status = 200, body = UsersResponse), (status = 401), (status = 403)))]
 pub async fn list_users(

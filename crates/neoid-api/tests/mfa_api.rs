@@ -119,6 +119,17 @@ async fn get(app: &Router, uri: &str, cookie: Option<&str>) -> Response<Body> {
         .expect("response")
 }
 
+async fn delete(app: &Router, uri: &str, cookie: Option<&str>) -> Response<Body> {
+    let mut request = Request::delete(uri);
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    app.clone()
+        .oneshot(request.body(Body::empty()).expect("request"))
+        .await
+        .expect("response")
+}
+
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
 async fn mfa_endpoints_require_authentication() {
@@ -430,4 +441,263 @@ async fn admin_listing_reports_whether_mfa_is_configured() {
         .find(|user| user["id"] == identity_id.to_string())
         .expect("identity");
     assert_eq!(user["mfa_enabled"], true);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+#[allow(clippy::too_many_lines)]
+async fn required_mfa_login_only_allows_enrollment() {
+    let (pool, app, email, identity_id) = fixture().await;
+    let organization = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO organizations (id, slug, name, mfa_required)
+         VALUES ($1, $2, 'Requires MFA', true)",
+    )
+    .bind(organization)
+    .bind(format!("api-mfa-{}", organization.simple()))
+    .execute(&pool)
+    .await
+    .expect("organization");
+    sqlx::query(
+        "INSERT INTO memberships (id, organization_id, identity_id, status, joined_at)
+         VALUES ($1, $2, $3, 'active', now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(organization)
+    .bind(identity_id)
+    .execute(&pool)
+    .await
+    .expect("membership");
+
+    let login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(login.status(), StatusCode::OK);
+    let cookie = cookie_of(&login);
+    let body: Value = serde_json::from_str(&body_of(login).await).expect("json");
+    assert_eq!(body["mfa_enrollment_required"], true);
+
+    assert_eq!(
+        get(&app, "/v1/auth/sessions", Some(&cookie)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    for path in [
+        format!("/v1/organizations/{organization}/members"),
+        format!("/v1/organizations/{organization}/applications"),
+        format!("/v1/organizations/{organization}/roles"),
+        format!("/v1/organizations/{organization}/audit"),
+        "/v1/permissions".to_owned(),
+    ] {
+        assert_eq!(
+            get(&app, &path, Some(&cookie)).await.status(),
+            StatusCode::FORBIDDEN,
+            "{path} must be blocked while MFA enrollment is pending"
+        );
+    }
+    assert_eq!(
+        get(&app, "/v1/admin/audit", Some(&cookie)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post_json(
+            &app,
+            "/v1/auth/organization",
+            Some(&cookie),
+            &format!(r#"{{"organization_id":"{organization}"}}"#),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post_json(
+            &app,
+            "/v1/auth/step-up",
+            Some(&cookie),
+            r#"{"code":"000000"}"#,
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        get(&app, "/v1/auth/session", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&app, "/v1/auth/mfa", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
+
+    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&cookie), "{}").await;
+    assert_eq!(enroll.status(), StatusCode::OK);
+    let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
+    let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
+    let secret = enroll["secret"].as_str().expect("secret").to_owned();
+    let confirm = post_json(
+        &app,
+        "/v1/auth/mfa/enroll/confirm",
+        Some(&cookie),
+        &format!(
+            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            code_for(&secret, 0)
+        ),
+    )
+    .await;
+    assert_eq!(confirm.status(), StatusCode::OK);
+    assert_eq!(
+        get(&app, "/v1/auth/sessions", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
+
+    sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(organization)
+        .execute(&pool)
+        .await
+        .expect("cleanup organization");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+#[allow(clippy::too_many_lines)]
+async fn administrator_can_reset_another_users_mfa() {
+    let (pool, app, admin_email, admin_id) = fixture().await;
+    let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
+    let target_email =
+        EmailAddress::parse(&format!("reset-{}@example.com", Uuid::now_v7())).expect("email");
+    let target_email_text = target_email.normalized().to_owned();
+    let target = identities
+        .register(Registration::new(target_email))
+        .await
+        .expect("identity");
+    sqlx::query("UPDATE identity_emails SET verified_at = now() WHERE identity_id = $1")
+        .bind(target)
+        .execute(&pool)
+        .await
+        .expect("verify");
+    sqlx::query("UPDATE identities SET status = 'active' WHERE id = $1")
+        .bind(target)
+        .execute(&pool)
+        .await
+        .expect("activate");
+    sqlx::query("INSERT INTO password_credentials (identity_id, password_hash) VALUES ($1, $2)")
+        .bind(target)
+        .bind(hash_password(PASSWORD).expect("hash"))
+        .execute(&pool)
+        .await
+        .expect("credentials");
+
+    let target_login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{target_email_text}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(target_login.status(), StatusCode::NO_CONTENT);
+    let target_cookie = cookie_of(&target_login);
+
+    let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&target_cookie), "{}").await;
+    assert_eq!(enroll.status(), StatusCode::OK);
+    let enroll: Value = serde_json::from_str(&body_of(enroll).await).expect("json");
+    let factor_id = enroll["factor_id"].as_str().expect("factor").to_owned();
+    let secret = enroll["secret"].as_str().expect("secret").to_owned();
+    let confirm = post_json(
+        &app,
+        "/v1/auth/mfa/enroll/confirm",
+        Some(&target_cookie),
+        &format!(
+            r#"{{"factor_id":"{factor_id}","code":"{}"}}"#,
+            code_for(&secret, 0)
+        ),
+    )
+    .await;
+    assert_eq!(confirm.status(), StatusCode::OK);
+
+    let admin_login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{admin_email}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(admin_login.status(), StatusCode::NO_CONTENT);
+    let admin_cookie = cookie_of(&admin_login);
+
+    assert_eq!(
+        delete(
+            &app,
+            &format!("/v1/admin/users/{admin_id}/mfa"),
+            Some(&target_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        delete(
+            &app,
+            &format!("/v1/admin/users/{}/mfa", Uuid::now_v7()),
+            Some(&admin_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        delete(
+            &app,
+            &format!("/v1/admin/users/{admin_id}/mfa"),
+            Some(&admin_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
+
+    let reset = delete(
+        &app,
+        &format!("/v1/admin/users/{target}/mfa"),
+        Some(&admin_cookie),
+    )
+    .await;
+    assert_eq!(reset.status(), StatusCode::NO_CONTENT);
+
+    // The old target session is revoked.
+    assert_eq!(
+        get(&app, "/v1/auth/session", Some(&target_cookie))
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    // The target can log in without a second factor again.
+    let target_login = post_json(
+        &app,
+        "/v1/auth/login",
+        None,
+        &format!(r#"{{"email":"{target_email_text}","password":"{PASSWORD}"}}"#),
+    )
+    .await;
+    assert_eq!(target_login.status(), StatusCode::NO_CONTENT);
+
+    let audit: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_events
+          WHERE action = 'admin.user.mfa.reset' AND actor_identity_id = $1",
+    )
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .expect("audit");
+    assert!(audit >= 1);
+
+    sqlx::query("DELETE FROM identities WHERE id = $1")
+        .bind(target)
+        .execute(&pool)
+        .await
+        .expect("cleanup");
 }

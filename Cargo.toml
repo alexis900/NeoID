@@ -39,6 +39,7 @@ neoid-settings = { path = "crates/neoid-settings" }
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 getrandom = "0.3"
+hkdf = "0.12"
 serde_json = "1"
 subtle = "2"
 sqlx = { version = "0.8", default-features = false, features = [
@@ -66,6 +67,7 @@ ureq = { version = "2.12", default-features = false, features = ["tls", "json"] 
 utoipa = { version = "6", features = ["macros", "uuid"] }
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["v7", "serde"] }
+zeroize = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

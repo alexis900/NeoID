@@ -11,6 +11,7 @@ use neoid_authn::{
     AuthnError, AuthnService, Login, MfaError, MfaService, SessionConfig, SessionContext,
     ThrottleConfig, hash_password,
 };
+use neoid_core::MasterKeyRing;
 use neoid_identity::{DiscardingMailer, EmailAddress, IdentityService, Registration};
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
@@ -73,7 +74,7 @@ async fn fixture() -> Fixture {
     )
     .with_mfa(MfaService::new(
         pool.clone(),
-        "test-master-key-for-mfa-tests",
+        MasterKeyRing::single(1, "test-master-key-for-mfa-tests"),
     ));
     Fixture {
         pool,
@@ -98,6 +99,9 @@ fn challenge_of(login: Login) -> String {
     match login {
         Login::MfaRequired { challenge, .. } => challenge,
         Login::Session { .. } => panic!("expected an MFA challenge, got a session"),
+        Login::MfaEnrollmentRequired { .. } => {
+            panic!("expected an MFA challenge, got an enrollment session")
+        }
     }
 }
 
@@ -373,6 +377,361 @@ async fn expired_and_unknown_challenges_are_rejected() {
         .await
         .expect_err("unknown");
     assert!(matches!(error, AuthnError::Mfa(MfaError::InvalidCode)));
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn confirmation_rejects_an_invalid_code() {
+    let fixture = fixture().await;
+    let enrollment = fixture
+        .auth
+        .start_mfa_enrollment(fixture.identity_id, "mfa@example.com")
+        .await
+        .expect("enroll");
+    let bytes = secret_bytes(&enrollment.secret);
+    let far_step = time_step(unix_now(), TOTP_PERIOD) + 10;
+    let invalid = code_at(&bytes, far_step, TOTP_DIGITS).expect("code");
+    let error = fixture
+        .auth
+        .confirm_mfa_enrollment(fixture.identity_id, enrollment.factor_id, &invalid)
+        .await
+        .expect_err("invalid code must not confirm");
+    assert!(matches!(error, AuthnError::Mfa(MfaError::InvalidCode)));
+    assert!(
+        !fixture
+            .auth
+            .mfa_status(fixture.identity_id)
+            .await
+            .expect("status")
+            .enabled
+    );
+
+    let codes = fixture
+        .auth
+        .confirm_mfa_enrollment(
+            fixture.identity_id,
+            enrollment.factor_id,
+            &code_for(&enrollment.secret, 0),
+        )
+        .await
+        .expect("valid code confirms");
+    assert_eq!(codes.len(), 10);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn organization_requires_mfa_enrollment() {
+    let fixture = fixture().await;
+    let organization = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO organizations (id, slug, name, mfa_required)
+         VALUES ($1, $2, 'Requires MFA', true)",
+    )
+    .bind(organization)
+    .bind(format!("mfa-{}", organization.simple()))
+    .execute(&fixture.pool)
+    .await
+    .expect("organization");
+    sqlx::query(
+        "INSERT INTO memberships (id, organization_id, identity_id, status, joined_at)
+         VALUES ($1, $2, $3, 'active', now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(organization)
+    .bind(fixture.identity_id)
+    .execute(&fixture.pool)
+    .await
+    .expect("membership");
+
+    let login = fixture
+        .auth
+        .login(&fixture.email, PASSWORD, None)
+        .await
+        .expect("login");
+    let Login::MfaEnrollmentRequired { token, identity_id } = login else {
+        panic!("expected an MFA enrollment session");
+    };
+    let context = fixture.auth.session(token.expose()).await.expect("session");
+    assert!(context.mfa_enrollment_required);
+    assert_eq!(context.aal, 1);
+    let session_id = context.session_id;
+
+    let enrollment = fixture
+        .auth
+        .start_mfa_enrollment(identity_id, "required-mfa@example.com")
+        .await
+        .expect("enroll");
+    let codes = fixture
+        .auth
+        .confirm_mfa_enrollment_for_session(
+            identity_id,
+            enrollment.factor_id,
+            &code_for(&enrollment.secret, 0),
+            session_id,
+        )
+        .await
+        .expect("confirm");
+    assert_eq!(codes.len(), 10);
+    let context = fixture.auth.session(token.expose()).await.expect("session");
+    assert!(!context.mfa_enrollment_required);
+    assert_eq!(context.aal, 2);
+
+    sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(organization)
+        .execute(&fixture.pool)
+        .await
+        .expect("cleanup organization");
+    sqlx::query("DELETE FROM identities WHERE id = $1")
+        .bind(fixture.identity_id)
+        .execute(&fixture.pool)
+        .await
+        .expect("cleanup identity");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn administrator_reset_disables_mfa_and_revokes_sessions() {
+    let fixture = fixture().await;
+    let (_, secret, _) = enroll(&fixture).await;
+    let login = fixture
+        .auth
+        .login(&fixture.email, PASSWORD, None)
+        .await
+        .expect("login");
+    let challenge = challenge_of(login);
+    let token = fixture
+        .auth
+        .verify_mfa(&challenge, &code_for(&secret, 1), None)
+        .await
+        .expect("session");
+    assert!(
+        fixture
+            .auth
+            .mfa_status(fixture.identity_id)
+            .await
+            .expect("status")
+            .enabled
+    );
+
+    let actor = Uuid::now_v7();
+    fixture
+        .auth
+        .reset_mfa(actor, fixture.identity_id, None)
+        .await
+        .expect("reset");
+    let audited: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM audit_events
+              WHERE action = 'admin.user.mfa.reset' AND actor_identity_id = $1
+         )",
+    )
+    .bind(actor)
+    .fetch_one(&fixture.pool)
+    .await
+    .expect("audit");
+    assert!(audited, "the reset must be audited atomically");
+
+    assert!(
+        !fixture
+            .auth
+            .mfa_status(fixture.identity_id)
+            .await
+            .expect("status")
+            .enabled
+    );
+    assert!(
+        fixture.auth.session(token.expose()).await.is_err(),
+        "the reset must revoke existing sessions"
+    );
+}
+
+async fn session_after_enrollment(fixture: &Fixture, secret: &str) -> String {
+    let login = fixture
+        .auth
+        .login(&fixture.email, PASSWORD, None)
+        .await
+        .expect("login");
+    let challenge = challenge_of(login);
+    fixture
+        .auth
+        .verify_mfa(&challenge, &code_for(secret, 1), None)
+        .await
+        .expect("session")
+        .expose()
+        .to_owned()
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn reset_mfa_rolls_back_when_auditing_fails() {
+    let fixture = fixture().await;
+    let (_, secret, _) = enroll(&fixture).await;
+    let token = session_after_enrollment(&fixture, &secret).await;
+    let actor = Uuid::now_v7();
+    let suffix = fixture.identity_id.simple();
+    let function = format!("neoid_fail_audit_{suffix}");
+    sqlx::query(&format!(
+        "CREATE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'forced audit failure'; END $$"
+    ))
+    .execute(&fixture.pool)
+    .await
+    .expect("function");
+    sqlx::query(&format!(
+        "CREATE TRIGGER neoid_fail_audit_{suffix}
+         BEFORE INSERT ON audit_events
+         FOR EACH ROW WHEN (NEW.action = 'admin.user.mfa.reset'
+                            AND NEW.metadata->>'user_id' = '{}')
+         EXECUTE FUNCTION {function}()",
+        fixture.identity_id
+    ))
+    .execute(&fixture.pool)
+    .await
+    .expect("trigger");
+
+    let result = fixture
+        .auth
+        .reset_mfa(actor, fixture.identity_id, None)
+        .await;
+    assert!(result.is_err(), "audit failure must fail the reset");
+    assert!(
+        fixture
+            .auth
+            .mfa_status(fixture.identity_id)
+            .await
+            .expect("status")
+            .enabled,
+        "the factor must remain enabled"
+    );
+    assert!(
+        fixture.auth.session(&token).await.is_ok(),
+        "sessions must remain valid"
+    );
+    let codes: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM recovery_codes WHERE identity_id = $1")
+            .bind(fixture.identity_id)
+            .fetch_one(&fixture.pool)
+            .await
+            .expect("codes");
+    assert!(codes > 0, "recovery codes must remain");
+
+    sqlx::query(&format!(
+        "DROP TRIGGER neoid_fail_audit_{suffix} ON audit_events"
+    ))
+    .execute(&fixture.pool)
+    .await
+    .expect("drop trigger");
+    sqlx::query(&format!("DROP FUNCTION {function}()"))
+        .execute(&fixture.pool)
+        .await
+        .expect("drop function");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn reset_mfa_rolls_back_when_session_revocation_fails() {
+    let fixture = fixture().await;
+    let (_, secret, _) = enroll(&fixture).await;
+    let token = session_after_enrollment(&fixture, &secret).await;
+    let actor = Uuid::now_v7();
+    let suffix = fixture.identity_id.simple();
+    let function = format!("neoid_fail_revoke_{suffix}");
+    sqlx::query(&format!(
+        "CREATE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'forced revoke failure'; END $$"
+    ))
+    .execute(&fixture.pool)
+    .await
+    .expect("function");
+    sqlx::query(&format!(
+        "CREATE TRIGGER neoid_fail_revoke_{suffix}
+         BEFORE UPDATE ON sessions
+         FOR EACH ROW WHEN (NEW.identity_id = '{}'
+                            AND NEW.revoke_reason = 'admin mfa reset')
+         EXECUTE FUNCTION {function}()",
+        fixture.identity_id
+    ))
+    .execute(&fixture.pool)
+    .await
+    .expect("trigger");
+
+    let result = fixture
+        .auth
+        .reset_mfa(actor, fixture.identity_id, None)
+        .await;
+    assert!(result.is_err(), "revocation failure must fail the reset");
+    assert!(
+        fixture
+            .auth
+            .mfa_status(fixture.identity_id)
+            .await
+            .expect("status")
+            .enabled,
+        "the factor must remain enabled"
+    );
+    assert!(
+        fixture.auth.session(&token).await.is_ok(),
+        "sessions must remain valid"
+    );
+
+    sqlx::query(&format!(
+        "DROP TRIGGER neoid_fail_revoke_{suffix} ON sessions"
+    ))
+    .execute(&fixture.pool)
+    .await
+    .expect("drop trigger");
+    sqlx::query(&format!("DROP FUNCTION {function}()"))
+        .execute(&fixture.pool)
+        .await
+        .expect("drop function");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn enrollment_rolls_back_when_the_session_cannot_be_upgraded() {
+    let fixture = fixture().await;
+    let enrollment = fixture
+        .auth
+        .start_mfa_enrollment(fixture.identity_id, "rollback@example.com")
+        .await
+        .expect("enroll");
+    let result = fixture
+        .auth
+        .confirm_mfa_enrollment_for_session(
+            fixture.identity_id,
+            enrollment.factor_id,
+            &code_for(&enrollment.secret, 0),
+            Uuid::now_v7(),
+        )
+        .await;
+    assert!(matches!(result, Err(AuthnError::NotFound)));
+    assert!(
+        !fixture
+            .auth
+            .mfa_status(fixture.identity_id)
+            .await
+            .expect("status")
+            .enabled,
+        "a failed session upgrade must not confirm the factor"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn reset_mfa_rejects_unknown_or_self() {
+    let fixture = fixture().await;
+    let actor = Uuid::now_v7();
+    assert!(matches!(
+        fixture.auth.reset_mfa(actor, Uuid::now_v7(), None).await,
+        Err(AuthnError::NotFound)
+    ));
+    assert!(matches!(
+        fixture
+            .auth
+            .reset_mfa(fixture.identity_id, fixture.identity_id, None)
+            .await,
+        Err(AuthnError::Conflict)
+    ));
 }
 
 #[tokio::test]

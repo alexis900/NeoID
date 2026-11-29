@@ -56,6 +56,7 @@ fn token_of(login: Login) -> SessionToken {
     match login {
         Login::Session { token, .. } => token,
         Login::MfaRequired { .. } => panic!("unexpected MFA challenge"),
+        Login::MfaEnrollmentRequired { .. } => panic!("unexpected MFA enrollment"),
     }
 }
 

@@ -97,9 +97,14 @@ jobs:
         env:
           NEOID_CONFIG: ci.toml
         run: cargo run -p neoid-server -- audit verify
+      - name: Prepare a clean database for readiness
+        run: |
+          psql "postgres://neoid@localhost:5432/postgres" -c "CREATE DATABASE neoid_ready"
+          sed 's#/neoid"#/neoid_ready"#' ci.toml > ready.toml
+          NEOID_CONFIG=ready.toml cargo run -p neoid-server -- migrate
       - name: Readiness after migrating
         env:
-          NEOID_CONFIG: ci.toml
+          NEOID_CONFIG: ready.toml
         run: |
           cargo run -p neoid-server -- serve &
           for _ in $(seq 1 60); do
