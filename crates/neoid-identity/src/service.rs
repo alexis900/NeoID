@@ -338,6 +338,11 @@ impl IdentityService {
             return Ok(());
         };
         let identity_id: Uuid = row.try_get("identity_id")?;
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("verify-email:{identity_id}"))
+            .execute(&mut *transaction)
+            .await?;
         let recent: bool = sqlx::query_scalar(
             "SELECT EXISTS (
                  SELECT 1 FROM email_tokens
@@ -348,9 +353,10 @@ impl IdentityService {
              )",
         )
         .bind(identity_id)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *transaction)
         .await?;
         if recent {
+            transaction.rollback().await?;
             return Ok(());
         }
         let plaintext = PlainToken::generate()?;
@@ -365,10 +371,17 @@ impl IdentityService {
         .bind(token_hash.as_slice())
         .bind(normalized)
         .bind(VERIFICATION_TTL_HOURS)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
-        self.mailer
-            .send_verification(email.original(), plaintext.expose())?;
+        transaction.commit().await?;
+        let mailer = Arc::clone(&self.mailer);
+        let to = email.original().to_owned();
+        let token = plaintext.expose().to_owned();
+        tokio::task::spawn_blocking(move || {
+            if let Err(error) = mailer.send_verification(&to, &token) {
+                tracing::error!(%error, "cannot send verification email");
+            }
+        });
         Ok(())
     }
 }

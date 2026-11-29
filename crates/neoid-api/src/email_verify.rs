@@ -1,8 +1,11 @@
 //! Email verification endpoints.
 
+use std::net::SocketAddr;
+
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
+use neoid_authn::{DbThrottle, ThrottleConfig};
 use neoid_identity::{EmailAddress, IdentityError};
 use serde::Deserialize;
 
@@ -76,10 +79,51 @@ pub async fn verify(
     responses((status = 202), (status = 422)))]
 pub async fn resend(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(request): Json<ResendVerificationRequest>,
 ) -> ApiResult<StatusCode> {
     let email = EmailAddress::parse(request.email.trim())
         .map_err(|_| ApiError::Validation("invalid email".to_owned()))?;
+    let ip = crate::auth::client_ip(peer.ip(), &headers, state.trusted_proxies());
+    let throttle = DbThrottle::new(
+        state.pool().clone(),
+        ThrottleConfig::default(),
+        "email-resend",
+    );
+    let mut transaction = state
+        .pool()
+        .begin()
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
+    throttle
+        .lock_account_in(&mut transaction, email.normalized())
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
+    throttle
+        .lock_ip_in(&mut transaction, &ip)
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
+    let limited = throttle
+        .check_in(&mut transaction, email.normalized(), &ip)
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?
+        .is_some();
+    if limited {
+        transaction
+            .rollback()
+            .await
+            .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
+        return Ok(StatusCode::ACCEPTED);
+    }
+    throttle
+        .record_failure_in(&mut transaction, email.normalized(), &ip)
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
+    transaction
+        .commit()
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
     state
         .identities()
         .resend_verification(&email)

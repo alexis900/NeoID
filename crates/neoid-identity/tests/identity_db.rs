@@ -177,6 +177,7 @@ async fn reissues_verification_for_unverified_addresses_only() {
     .expect("backdate");
 
     service.resend_verification(&email).await.expect("resend");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(mailer.sent.lock().expect("mailer lock").len(), initial + 1);
 
     service
@@ -194,6 +195,45 @@ async fn reissues_verification_for_unverified_addresses_only() {
         .resend_verification(&unique_email())
         .await
         .expect("unknown address");
+    assert_eq!(mailer.sent.lock().expect("mailer lock").len(), initial + 1);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn concurrent_resends_create_one_token() {
+    let pool = pool().await;
+    let mailer = Arc::new(CapturingMailer::default());
+    let service = IdentityService::new(pool.clone(), mailer.clone());
+    let email = unique_email();
+    let identity_id = service
+        .register(Registration::new(email.clone()))
+        .await
+        .expect("register");
+    let initial = mailer.sent.lock().expect("mailer lock").len();
+    sqlx::query(
+        "UPDATE email_tokens SET created_at = now() - interval '2 minutes'
+          WHERE identity_id = $1",
+    )
+    .bind(identity_id)
+    .execute(&pool)
+    .await
+    .expect("backdate");
+    let (first, second) = tokio::join!(
+        service.resend_verification(&email),
+        service.resend_verification(&email),
+    );
+    first.expect("first resend");
+    second.expect("second resend");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let unused: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM email_tokens
+          WHERE identity_id = $1 AND purpose = 'verify_email' AND used_at IS NULL",
+    )
+    .bind(identity_id)
+    .fetch_one(&pool)
+    .await
+    .expect("tokens");
+    assert_eq!(unused, 2, "old token plus exactly one new token");
     assert_eq!(mailer.sent.lock().expect("mailer lock").len(), initial + 1);
 }
 
