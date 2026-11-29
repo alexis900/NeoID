@@ -47,6 +47,9 @@ correo quedaban ilegibles. El diseño vigente se detalla en
   `--target-version`).
 - `neoid-server keys verify` comprueba que todas las filas descifran, usan la
   versión activa y, en OIDC, que la clave privada corresponde al `public_jwk`.
+- `serve` descifra una muestra de cada almacén antes de abrir el puerto: detecta
+  una master key equivocada con la misma versión, que la comprobación de
+  versiones no puede ver.
 - La rotación es idempotente y reanudable: las filas ya migradas se saltan.
 - La clave anterior se retira solo después de que `keys verify` pase.
 

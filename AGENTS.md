@@ -145,6 +145,7 @@ docker compose ps
 
 - Contrato: `docs/security/controls.md`; eventos: `docs/security/audit-events.md`; perfil OIDC: `docs/security/oidc-profile.md`; modelo de amenazas: `docs/security/threat-model.md`.
 - `TenantScope` se deriva de la sesión y del path; el `organization_id` nunca viene del cuerpo. Toda consulta de tenant necesita un test cross-tenant.
+- La política `mfa_required` se evalúa contra la organización de cada operación de tenant (`TenantScope`, guard y OIDC), no solo en el login; una ruta nueva que resuelva sesión debe pasar por la puerta de `crates/neoid-api/src/tenant.rs`.
 - Las rutas de tenant se cablean en `crates/neoid-api/src/routes.rs` y se protegen con `guard(...)`; una ruta nueva sin guard es un fallo de autorización.
 - Las operaciones sensibles exigen step-up de ≤5 min; no basta con `require_admin`.
 - La auditoría es append-only por contrato (`AC-07`); no añadas código que actualice o borre `audit_events`.

@@ -115,12 +115,19 @@ material de firma ni los `kid`. Sigue el runbook de
 4. Reiniciar todas las instancias (rolling restart). El servidor escribe con la
    versión nueva y puede leer la anterior.
 5. Ejecutar `neoid-server keys reencrypt`. Migra firma, TOTP y correo.
-6. Ejecutar `neoid-server keys verify`. Debe devolver 0 filas en la versión
-   anterior y 0 errores de descifrado.
+6. Ejecutar `neoid-server keys verify`. Descifra todas las filas de los tres
+   almacenes, comprueba el AAD de cada propósito y falla si queda alguna en una
+   versión distinta de la activa. Debe devolver 0 filas pendientes y 0 errores.
 7. Retirar `NEOID_MASTER_KEY_PREVIOUS`, reiniciar y repetir `keys verify`.
    Los pares de correo sin ciphertext no necesitan clave: sus versiones no se
    tienen en cuenta y el recifrado las normaliza.
 8. Archivar la clave anterior según la política de retención.
+
+Al arrancar, `serve` comprueba las versiones y descifra una muestra de cada
+almacén (un secreto TOTP, las credenciales de correo y las claves de firma). Si
+la master key configurada no descifra esos datos, el proceso no abre el puerto.
+La verificación completa sigue siendo `keys verify`; el sondeo de arranque no
+sustituye al comando antes de retirar la clave anterior.
 
 `NEOID_MASTER_KEY_NEW[_FILE]` ya no se usa: el CLI lee la misma configuración que
 el servidor. Para revertir una migración completa antes de retirar la clave

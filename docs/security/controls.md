@@ -45,9 +45,13 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Challenge de login | 5 min, un solo uso, máximo 5 intentos |
 | Step-up | 5 min, rota el token de sesión |
 | Intentos | Rate limit y bloqueo temporal por cuenta/IP; login MFA cuenta fallos entre challenges |
-| Desactivación | Requiere contraseña y step-up |
-| Política de organización | `mfa_required` exige inscribir un factor; la sesión intermedia solo permite inscripción, estado y logout |
-| Puerta de sesión | `ensure_enrollment` se aplica en `CurrentSession`, `TenantScope`, permisos, OIDC y handlers con token directo |
+| Desactivación | Requiere contraseña y step-up; las demás sesiones conservan su evidencia y dejan de exigir step-up (riesgo aceptado) |
+| Política de organización | `mfa_required` se evalúa contra la organización de cada operación, no solo en el login. Sin factor, la sesión queda limitada a inscripción, estado y logout; con factor y `aal=1`, a step-up, cambio de organización, estado y logout |
+| Puerta de sesión | `ensure_enrollment` se aplica en `CurrentSession`, `TenantScope`, permisos, OIDC y handlers con token directo; `TenantScope`, el guard de permisos y OIDC llaman además a `enforce_tenant_mfa` con la organización del path |
+| Cambio de organización | El destino se evalúa en dominio antes de rotar. Sin factor se crea una sesión de inscripción; con factor y `aal<2` se responde `step-up required` y no se cambia el tenant. La rotación es transaccional y no amplía la caducidad ni los límites |
+| Step-up | Se aplica y rota el token en un único compare-and-swap sobre el token presentado; una rotación concurrente no hereda la elevación |
+| Recovery codes | Se regeneran desde la cuenta con step-up fresco; el step-up se consume en la misma transacción y los códigos anteriores dejan de valer |
+| Identidad activa | `validate` y `verify_mfa` exigen `identities.status='active'`, también con challenges pendientes |
 | Reset administrativo | Factor, recovery codes, challenges, sesiones y evento de auditoría en una sola transacción |
 | Fallo criptográfico | Se intentan los recovery codes y no consume intentos de throttle |
 

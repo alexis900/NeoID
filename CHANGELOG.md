@@ -13,6 +13,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Migración `0023_crypto_format_versions.sql` con `crypto_version`, formato v2 con HKDF-SHA-256 y AAD ligado a fila, y sesiones de inscripción obligatoria de MFA.
 - La política `mfa_required` de una organización obliga a inscribir un factor; la sesión intermedia solo permite inscripción, sesión y logout.
 - `cleanup` purga factores TOTP desactivados y claves de firma retiradas con más de 30 días.
+- Endpoint `POST /v1/auth/mfa/recovery-codes` para regenerar los códigos de recuperación con un step-up fresco; el step-up se consume en la misma transacción y los códigos anteriores dejan de valer.
+- La política `mfa_required` se evalúa contra la organización de cada operación de tenant y contra la organización indicada en OIDC, no solo al iniciar sesión.
 - Endpoint `DELETE /v1/admin/users/{user_id}/mfa` para que un administrador con step-up desactive el segundo factor y revoque las sesiones del usuario, auditado como `admin.user.mfa.reset`, con acción **Restablecer segundo factor** en la consola de usuarios.
 - Cadena de integridad SHA-256 en `audit_events`, relleno en `migrate`, comandos `audit verify`/`audit backfill` y trigger que exige hash.
 - Consulta de auditoría con filtros, cursor, exportación JSONL/CSV y permisos `org.audit.read`/`platform.audit.read`.
@@ -33,7 +35,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Se valida la longitud del nonce antes de pasarlo a AES-GCM.
 - El material sensible en memoria se borra con `zeroize` (`Secret` y claves derivadas).
 - La restricción de inscripción MFA se aplica también a `TenantScope`, al guard de permisos, a la autorización OIDC y a los handlers que leen la sesión directamente.
+- Cambiar a una organización que exige MFA ya no conserva una sesión `aal=1`: sin factor se crea una sesión de inscripción y con factor se exige step-up antes de fijar el tenant.
+- El acceso directo por path a una organización que exige MFA se deniega aunque la sesión se creara antes de la membresía o del cambio de política.
+- El step-up se aplica y rota el token en un único compare-and-swap; una rotación concurrente no hereda la elevación.
+- Una identidad suspendida deja de validar sesiones y no puede completar un challenge MFA pendiente.
 - Los pares de correo sin ciphertext ya no exigen la clave anterior al arrancar y el recifrado normaliza sus versiones.
+- El arranque descifra una muestra de cada almacén cifrado y falla cerrado si la master key configurada no puede leerla.
 - El correo heredado (formato v1) se descifra con su AAD vacío original; el formato v2 mantiene el AAD de columna.
 - La inscripción MFA muestra los códigos de recuperación y exige confirmar que se han guardado antes de continuar.
 - El reset administrativo de MFA, la revocación de sesiones y el evento de auditoría se confirman en una sola transacción; un usuario inexistente devuelve 404 y el auto-reset 409.

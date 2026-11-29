@@ -39,7 +39,9 @@ La identidad no pertenece a ninguna organización. Es la cuenta única que se re
 
 ### `recovery_codes`
 
-`id`, `identity_id`, `code_hash`, `used_at`, `created_at`.
+`id`, `identity_id`, `code_hash`, `used_at`, `created_at`. Al regenerarlos se
+borran todos los de la identidad y se insertan los nuevos en la misma
+transacción; solo los hashes llegan a la base de datos.
 
 ### `mfa_challenges`
 
@@ -178,6 +180,12 @@ org.audit.read             org.invitation.manage
 ### `sessions`
 
 `id`, `identity_id`, `kind` (`admin`, `sso`, `account`), `token_hash` (unique), `organization_id`, `amr` (text[]), `aal`, `step_up_at`, `mfa_enrollment_required`, `idle_seconds`, `absolute_seconds`, `ip`, `user_agent`, `created_at`, `last_seen_at`, `idle_expires_at`, `absolute_expires_at`, `revoked_at`, `revoke_reason`.
+
+`mfa_enrollment_required` marca la sesión creada para inscribir un factor. La
+necesidad de verificar un factor ya existente (`mfa_verification_required`) se
+calcula por petición contra la política actual de la organización y no se
+almacena, para que un cambio de política o de membresía surta efecto en la
+siguiente operación.
 
 ### `authorization_requests`
 

@@ -80,6 +80,8 @@ El código se consume de forma atómica. Un segundo canje, un `code_verifier` in
 
 `sub` es el UUID global de la identidad (D5). `acr` refleja el nivel de autenticación (`urn:neoid:aal1`, `urn:neoid:aal2`); `amr` lista los métodos usados (`pwd`, `totp`, `recovery`). `sid` identifica la sesión del OP para logout.
 
+Antes de emitir un código, `/oauth2/authorize` evalúa `mfa_required` de la organización seleccionada (la del parámetro `neoid_organization` o la activa de la sesión). Una sesión `aal=1` recibe `access_denied`/403 en lugar de un código para una organización que exige segundo factor.
+
 Los claims de organización (`org`, `org_id`) se incluyen siempre que haya una organización activa. Los permisos y roles solo se incluyen si el cliente pidió el scope correspondiente.
 
 ## Permisos por aplicación

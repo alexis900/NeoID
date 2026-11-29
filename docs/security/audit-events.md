@@ -37,6 +37,7 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `auth.mfa.enrolled` | allowed | identidad | — | factor | high |
 | `auth.mfa.enrollment_required` | allowed | identidad | — | política de organización | medium |
 | `auth.mfa.disabled` | allowed | identidad | — | factor | high |
+| `auth.mfa.recovery_codes.regenerated` | allowed | identidad | — | factor; metadata `count` | high |
 | `auth.password.changed` | allowed | identidad | — | identidad | high |
 | `auth.recovery.requested` | allowed | — | — | cuenta | high |
 | `auth.recovery.completed` | allowed | identidad | — | identidad | high |
@@ -45,6 +46,7 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `identity.email.verified` | allowed | identidad | — | email | medium |
 | `tenant.resolve` | denied | identidad | organización | organización | low |
 | `tenant.switch` | denied | identidad | organización | organización | medium |
+| `tenant.switched` | allowed | identidad | organización destino | organización | medium |
 | `access.denied` | denied | identidad | organización | permiso | high |
 
 ### Organizaciones, miembros e invitaciones
