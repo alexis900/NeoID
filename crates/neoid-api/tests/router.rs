@@ -6,6 +6,7 @@ use http_body_util::BodyExt;
 use neoid_api::{AppState, router};
 use sqlx::postgres::PgPoolOptions;
 use tower::ServiceExt;
+use uuid::Uuid;
 
 fn state(metrics_enabled: bool) -> AppState {
     let pool = PgPoolOptions::new()
@@ -47,7 +48,7 @@ async fn healthz_is_independent_from_the_database() {
 }
 
 #[tokio::test]
-async fn sets_a_request_id_and_propagates_incoming_ones() {
+async fn always_generates_a_server_request_id() {
     let response = router(state(false))
         .oneshot(
             Request::get("/healthz")
@@ -61,19 +62,19 @@ async fn sets_a_request_id_and_propagates_incoming_ones() {
     let response = router(state(false))
         .oneshot(
             Request::get("/healthz")
-                .header("x-request-id", "test-request-id")
+                .header("x-request-id", "=malicious")
                 .body(Body::empty())
                 .expect("request"),
         )
         .await
         .expect("response");
-    assert_eq!(
-        response
-            .headers()
-            .get("x-request-id")
-            .and_then(|value| value.to_str().ok()),
-        Some("test-request-id")
-    );
+    let request_id = response
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .expect("request id");
+    assert_ne!(request_id, "=malicious");
+    assert!(Uuid::parse_str(request_id).is_ok());
 }
 
 #[tokio::test]

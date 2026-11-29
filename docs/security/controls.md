@@ -41,6 +41,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Ventana | ±1 paso |
 | Secreto | AES-256-GCM; v2 con HKDF-SHA-256 y AAD=`factor_id ‖ identity_id` |
 | Replay | Rechazo si `step <= last_used_step` |
+| Logs y exportación | El path de invitación se registra como `/v1/invitations/{token}`; `X-Request-Id` se genera en servidor; CSV prefija `=`, `+`, `-`, `@`, tabulador y retorno |
 | Verificación de email | Reenvío público con throttle por email/IP, inserción atómica de un solo token por ventana y envío SMTP en `spawn_blocking`; respuesta 202 uniforme |
 | Reset de contraseña | Una nueva solicitud marca como usados los tokens anteriores; solo el más reciente puede consumirse |
 | Recovery codes | 10 códigos de 128 bits, hash SHA-256, un solo uso |
@@ -61,6 +62,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Cambio de organización | El destino se evalúa en dominio antes de rotar. Sin factor se crea una sesión de inscripción; con factor y `aal<2` se responde `step-up required` y no se cambia el tenant. La rotación es transaccional y no amplía la caducidad ni los límites |
 | Step-up | Se aplica y rota el token en un único compare-and-swap sobre el token presentado; una rotación concurrente no hereda la elevación |
 | Login y cambio de contraseña | El login verifica la contraseña y crea el challenge o la sesión en una transacción con bloqueo compartido de identidad; `change_password` usa el mismo bloqueo (`FOR UPDATE`), verifica el hash dentro de la transacción y revoca sesiones. Un login en vuelo no sobrevive al cambio |
+| Logs y exportación | El path de invitación se registra como `/v1/invitations/{token}`; `X-Request-Id` se genera en servidor; CSV prefija `=`, `+`, `-`, `@`, tabulador y retorno |
 | Verificación de email | Reenvío público con throttle por email/IP, inserción atómica de un solo token por ventana y envío SMTP en `spawn_blocking`; respuesta 202 uniforme |
 | Reset de contraseña | Una nueva solicitud marca como usados los tokens anteriores; solo el más reciente puede consumirse |
 | Recovery codes | Se regeneran desde la cuenta con step-up fresco; el step-up se consume en la misma transacción y los códigos anteriores dejan de valer |

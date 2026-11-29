@@ -152,11 +152,21 @@ async fn extracts_the_scope_and_denies_foreign_tenants() {
 
     let audited: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_events
-          WHERE organization_id = $1 AND outcome = 'denied' AND request_id = 'req-api-denied'",
+          WHERE organization_id = $1 AND outcome = 'denied'",
     )
     .bind(foreign.id)
     .fetch_one(&pool)
     .await
     .expect("audit count");
+    let request_id: Option<String> = sqlx::query_scalar(
+        "SELECT request_id FROM audit_events
+          WHERE organization_id = $1 AND outcome = 'denied'
+          ORDER BY occurred_at DESC LIMIT 1",
+    )
+    .bind(foreign.id)
+    .fetch_one(&pool)
+    .await
+    .expect("audit request id");
     assert_eq!(audited, 1);
+    assert!(request_id.is_some_and(|value| !value.is_empty()));
 }

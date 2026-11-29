@@ -157,12 +157,19 @@ async fn members_and_invitations_are_scoped_to_the_tenant() {
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let request_id = response
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .expect("request id")
+        .to_owned();
 
     let audited: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM audit_events
-          WHERE organization_id = $1 AND outcome = 'denied' AND request_id = 'req-members-denied'",
+          WHERE organization_id = $1 AND outcome = 'denied' AND request_id = $2",
     )
     .bind(second)
+    .bind(request_id)
     .fetch_one(&pool)
     .await
     .expect("audit");

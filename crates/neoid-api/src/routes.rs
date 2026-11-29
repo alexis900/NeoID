@@ -4,13 +4,14 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::{Request, State};
-use axum::http::{Method, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::request_id::{PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::timeout::TimeoutLayer;
+use uuid::Uuid;
 
 use crate::error::ApiError;
 use crate::problem::ProblemDetails;
@@ -516,19 +517,33 @@ async fn csrf_guard(State(state): State<AppState>, request: Request, next: Next)
     response
 }
 
+fn redact_path(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix("/v1/invitations/") {
+        let suffix = if rest.ends_with("/accept") {
+            "/accept"
+        } else {
+            ""
+        };
+        return format!("/v1/invitations/{{token}}{suffix}");
+    }
+    path.to_owned()
+}
+
 async fn not_found() -> ApiError {
     ApiError::NotFound
 }
 
-async fn track_metrics(State(state): State<AppState>, request: Request, next: Next) -> Response {
+async fn track_metrics(
+    State(state): State<AppState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
     let method = request.method().clone();
-    let path = request.uri().path().to_owned();
-    let request_id = request
-        .headers()
-        .get(REQUEST_ID_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("-")
-        .to_owned();
+    let path = redact_path(request.uri().path());
+    let request_id = Uuid::now_v7().to_string();
+    if let Ok(value) = HeaderValue::from_str(&request_id) {
+        request.headers_mut().insert(REQUEST_ID_HEADER, value);
+    }
     let started = Instant::now();
 
     let response = next.run(request).await;
@@ -543,4 +558,22 @@ async fn track_metrics(State(state): State<AppState>, request: Request, next: Ne
         "request"
     );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact_path;
+
+    #[test]
+    fn invitation_tokens_are_redacted_from_logs() {
+        assert_eq!(
+            redact_path("/v1/invitations/secret-token"),
+            "/v1/invitations/{token}"
+        );
+        assert_eq!(
+            redact_path("/v1/invitations/secret-token/accept"),
+            "/v1/invitations/{token}/accept"
+        );
+        assert_eq!(redact_path("/v1/admin/users"), "/v1/admin/users");
+    }
 }
