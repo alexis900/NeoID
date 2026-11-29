@@ -101,7 +101,7 @@ PostgreSQL  ── red privada, sin exposición pública
   propio factor; el break-glass debe acompañarse de un cambio de contraseña y
   de la revisión de la cuenta. Es un límite del modelo contraseña + TOTP, no un
   bypass de la puerta.
-- Desactivar MFA revoca todas las sesiones del usuario en la misma transacción;
+- MFA es opcional para usuarios no administradores salvo que su organización active `mfa_required`. Desactivar MFA revoca todas las sesiones del usuario en la misma transacción;
   ya no quedan sesiones `aal=2` vivas tras la desactivación. Si alguna
   organización activa exige MFA, el usuario deberá volver a inscribir un factor
   antes de operar en ella.
