@@ -47,7 +47,11 @@ impl CredentialPurpose {
         }
     }
 
-    const fn aad(self) -> &'static [u8] {
+    const fn aad(self, crypto_version: i16) -> &'static [u8] {
+        if crypto_version < 2 {
+            // Legacy v1 encrypted email credentials without AAD.
+            return b"";
+        }
         match self {
             Self::Password => b"neoid.email.password.v2",
             Self::OAuth2 => b"neoid.email.oauth2.v2",
@@ -370,7 +374,8 @@ impl EmailSettingsService {
         let key_version = self.ring.active_version();
         let crypto_version = CURRENT_CRYPTO_VERSION;
         let key = Zeroizing::new(derive_key(self.ring.active_key(), crypto_version, purpose)?);
-        let (ciphertext, nonce) = encrypt_value(&key, value.as_bytes(), purpose.aad())?;
+        let (ciphertext, nonce) =
+            encrypt_value(&key, value.as_bytes(), purpose.aad(crypto_version))?;
         Ok((ciphertext, nonce, key_version, crypto_version))
     }
 
@@ -393,7 +398,7 @@ impl EmailSettingsService {
                     crypto_version,
                     purpose,
                 )?);
-                let clear = decrypt_value(&key, &ciphertext, &nonce, purpose.aad())?;
+                let clear = decrypt_value(&key, &ciphertext, &nonce, purpose.aad(crypto_version))?;
                 String::from_utf8(clear)
                     .map(Some)
                     .map_err(|_| CryptoError::Utf8.into())
@@ -784,12 +789,12 @@ pub async fn reencrypt_credentials(
                     &old_key,
                     &ciphertext,
                     &nonce,
-                    CredentialPurpose::Password.aad(),
+                    CredentialPurpose::Password.aad(password_crypto_version),
                 )?;
                 let (ciphertext, nonce) = encrypt_value(
                     &target_password_key,
                     &value,
-                    CredentialPurpose::Password.aad(),
+                    CredentialPurpose::Password.aad(target_crypto_version),
                 )?;
                 count += 1;
                 (
@@ -835,10 +840,13 @@ pub async fn reencrypt_credentials(
                 &old_key,
                 &ciphertext,
                 &nonce,
-                CredentialPurpose::OAuth2.aad(),
+                CredentialPurpose::OAuth2.aad(refresh_crypto_version),
             )?;
-            let (ciphertext, nonce) =
-                encrypt_value(&target_oauth2_key, &value, CredentialPurpose::OAuth2.aad())?;
+            let (ciphertext, nonce) = encrypt_value(
+                &target_oauth2_key,
+                &value,
+                CredentialPurpose::OAuth2.aad(target_crypto_version),
+            )?;
             count += 1;
             (
                 Some(ciphertext),
@@ -919,7 +927,7 @@ pub async fn verify_credentials(pool: &PgPool, ring: &MasterKeyRing) -> EmailRes
                     crypto_version,
                     purpose,
                 )?);
-                decrypt_value(&key, &ciphertext, &nonce, purpose.aad())?;
+                decrypt_value(&key, &ciphertext, &nonce, purpose.aad(crypto_version))?;
                 count += 1;
             }
             _ => return Err(CryptoError::IncompleteCiphertext.into()),
@@ -1079,13 +1087,21 @@ mod tests {
     fn credentials_round_trip_and_reject_invalid_nonces() {
         let purpose = CredentialPurpose::Password;
         let key = derive_key("master-key", CURRENT_CRYPTO_VERSION, purpose).expect("derive");
-        let aad = purpose.aad();
+        let aad = purpose.aad(CURRENT_CRYPTO_VERSION);
         let (ciphertext, nonce) = encrypt_value(&key, b"secret", aad).expect("encrypt");
         assert_eq!(
             decrypt_value(&key, &ciphertext, &nonce, aad).expect("decrypt"),
             b"secret"
         );
-        assert!(decrypt_value(&key, &ciphertext, &nonce, CredentialPurpose::OAuth2.aad()).is_err());
+        assert!(
+            decrypt_value(
+                &key,
+                &ciphertext,
+                &nonce,
+                CredentialPurpose::OAuth2.aad(CURRENT_CRYPTO_VERSION)
+            )
+            .is_err()
+        );
         assert!(matches!(
             decrypt_value(&key, &ciphertext, &[0_u8; 11], aad),
             Err(EmailSettingsError::Crypto(CryptoError::InvalidNonce))
@@ -1098,10 +1114,20 @@ mod tests {
     fn legacy_v1_credentials_still_decrypt() {
         let purpose = CredentialPurpose::Password;
         let key = derive_key("master-key", 1, purpose).expect("legacy derive");
-        let (ciphertext, nonce) = encrypt_value(&key, b"secret", purpose.aad()).expect("encrypt");
+        let (ciphertext, nonce) = encrypt_value(&key, b"secret", purpose.aad(1)).expect("encrypt");
         assert_eq!(
-            decrypt_value(&key, &ciphertext, &nonce, purpose.aad()).expect("decrypt"),
+            decrypt_value(&key, &ciphertext, &nonce, purpose.aad(1)).expect("decrypt"),
             b"secret"
+        );
+        assert!(
+            decrypt_value(
+                &key,
+                &ciphertext,
+                &nonce,
+                purpose.aad(CURRENT_CRYPTO_VERSION)
+            )
+            .is_err(),
+            "legacy email ciphertext must not authenticate with the v2 AAD"
         );
     }
 
@@ -1122,7 +1148,7 @@ mod tests {
         let purpose = CredentialPurpose::Password;
         let key = derive_key("legacy-email-key", 1, purpose).expect("legacy key");
         let (ciphertext, nonce) =
-            encrypt_value(&key, b"legacy-password", purpose.aad()).expect("encrypt");
+            encrypt_value(&key, b"legacy-password", purpose.aad(1)).expect("encrypt");
         sqlx::query(
             "INSERT INTO email_settings
                 (id, mode, auth, host, port, username, from_address, tls,
