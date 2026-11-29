@@ -21,6 +21,7 @@ neoid-identity.workspace = true
 neoid-organizations.workspace = true
 qrcode.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha1.workspace = true
 sha2.workspace = true
 sqlx.workspace = true

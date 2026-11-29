@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use neoid_identity::token::{self, PlainToken};
-use sqlx::{PgPool, Row as _};
+use sqlx::{PgConnection, PgPool, Row as _};
 use uuid::Uuid;
 
 /// Session lifetimes.
@@ -322,6 +322,18 @@ impl SessionService {
 
     /// Revokes every live session of an identity.
     pub async fn revoke_all(&self, identity_id: Uuid, reason: &str) -> Result<u64, SessionError> {
+        let mut connection = self.pool.acquire().await?;
+        self.revoke_all_in(&mut connection, identity_id, reason)
+            .await
+    }
+
+    /// Revokes every live session inside a caller's transaction.
+    pub(crate) async fn revoke_all_in(
+        &self,
+        transaction: &mut PgConnection,
+        identity_id: Uuid,
+        reason: &str,
+    ) -> Result<u64, SessionError> {
         let updated = sqlx::query(
             "UPDATE sessions
                 SET revoked_at = now(), revoke_reason = $2
@@ -329,7 +341,7 @@ impl SessionService {
         )
         .bind(identity_id)
         .bind(reason)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
         Ok(updated.rows_affected())
     }

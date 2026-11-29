@@ -445,6 +445,7 @@ async fn admin_listing_reports_whether_mfa_is_configured() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+#[allow(clippy::too_many_lines)]
 async fn required_mfa_login_only_allows_enrollment() {
     let (pool, app, email, identity_id) = fixture().await;
     let organization = Uuid::now_v7();
@@ -484,6 +485,53 @@ async fn required_mfa_login_only_allows_enrollment() {
         get(&app, "/v1/auth/sessions", Some(&cookie)).await.status(),
         StatusCode::FORBIDDEN
     );
+    for path in [
+        format!("/v1/organizations/{organization}/members"),
+        format!("/v1/organizations/{organization}/applications"),
+        format!("/v1/organizations/{organization}/roles"),
+        format!("/v1/organizations/{organization}/audit"),
+        "/v1/permissions".to_owned(),
+    ] {
+        assert_eq!(
+            get(&app, &path, Some(&cookie)).await.status(),
+            StatusCode::FORBIDDEN,
+            "{path} must be blocked while MFA enrollment is pending"
+        );
+    }
+    assert_eq!(
+        get(&app, "/v1/admin/audit", Some(&cookie)).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post_json(
+            &app,
+            "/v1/auth/organization",
+            Some(&cookie),
+            &format!(r#"{{"organization_id":"{organization}"}}"#),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post_json(
+            &app,
+            "/v1/auth/step-up",
+            Some(&cookie),
+            r#"{"code":"000000"}"#,
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        get(&app, "/v1/auth/session", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&app, "/v1/auth/mfa", Some(&cookie)).await.status(),
+        StatusCode::OK
+    );
 
     let enroll = post_json(&app, "/v1/auth/mfa/enroll", Some(&cookie), "{}").await;
     assert_eq!(enroll.status(), StatusCode::OK);
@@ -515,6 +563,7 @@ async fn required_mfa_login_only_allows_enrollment() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+#[allow(clippy::too_many_lines)]
 async fn administrator_can_reset_another_users_mfa() {
     let (pool, app, admin_email, admin_id) = fixture().await;
     let identities = IdentityService::new(pool.clone(), Arc::new(DiscardingMailer));
@@ -578,6 +627,37 @@ async fn administrator_can_reset_another_users_mfa() {
     .await;
     assert_eq!(admin_login.status(), StatusCode::NO_CONTENT);
     let admin_cookie = cookie_of(&admin_login);
+
+    assert_eq!(
+        delete(
+            &app,
+            &format!("/v1/admin/users/{admin_id}/mfa"),
+            Some(&target_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        delete(
+            &app,
+            &format!("/v1/admin/users/{}/mfa", Uuid::now_v7()),
+            Some(&admin_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        delete(
+            &app,
+            &format!("/v1/admin/users/{admin_id}/mfa"),
+            Some(&admin_cookie),
+        )
+        .await
+        .status(),
+        StatusCode::CONFLICT
+    );
 
     let reset = delete(
         &app,

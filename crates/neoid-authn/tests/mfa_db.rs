@@ -513,11 +513,23 @@ async fn administrator_reset_disables_mfa_and_revokes_sessions() {
             .enabled
     );
 
+    let actor = Uuid::now_v7();
     fixture
         .auth
-        .reset_mfa(fixture.identity_id)
+        .reset_mfa(actor, fixture.identity_id, None)
         .await
         .expect("reset");
+    let audited: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM audit_events
+              WHERE action = 'admin.user.mfa.reset' AND actor_identity_id = $1
+         )",
+    )
+    .bind(actor)
+    .fetch_one(&fixture.pool)
+    .await
+    .expect("audit");
+    assert!(audited, "the reset must be audited atomically");
 
     assert!(
         !fixture
@@ -531,6 +543,165 @@ async fn administrator_reset_disables_mfa_and_revokes_sessions() {
         fixture.auth.session(token.expose()).await.is_err(),
         "the reset must revoke existing sessions"
     );
+}
+
+async fn session_after_enrollment(fixture: &Fixture, secret: &str) -> String {
+    let login = fixture
+        .auth
+        .login(&fixture.email, PASSWORD, None)
+        .await
+        .expect("login");
+    let challenge = challenge_of(login);
+    fixture
+        .auth
+        .verify_mfa(&challenge, &code_for(secret, 1), None)
+        .await
+        .expect("session")
+        .expose()
+        .to_owned()
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn reset_mfa_rolls_back_when_auditing_fails() {
+    let fixture = fixture().await;
+    let (_, secret, _) = enroll(&fixture).await;
+    let token = session_after_enrollment(&fixture, &secret).await;
+    let actor = Uuid::now_v7();
+    let suffix = fixture.identity_id.simple();
+    let function = format!("neoid_fail_audit_{suffix}");
+    sqlx::query(&format!(
+        "CREATE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'forced audit failure'; END $$"
+    ))
+    .execute(&fixture.pool)
+    .await
+    .expect("function");
+    sqlx::query(&format!(
+        "CREATE TRIGGER neoid_fail_audit_{suffix}
+         BEFORE INSERT ON audit_events
+         FOR EACH ROW WHEN (NEW.action = 'admin.user.mfa.reset'
+                            AND NEW.metadata->>'user_id' = '{}')
+         EXECUTE FUNCTION {function}()",
+        fixture.identity_id
+    ))
+    .execute(&fixture.pool)
+    .await
+    .expect("trigger");
+
+    let result = fixture
+        .auth
+        .reset_mfa(actor, fixture.identity_id, None)
+        .await;
+    assert!(result.is_err(), "audit failure must fail the reset");
+    assert!(
+        fixture
+            .auth
+            .mfa_status(fixture.identity_id)
+            .await
+            .expect("status")
+            .enabled,
+        "the factor must remain enabled"
+    );
+    assert!(
+        fixture.auth.session(&token).await.is_ok(),
+        "sessions must remain valid"
+    );
+    let codes: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM recovery_codes WHERE identity_id = $1")
+            .bind(fixture.identity_id)
+            .fetch_one(&fixture.pool)
+            .await
+            .expect("codes");
+    assert!(codes > 0, "recovery codes must remain");
+
+    sqlx::query(&format!(
+        "DROP TRIGGER neoid_fail_audit_{suffix} ON audit_events"
+    ))
+    .execute(&fixture.pool)
+    .await
+    .expect("drop trigger");
+    sqlx::query(&format!("DROP FUNCTION {function}()"))
+        .execute(&fixture.pool)
+        .await
+        .expect("drop function");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn reset_mfa_rolls_back_when_session_revocation_fails() {
+    let fixture = fixture().await;
+    let (_, secret, _) = enroll(&fixture).await;
+    let token = session_after_enrollment(&fixture, &secret).await;
+    let actor = Uuid::now_v7();
+    let suffix = fixture.identity_id.simple();
+    let function = format!("neoid_fail_revoke_{suffix}");
+    sqlx::query(&format!(
+        "CREATE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN RAISE EXCEPTION 'forced revoke failure'; END $$"
+    ))
+    .execute(&fixture.pool)
+    .await
+    .expect("function");
+    sqlx::query(&format!(
+        "CREATE TRIGGER neoid_fail_revoke_{suffix}
+         BEFORE UPDATE ON sessions
+         FOR EACH ROW WHEN (NEW.identity_id = '{}'
+                            AND NEW.revoke_reason = 'admin mfa reset')
+         EXECUTE FUNCTION {function}()",
+        fixture.identity_id
+    ))
+    .execute(&fixture.pool)
+    .await
+    .expect("trigger");
+
+    let result = fixture
+        .auth
+        .reset_mfa(actor, fixture.identity_id, None)
+        .await;
+    assert!(result.is_err(), "revocation failure must fail the reset");
+    assert!(
+        fixture
+            .auth
+            .mfa_status(fixture.identity_id)
+            .await
+            .expect("status")
+            .enabled,
+        "the factor must remain enabled"
+    );
+    assert!(
+        fixture.auth.session(&token).await.is_ok(),
+        "sessions must remain valid"
+    );
+
+    sqlx::query(&format!(
+        "DROP TRIGGER neoid_fail_revoke_{suffix} ON sessions"
+    ))
+    .execute(&fixture.pool)
+    .await
+    .expect("drop trigger");
+    sqlx::query(&format!("DROP FUNCTION {function}()"))
+        .execute(&fixture.pool)
+        .await
+        .expect("drop function");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn reset_mfa_rejects_unknown_or_self() {
+    let fixture = fixture().await;
+    let actor = Uuid::now_v7();
+    assert!(matches!(
+        fixture.auth.reset_mfa(actor, Uuid::now_v7(), None).await,
+        Err(AuthnError::NotFound)
+    ));
+    assert!(matches!(
+        fixture
+            .auth
+            .reset_mfa(fixture.identity_id, fixture.identity_id, None)
+            .await,
+        Err(AuthnError::Conflict)
+    ));
 }
 
 #[tokio::test]

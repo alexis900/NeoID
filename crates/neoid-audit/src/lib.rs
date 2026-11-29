@@ -179,6 +179,33 @@ impl AuditService {
         .await
     }
 
+    /// Records an allowed action with structured metadata inside a caller's
+    /// transaction. Use this when the audit event and the domain change must
+    /// commit or roll back together.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn record_allowed_with_metadata_in(
+        &self,
+        transaction: &mut sqlx::PgConnection,
+        actor_identity_id: Option<Uuid>,
+        organization_id: Option<Uuid>,
+        action: &str,
+        resource: Option<&str>,
+        request_id: Option<&str>,
+        metadata: &Value,
+    ) -> Result<(), AuditError> {
+        self.append_in(
+            transaction,
+            actor_identity_id,
+            organization_id,
+            action,
+            resource,
+            Outcome::Allowed,
+            request_id,
+            metadata,
+        )
+        .await
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn append(
         &self,
@@ -191,7 +218,34 @@ impl AuditService {
         metadata: &Value,
     ) -> Result<(), AuditError> {
         let mut transaction = self.pool.begin().await?;
-        lock_chain(&mut transaction).await?;
+        self.append_in(
+            &mut transaction,
+            actor_identity_id,
+            organization_id,
+            action,
+            resource,
+            outcome,
+            request_id,
+            metadata,
+        )
+        .await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn append_in(
+        &self,
+        transaction: &mut sqlx::PgConnection,
+        actor_identity_id: Option<Uuid>,
+        organization_id: Option<Uuid>,
+        action: &str,
+        resource: Option<&str>,
+        outcome: Outcome,
+        request_id: Option<&str>,
+        metadata: &Value,
+    ) -> Result<(), AuditError> {
+        lock_chain(transaction).await?;
         let previous: Option<Vec<u8>> = sqlx::query_scalar(
             "SELECT hash FROM audit_events
               WHERE hash IS NOT NULL
@@ -204,7 +258,7 @@ impl AuditService {
             sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('audit_events', 'id'))")
                 .fetch_one(&mut *transaction)
                 .await?;
-        let occurred_at = timestamp_text(&mut transaction).await?;
+        let occurred_at = timestamp_text(transaction).await?;
         let hash = chain_hash(
             previous.as_deref(),
             id,
@@ -236,7 +290,6 @@ impl AuditService {
         .bind(&hash)
         .execute(&mut *transaction)
         .await?;
-        transaction.commit().await?;
         Ok(())
     }
 

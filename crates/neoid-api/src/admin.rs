@@ -213,7 +213,7 @@ pub async fn set_admin(
 
 /// Disables a user's MFA and revokes every session of that user.
 #[utoipa::path(delete, path = "/v1/admin/users/{user_id}/mfa", tag = "admin",
-    responses((status = 204), (status = 401), (status = 403)))]
+    responses((status = 204), (status = 401), (status = 403), (status = 404), (status = 409)))]
 pub async fn reset_mfa(
     session: CurrentSession,
     State(state): State<AppState>,
@@ -224,23 +224,9 @@ pub async fn reset_mfa(
     let user_id = parse_user_id(&parameters)?;
     state
         .auth()
-        .reset_mfa(user_id)
+        .reset_mfa(session.identity_id, user_id, request_id(&headers))
         .await
         .map_err(crate::auth::auth_error)?;
-    if let Err(error) = state
-        .audit()
-        .record_allowed_with_metadata(
-            Some(session.identity_id),
-            None,
-            "admin.user.mfa.reset",
-            Some("totp"),
-            request_id(&headers),
-            &serde_json::json!({ "user_id": user_id }),
-        )
-        .await
-    {
-        tracing::error!(%error, "cannot audit the MFA reset");
-    }
     Ok(StatusCode::NO_CONTENT)
 }
 

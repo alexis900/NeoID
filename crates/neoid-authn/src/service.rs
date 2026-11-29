@@ -87,6 +87,15 @@ pub enum AuthnError {
     /// PostgreSQL failed.
     #[error(transparent)]
     Database(#[from] sqlx::Error),
+    /// The requested identity does not exist.
+    #[error("not found")]
+    NotFound,
+    /// The operation conflicts with the current actor or state.
+    #[error("conflict")]
+    Conflict,
+    /// The audit event could not be written.
+    #[error(transparent)]
+    Audit(#[from] neoid_audit::AuditError),
 }
 
 impl From<SessionError> for AuthnError {
@@ -707,12 +716,57 @@ impl AuthnService {
     /// This is the break-glass path for a user who cannot complete the second
     /// factor. It is intentionally separate from the password-and-step-up
     /// self-service flow and must be authorized and audited by the caller.
-    pub async fn reset_mfa(&self, identity_id: Uuid) -> Result<(), AuthnError> {
+    pub async fn reset_mfa(
+        &self,
+        actor: Uuid,
+        identity_id: Uuid,
+        request_id: Option<&str>,
+    ) -> Result<u64, AuthnError> {
+        if actor == identity_id {
+            return Err(AuthnError::Conflict);
+        }
         let mfa = self.mfa.as_ref().ok_or(AuthnError::MfaNotConfigured)?;
-        mfa.disable(identity_id).await?;
-        self.sessions
-            .revoke_all(identity_id, "admin mfa reset")
+        let mut transaction = self.pool.begin().await?;
+        let identity =
+            sqlx::query_scalar::<_, Uuid>("SELECT id FROM identities WHERE id = $1 FOR UPDATE")
+                .bind(identity_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        if identity.is_none() {
+            return Err(AuthnError::NotFound);
+        }
+        let was_enabled: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                 SELECT 1 FROM totp_factors
+                  WHERE identity_id = $1
+                    AND confirmed_at IS NOT NULL
+                    AND disabled_at IS NULL
+             )",
+        )
+        .bind(identity_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        mfa.disable_in(&mut transaction, identity_id).await?;
+        let revoked = self
+            .sessions
+            .revoke_all_in(&mut transaction, identity_id, "admin mfa reset")
             .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(actor),
+                None,
+                "admin.user.mfa.reset",
+                Some("totp"),
+                request_id,
+                &serde_json::json!({
+                    "user_id": identity_id,
+                    "mfa_was_enabled": was_enabled,
+                    "revoked_sessions": revoked,
+                }),
+            )
+            .await?;
+        transaction.commit().await?;
         self.send_security_notice(
             identity_id,
             "Segundo factor desactivado por un administrador",
@@ -721,7 +775,7 @@ impl AuthnService {
                 .to_owned(),
         )
         .await;
-        Ok(())
+        Ok(revoked)
     }
 
     /// Validates a session token.

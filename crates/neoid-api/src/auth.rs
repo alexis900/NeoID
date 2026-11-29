@@ -483,6 +483,8 @@ pub async fn switch_organization(
     Json(request): Json<SwitchRequest>,
 ) -> ApiResult<Response> {
     let token = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
+    let session = state.auth().session(&token).await.map_err(auth_error)?;
+    crate::tenant::ensure_enrollment_complete(&session)?;
     let request_id = headers
         .get(crate::request_id::REQUEST_ID_HEADER)
         .and_then(|value| value.to_str().ok());
@@ -610,7 +612,7 @@ pub(crate) fn auth_error(error: AuthnError) -> ApiError {
             ApiError::TooMany(retry_after.as_secs())
         }
         AuthnError::WeakPassword(reason) => ApiError::Validation(reason.to_owned()),
-        AuthnError::Tenant(_) => ApiError::NotFound,
+        AuthnError::Tenant(_) | AuthnError::NotFound => ApiError::NotFound,
         AuthnError::StepUpRequired => ApiError::StepUpRequired,
         AuthnError::Mfa(MfaError::InvalidCode | MfaError::Replayed | MfaError::NotEnabled) => {
             ApiError::Unauthorized
@@ -620,6 +622,9 @@ pub(crate) fn auth_error(error: AuthnError) -> ApiError {
         }
         AuthnError::MfaNotConfigured => {
             ApiError::Internal(anyhow::anyhow!("second factor is not configured"))
+        }
+        AuthnError::Conflict => {
+            ApiError::Conflict("the operation conflicts with the current state".to_owned())
         }
         other => ApiError::Internal(anyhow::Error::new(other)),
     }

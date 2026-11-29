@@ -52,18 +52,44 @@ impl FromRequestParts<AppState> for CurrentSession {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let token = crate::auth::session_token(&parts.headers, state.cookie_secure())
-            .ok_or(ApiError::Unauthorized)?;
-        let session = state
-            .auth()
-            .session(&token)
-            .await
-            .map_err(|_| ApiError::Unauthorized)?;
-        if session.mfa_enrollment_required && !enrollment_path(parts.uri.path()) {
-            return Err(ApiError::Forbidden);
-        }
-        Ok(Self(session))
+        Ok(Self(session_from_parts(parts, state).await?))
     }
+}
+
+async fn session_from_parts(
+    parts: &mut Parts,
+    state: &AppState,
+) -> Result<SessionContext, ApiError> {
+    let token = crate::auth::session_token(&parts.headers, state.cookie_secure())
+        .ok_or(ApiError::Unauthorized)?;
+    let session = state
+        .auth()
+        .session(&token)
+        .await
+        .map_err(|_| ApiError::Unauthorized)?;
+    ensure_enrollment(parts.uri.path(), &session)?;
+    Ok(session)
+}
+
+/// Single decision point for the MFA enrollment restriction.
+///
+/// A password-only session created because an organization requires MFA may
+/// only finish enrollment, read its own session and log out. Every extractor
+/// and middleware that resolves a session must call this function.
+pub(crate) fn ensure_enrollment(path: &str, session: &SessionContext) -> Result<(), ApiError> {
+    if session.mfa_enrollment_required && !enrollment_path(path) {
+        return Err(ApiError::Forbidden);
+    }
+    Ok(())
+}
+
+/// Rejects a restricted enrollment session. Used by handlers that read the
+/// session token directly instead of going through `CurrentSession`.
+pub(crate) fn ensure_enrollment_complete(session: &SessionContext) -> Result<(), ApiError> {
+    if session.mfa_enrollment_required {
+        return Err(ApiError::Forbidden);
+    }
+    Ok(())
 }
 
 fn enrollment_path(path: &str) -> bool {
@@ -87,13 +113,7 @@ impl FromRequestParts<AppState> for neoid_organizations::TenantScope {
         let identity = if let Some(identity) = parts.extensions.get::<CurrentIdentity>().copied() {
             identity
         } else {
-            let token = crate::auth::session_token(&parts.headers, state.cookie_secure())
-                .ok_or(ApiError::Unauthorized)?;
-            let session = state
-                .auth()
-                .session(&token)
-                .await
-                .map_err(|_| ApiError::Unauthorized)?;
+            let session = session_from_parts(parts, state).await?;
             CurrentIdentity(session.identity_id)
         };
 
@@ -119,5 +139,58 @@ impl FromRequestParts<AppState> for neoid_organizations::TenantScope {
                 neoid_organizations::MembershipError::NotAMember => ApiError::NotFound,
                 other => ApiError::Internal(anyhow::Error::new(other)),
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ensure_enrollment, ensure_enrollment_complete};
+    use neoid_authn::SessionContext;
+
+    fn session(required: bool) -> SessionContext {
+        SessionContext {
+            session_id: uuid::Uuid::now_v7(),
+            identity_id: uuid::Uuid::now_v7(),
+            organization_id: None,
+            amr: vec!["pwd".to_owned()],
+            aal: 1,
+            step_up_fresh: false,
+            mfa_enrollment_required: required,
+        }
+    }
+
+    #[test]
+    fn restricted_sessions_only_reach_enrollment_endpoints() {
+        let restricted = session(true);
+        for path in [
+            "/v1/auth/session",
+            "/v1/auth/logout",
+            "/v1/auth/mfa",
+            "/v1/auth/mfa/enroll",
+            "/v1/auth/mfa/enroll/confirm",
+        ] {
+            assert!(ensure_enrollment(path, &restricted).is_ok(), "{path}");
+        }
+        for path in [
+            "/v1/organizations/00000000-0000-0000-0000-000000000000/members",
+            "/v1/organizations/00000000-0000-0000-0000-000000000000/applications",
+            "/v1/organizations/00000000-0000-0000-0000-000000000000/roles",
+            "/v1/organizations/00000000-0000-0000-0000-000000000000/audit",
+            "/v1/admin/audit",
+            "/v1/auth/organization",
+            "/v1/auth/step-up",
+            "/oauth2/authorize",
+            "/v1/auth/mfa/enroll/",
+        ] {
+            assert!(ensure_enrollment(path, &restricted).is_err(), "{path}");
+        }
+        assert!(ensure_enrollment_complete(&restricted).is_err());
+    }
+
+    #[test]
+    fn normal_sessions_are_not_restricted() {
+        let normal = session(false);
+        assert!(ensure_enrollment("/v1/organizations/x/members", &normal).is_ok());
+        assert!(ensure_enrollment_complete(&normal).is_ok());
     }
 }

@@ -188,6 +188,9 @@ pub(crate) async fn authorize(
     let Ok(session) = state.auth().session(&token).await else {
         return ApiError::Unauthorized.into_response();
     };
+    if let Err(error) = crate::tenant::ensure_enrollment(request.uri().path(), &session) {
+        return error.into_response();
+    }
     let request_id = request
         .headers()
         .get(REQUEST_ID_HEADER)

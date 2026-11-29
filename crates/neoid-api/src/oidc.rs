@@ -179,6 +179,9 @@ pub async fn authorize(
     let Ok(session) = state.auth().session(&token).await else {
         return login_redirect(&uri);
     };
+    if crate::tenant::ensure_enrollment(uri.path(), &session).is_err() {
+        return ApiError::Forbidden.into_response();
+    }
     let input = query.input();
     match oidc.authorize(&input, &session).await {
         Ok(AuthorizeOutcome::Redirect(target)) => Redirect::to(&target).into_response(),

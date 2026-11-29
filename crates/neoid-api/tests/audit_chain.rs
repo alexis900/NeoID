@@ -147,3 +147,51 @@ async fn deleting_an_identity_keeps_the_chain_verifiable() {
         .expect("delete identity");
     audit.verify_chain().await.expect("chain remains intact");
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn deleting_an_organization_keeps_the_chain_verifiable() {
+    let pool = pool().await;
+    let _guard = serialize_tests(&pool).await;
+    let audit = AuditService::new(pool.clone());
+    let organization = uuid::Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO organizations (id, slug, name)
+         VALUES ($1, $2, 'audit-delete')",
+    )
+    .bind(organization)
+    .bind(format!("audit-{}", organization.simple()))
+    .execute(&pool)
+    .await
+    .expect("organization");
+    audit
+        .record_allowed(
+            None,
+            Some(organization),
+            "test.chain.organization_deleted",
+            Some("test"),
+            None,
+        )
+        .await
+        .expect("append");
+    sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(organization)
+        .execute(&pool)
+        .await
+        .expect("delete organization");
+    audit.verify_chain().await.expect("chain remains intact");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn audit_events_have_no_mutable_foreign_keys() {
+    let pool = pool().await;
+    let foreign_keys: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_constraint
+          WHERE conrelid = 'audit_events'::regclass AND contype = 'f'",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("constraints");
+    assert_eq!(foreign_keys, 0, "audit events must keep historical ids");
+}

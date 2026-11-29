@@ -20,7 +20,7 @@ use qrcode::QrCode;
 use qrcode::render::svg;
 use sha1::Sha1;
 use sha2::{Digest as _, Sha256};
-use sqlx::{PgPool, Row as _};
+use sqlx::{PgConnection, PgPool, Row as _};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -601,6 +601,17 @@ impl MfaService {
     /// Disables the factor and deletes the recovery codes.
     pub async fn disable(&self, identity_id: Uuid) -> Result<(), MfaError> {
         let mut transaction = self.pool.begin().await?;
+        self.disable_in(&mut transaction, identity_id).await?;
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    /// Disables the factor inside a caller's transaction.
+    pub(crate) async fn disable_in(
+        &self,
+        transaction: &mut PgConnection,
+        identity_id: Uuid,
+    ) -> Result<(), MfaError> {
         sqlx::query(
             "UPDATE totp_factors SET disabled_at = now()
               WHERE identity_id = $1 AND disabled_at IS NULL",
@@ -616,7 +627,6 @@ impl MfaService {
             .bind(identity_id)
             .execute(&mut *transaction)
             .await?;
-        transaction.commit().await?;
         Ok(())
     }
 }
