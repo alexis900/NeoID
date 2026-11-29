@@ -36,6 +36,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Fixed
 
+- Todas las respuestas incluyen cabeceras de seguridad; el cuerpo HTTP se limita a 2 MiB y los endpoints OAuth tienen un límite compartido por IP/ruta con 429 y `Retry-After`.
 - Las denegaciones MFA de tenant y las sesiones expiradas emiten `auth.mfa.failed` y `session.expired`; los errores de auditoría se registran.
 - Aceptar una invitación asigna el rol de la invitación, el `default_role_id` de la organización o `member`; el rol por defecto tiene FK y trigger de misma organización.
 - `compose.lan.yaml` usa el host público como issuer y declara proxies de confianza; la CA de PostgreSQL se conserva y hay runbook de renovación a 397 días.

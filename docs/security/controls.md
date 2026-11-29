@@ -42,6 +42,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Secreto | AES-256-GCM; v2 con HKDF-SHA-256 y AAD=`factor_id ‖ identity_id` |
 | Replay | Rechazo si `step <= last_used_step` |
 | Redirección post-login | `safeContinue` exige mismo origen, protocolo http/https y path absoluto normalizado; rechaza `\`, controles, `%5C`, `%09`, `..`, esquemas, usuario/clave |
+| Superficie HTTP | Cabeceras HSTS/CSP/nosniff/Referrer/Permissions/Frame, cuerpo máximo 2 MiB y límite compartido por IP/ruta en OAuth con 429 y `Retry-After` |
 | Logs y exportación | El path de invitación se registra como `/v1/invitations/{token}`; `X-Request-Id` se genera en servidor; CSV prefija `=`, `+`, `-`, `@`, tabulador y retorno |
 | Invitaciones | Cuota por organización/actor contada e insertada en la misma transacción con advisory lock; aceptar solo reactiva `invited`, nunca `suspended`/`removed` |
 | Verificación de email | Reenvío público con throttle por email/IP, inserción atómica de un solo token por ventana y envío SMTP en `spawn_blocking`; respuesta 202 uniforme |
@@ -66,6 +67,7 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Step-up | Se aplica y rota el token en un único compare-and-swap sobre el token presentado; una rotación concurrente no hereda la elevación |
 | Login y cambio de contraseña | El login verifica la contraseña y crea el challenge o la sesión en una transacción con bloqueo compartido de identidad; `change_password` usa el mismo bloqueo (`FOR UPDATE`), verifica el hash dentro de la transacción y revoca sesiones. Un login en vuelo no sobrevive al cambio |
 | Redirección post-login | `safeContinue` exige mismo origen, protocolo http/https y path absoluto normalizado; rechaza `\`, controles, `%5C`, `%09`, `..`, esquemas, usuario/clave |
+| Superficie HTTP | Cabeceras HSTS/CSP/nosniff/Referrer/Permissions/Frame, cuerpo máximo 2 MiB y límite compartido por IP/ruta en OAuth con 429 y `Retry-After` |
 | Logs y exportación | El path de invitación se registra como `/v1/invitations/{token}`; `X-Request-Id` se genera en servidor; CSV prefija `=`, `+`, `-`, `@`, tabulador y retorno |
 | Invitaciones | Cuota por organización/actor contada e insertada en la misma transacción con advisory lock; aceptar solo reactiva `invited`, nunca `suspended`/`removed` |
 | Verificación de email | Reenvío público con throttle por email/IP, inserción atómica de un solo token por ventana y envío SMTP en `spawn_blocking`; respuesta 202 uniforme |

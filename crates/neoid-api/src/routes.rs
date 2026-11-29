@@ -3,11 +3,12 @@
 use std::time::{Duration, Instant};
 
 use axum::Router;
-use axum::extract::{Request, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
+use neoid_authn::{DbThrottle, ThrottleConfig};
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::request_id::{PropagateRequestIdLayer, SetRequestIdLayer};
 use tower_http::timeout::TimeoutLayer;
@@ -106,6 +107,15 @@ pub fn router(state: AppState) -> Router {
         ))
         .layer(CatchPanicLayer::new())
         .layer(SetRequestIdLayer::new(REQUEST_ID_HEADER, MakeRequestIdV7))
+        .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            security_headers,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            oauth_rate_limit,
+        ))
         .with_state(state)
 }
 
@@ -540,6 +550,100 @@ fn redact_path(path: &str) -> String {
 
 async fn not_found() -> ApiError {
     ApiError::NotFound
+}
+
+async fn security_headers(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let secure = state.cookie_secure();
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        "permissions-policy",
+        HeaderValue::from_static("camera=(), microphone=(), geolocation=(), payment=()"),
+    );
+    headers.insert(
+        "content-security-policy",
+        HeaderValue::from_static("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"),
+    );
+    if secure {
+        headers.insert(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        );
+    }
+    response
+}
+
+async fn oauth_rate_limit(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    if !matches!(
+        path,
+        "/oauth2/token" | "/oauth2/authorize" | "/oauth2/userinfo" | "/oauth2/revoke"
+    ) {
+        return next.run(request).await;
+    }
+    let Some(peer) = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|value| value.0)
+    else {
+        return next.run(request).await;
+    };
+    let ip = crate::auth::client_ip(peer.ip(), request.headers(), state.trusted_proxies());
+    let throttle = DbThrottle::new(
+        state.pool().clone(),
+        ThrottleConfig {
+            account_threshold: 1000,
+            ip_threshold: 1000,
+            window: Duration::from_secs(60),
+            base_backoff: Duration::ZERO,
+            max_backoff: Duration::ZERO,
+            lock: Duration::from_secs(60),
+        },
+        "oauth-http",
+    );
+    let mut transaction = match state.pool().begin().await {
+        Ok(transaction) => transaction,
+        Err(error) => return ApiError::Internal(anyhow::Error::new(error)).into_response(),
+    };
+    if throttle
+        .lock_account_in(&mut transaction, path)
+        .await
+        .is_err()
+        || throttle.lock_ip_in(&mut transaction, &ip).await.is_err()
+    {
+        return ApiError::Internal(anyhow::anyhow!("rate limiter unavailable")).into_response();
+    }
+    match throttle.check_in(&mut transaction, path, &ip).await {
+        Ok(Some(retry_after)) => {
+            let _ = transaction.rollback().await;
+            return ApiError::TooMany(retry_after.as_secs()).into_response();
+        }
+        Ok(None) => {}
+        Err(error) => {
+            let _ = transaction.rollback().await;
+            return ApiError::Internal(anyhow::Error::new(error)).into_response();
+        }
+    }
+    if let Err(error) = throttle
+        .record_failure_in(&mut transaction, path, &ip)
+        .await
+    {
+        let _ = transaction.rollback().await;
+        return ApiError::Internal(anyhow::Error::new(error)).into_response();
+    }
+    if let Err(error) = transaction.commit().await {
+        return ApiError::Internal(anyhow::Error::new(error)).into_response();
+    }
+    next.run(request).await
 }
 
 async fn track_metrics(
