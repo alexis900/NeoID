@@ -22,9 +22,35 @@ function searchParam(name: string): string | null {
   return new URLSearchParams(window.location.search).get(name);
 }
 
-function safeContinue(value: string | null): string | null {
+export function safeContinue(
+  value: string | null,
+  origin = typeof window === 'undefined'
+    ? 'https://localhost'
+    : window.location.origin,
+): string | null {
   if (!value || !value.startsWith('/') || value.startsWith('//')) return null;
-  return value;
+  const lower = value.toLowerCase();
+  if (
+    lower.includes('\\') ||
+    lower.includes('%5c') ||
+    lower.includes('%09') ||
+    lower.includes('%00') ||
+    lower.includes('%2e%2e') ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  ) {
+    return null;
+  }
+  try {
+    const url = new URL(value, origin);
+    if (url.origin !== origin) return null;
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    if (!url.pathname.startsWith('/') || url.pathname.startsWith('//')) return null;
+    if (url.pathname.split('/').includes('..')) return null;
+    if (url.username || url.password) return null;
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch {
+    return null;
+  }
 }
 
 /**

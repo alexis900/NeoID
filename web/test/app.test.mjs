@@ -16,6 +16,7 @@ let MembersSection;
 let MfaSettings;
 let MfaVerificationScreen;
 let shouldContinueAfterAuth;
+let safeContinue;
 let GroupsSection;
 let RolesSection;
 let ApplicationsSection;
@@ -36,7 +37,7 @@ before(async () => {
   ({ MembersSection } = await server.ssrLoadModule('./src/organizations/Members.tsx'));
   ({ MfaSettings } = await server.ssrLoadModule('./src/account/MfaSettings.tsx'));
   ({ MfaVerificationScreen } = await server.ssrLoadModule('./src/auth/MfaVerificationScreen.tsx'));
-  ({ shouldContinueAfterAuth } = await server.ssrLoadModule('./src/auth/Gate.tsx'));
+  ({ shouldContinueAfterAuth, safeContinue } = await server.ssrLoadModule('./src/auth/Gate.tsx'));
   ({ GroupsSection } = await server.ssrLoadModule('./src/organizations/Groups.tsx'));
   ({ RolesSection } = await server.ssrLoadModule('./src/organizations/Roles.tsx'));
   ({ ApplicationsSection } = await server.ssrLoadModule('./src/organizations/Applications.tsx'));
@@ -272,5 +273,26 @@ describe('console accessibility', () => {
       blocking.map((violation) => `${violation.id}: ${violation.help}`).join('\n'),
     );
     dom.window.close();
+  });
+});
+
+
+describe('continue URL safety', () => {
+  it('accepts only same-origin absolute paths', () => {
+    assert.equal(safeContinue('/app/?x=1', 'https://id.example'), '/app/?x=1');
+    assert.equal(safeContinue('/organizations', 'https://id.example'), '/organizations');
+    for (const value of [
+      '//evil.example',
+      '/\\evil.example',
+      '/%5Cevil.example',
+      '/%09/evil.example',
+      '/..//evil.example',
+      '/%2e%2e/evil.example',
+      'https://evil.example/',
+      'javascript:alert(1)',
+      '/\u0000evil.example',
+    ]) {
+      assert.equal(safeContinue(value, 'https://id.example'), null, value);
+    }
   });
 });
