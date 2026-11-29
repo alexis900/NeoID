@@ -119,6 +119,7 @@ impl OidcService {
               WHERE s.id = $1
                 AND s.identity_id = $2
                 AND s.revoked_at IS NULL
+                AND s.idle_expires_at > now()
                 AND s.absolute_expires_at > now()
                 AND i.status = 'active'",
         )
@@ -172,6 +173,7 @@ impl OidcService {
                       JOIN identities i ON i.id = s.identity_id
                      WHERE s.id = $1
                        AND s.revoked_at IS NULL
+                       AND s.idle_expires_at > now()
                        AND s.absolute_expires_at > now()
                        AND i.status = 'active'
                  )",
@@ -255,6 +257,7 @@ impl OidcService {
               WHERE s.id = $1
                 AND s.identity_id = $2
                 AND s.revoked_at IS NULL
+                AND s.idle_expires_at > now()
                 AND s.absolute_expires_at > now()
                 AND i.status = 'active'",
         )
@@ -346,6 +349,7 @@ impl OidcService {
                   JOIN identities i ON i.id = s.identity_id
                  WHERE s.id = $1
                    AND s.revoked_at IS NULL
+                   AND s.idle_expires_at > now()
                    AND s.absolute_expires_at > now()
                    AND i.status = 'active'
              )",
@@ -677,6 +681,7 @@ impl OidcService {
                         SELECT 1 FROM sessions
                          WHERE id = $1
                            AND revoked_at IS NULL
+                           AND idle_expires_at > now()
                            AND absolute_expires_at > now()
                      )",
                 )

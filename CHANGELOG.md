@@ -35,6 +35,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Fixed
 
+- El canje de código, el refresh y UserInfo exigen que la sesión no haya superado `idle_expires_at`; el refresh no desliza el idle. Una sesión inactiva deja de emitir tokens aunque su refresh siga vigente.
 - Rotar la master key ya no deja inaccesibles los secretos TOTP ni las credenciales SMTP/OAuth2.
 - La confirmación de enrollment rechaza un código inválido en lugar de activar el factor.
 - Los recovery codes siguen siendo utilizables cuando el secreto TOTP no se puede descifrar, y un fallo criptográfico no consume intentos de throttle.

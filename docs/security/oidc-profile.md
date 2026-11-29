@@ -112,7 +112,8 @@ Claims obligatorios: `iss`, `sub`, `aud`, `exp`, `iat`. Añadidos: `auth_time`, 
 - Vida 10 min por defecto, configurable por cliente.
 - `aud` es el `client_id` de la aplicación; cada aplicación valida el suyo.
 - Revocación explícita mediante `jti` en `access_token_revocations`.
-- UserInfo comprueba además que la sesión siga viva, de modo que el logout y la revocación de sesión invalidan el acceso de inmediato.
+- UserInfo comprueba además que la sesión siga viva (`revoked_at`, idle y caducidad absoluta), de modo que el logout, la inactividad y la revocación de sesión invalidan el acceso.
+- El canje, refresh y UserInfo exigen `idle_expires_at > now()`. El refresh no desliza el idle: una aplicación que solo refresca no mantiene viva una sesión inactiva; el usuario debe volver a autenticarse.
 
 ## Refresh Token
 
