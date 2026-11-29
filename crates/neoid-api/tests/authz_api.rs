@@ -394,3 +394,49 @@ async fn concurrent_admin_suspensions_keep_one_owner() {
     .expect("owners");
     assert_eq!(owners, 1);
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn suspending_an_admin_removes_platform_privileges() {
+    let fixture = fixture().await;
+    AdminService::new(fixture.pool.clone())
+        .set_status(
+            fixture.owner_id,
+            fixture.member_id,
+            UserStatus::Suspended,
+            None,
+        )
+        .await
+        .expect("suspend");
+    let admin: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM platform_admins WHERE identity_id = $1)")
+            .bind(fixture.member_id)
+            .fetch_one(&fixture.pool)
+            .await
+            .expect("admin");
+    assert!(!admin);
+    let roles: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM platform_role_assignments WHERE identity_id = $1")
+            .bind(fixture.member_id)
+            .fetch_one(&fixture.pool)
+            .await
+            .expect("roles");
+    assert_eq!(roles, 0);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn moving_a_membership_with_roles_is_rejected_cleanly() {
+    let fixture = fixture().await;
+    let error = AdminService::new(fixture.pool.clone())
+        .move_membership(
+            fixture.owner_id,
+            fixture.member_id,
+            fixture.org,
+            fixture.other_org,
+            None,
+        )
+        .await
+        .expect_err("attached membership");
+    assert!(matches!(error, neoid_admin::AdminError::MembershipAttached));
+}
