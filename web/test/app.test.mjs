@@ -19,6 +19,7 @@ let shouldContinueAfterAuth;
 let safeContinue;
 let GroupsSection;
 let RolesSection;
+let roleAssignmentDiff;
 let ApplicationsSection;
 let ConsentScreen;
 let OrganizationChoiceScreen;
@@ -39,7 +40,7 @@ before(async () => {
   ({ MfaVerificationScreen } = await server.ssrLoadModule('./src/auth/MfaVerificationScreen.tsx'));
   ({ shouldContinueAfterAuth, safeContinue } = await server.ssrLoadModule('./src/auth/Gate.tsx'));
   ({ GroupsSection } = await server.ssrLoadModule('./src/organizations/Groups.tsx'));
-  ({ RolesSection } = await server.ssrLoadModule('./src/organizations/Roles.tsx'));
+  ({ RolesSection, roleAssignmentDiff } = await server.ssrLoadModule('./src/organizations/Roles.tsx'));
   ({ ApplicationsSection } = await server.ssrLoadModule('./src/organizations/Applications.tsx'));
   ({ ConsentScreen } = await server.ssrLoadModule('./src/auth/ConsentScreen.tsx'));
   ({ OrganizationChoiceScreen } = await server.ssrLoadModule('./src/auth/OrganizationChoiceScreen.tsx'));
@@ -294,5 +295,21 @@ describe('continue URL safety', () => {
     ]) {
       assert.equal(safeContinue(value, 'https://id.example'), null, value);
     }
+  });
+});
+
+
+describe('role assignment diff', () => {
+  it('grants and revokes against the original snapshot', () => {
+    const catalog = [
+      { id: 'a', key: 'a', name: 'A', description: '', isSystem: false, permissions: [] },
+      { id: 'b', key: 'b', name: 'B', description: '', isSystem: false, permissions: [] },
+      { id: 'c', key: 'c', name: 'C', description: '', isSystem: false, permissions: [] },
+    ];
+    const original = [catalog[0], catalog[1]];
+    const pending = [catalog[1], catalog[2]];
+    const diff = roleAssignmentDiff(original, pending, catalog);
+    assert.deepEqual(diff.grant, ['c']);
+    assert.deepEqual(diff.revoke, ['a']);
   });
 });
