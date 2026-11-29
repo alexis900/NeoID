@@ -1538,18 +1538,27 @@ impl AuthnService {
         ip: Option<&str>,
     ) -> Result<(), AuthnError> {
         let ip_key = ip.unwrap_or("unknown");
+        let mut transaction = self.pool.begin().await?;
+        self.reset_throttle
+            .lock_account_in(&mut transaction, email.normalized())
+            .await?;
+        self.reset_throttle
+            .lock_ip_in(&mut transaction, ip_key)
+            .await?;
         if self
             .reset_throttle
-            .check(email.normalized(), ip_key)
+            .check_in(&mut transaction, email.normalized(), ip_key)
             .await?
             .is_some()
         {
             // Same response as a real request: never reveal throttling.
+            transaction.rollback().await?;
             return Ok(());
         }
         self.reset_throttle
-            .record_failure(email.normalized(), ip_key)
+            .record_failure_in(&mut transaction, email.normalized(), ip_key)
             .await?;
+        transaction.commit().await?;
 
         let identity: Option<Uuid> = sqlx::query_scalar(
             "SELECT identity_id FROM identity_emails

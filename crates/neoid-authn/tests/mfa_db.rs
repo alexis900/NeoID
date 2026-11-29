@@ -426,6 +426,32 @@ async fn reauthentication_throttle_is_per_address() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn concurrent_password_reset_requests_are_throttled() {
+    let fixture = fixture().await;
+    let mut tasks = Vec::new();
+    for _ in 0..20 {
+        let auth = fixture.auth.clone();
+        let email = fixture.email.clone();
+        tasks.push(tokio::spawn(async move {
+            auth.request_password_reset(&email, Some("10.9.0.5")).await
+        }));
+    }
+    for task in tasks {
+        task.await.expect("join").expect("reset request");
+    }
+    let tokens: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM email_tokens
+          WHERE identity_id = $1 AND purpose = 'reset_password'",
+    )
+    .bind(fixture.identity_id)
+    .fetch_one(&fixture.pool)
+    .await
+    .expect("tokens");
+    assert_eq!(tokens, 1, "only one reset request may pass the throttle");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn concurrent_login_burst_cannot_exceed_the_threshold() {
     let fixture = fixture().await;
     let mut tasks = Vec::new();

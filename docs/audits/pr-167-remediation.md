@@ -3,7 +3,7 @@
 - **Fecha:** 2026-11-29
 - **PR corregida:** #167 (`fix/admin-mfa-required`)
 - **Rama de corrección:** `fix/pr-167-mfa-policy` (stacked sobre `fix/admin-mfa-required`)
-- **HEAD revisado:** `8195d1e`
+- **HEAD revisado:** pendiente de commit final
 - **Base:** `f5c820c` (`main`)
 - **Estado:** correcciones implementadas y verificadas; sin fusionar.
 
@@ -141,6 +141,8 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | NEOID-025b | El login conservaba la misma carrera de throttle | Corregido: advisory lock por cuenta e IP y check/verify/record en la misma transacción; test de ráfaga de login |
 | NEOID-025c | El throttle de MFA login y step-up tenía la misma carrera | Corregido: advisory lock por identidad e IP, check/verify/record en la transacción del challenge/factor |
 | NEOID-025d | El contador por IP no se serializaba entre cuentas | Corregido: advisory lock por IP en login, reauth y MFA; orden cuenta → IP → identidad |
+| NEOID-025e | La rama de email inexistente del login no tomaba el lock de IP | Corregido: también bloquea la IP antes del dummy hash |
+| NEOID-025f | `request_password_reset` tenía check/record no atómicos | Corregido: advisory locks de cuenta/IP y contabilización en la misma transacción; test de 20 solicitudes concurrentes |
 | NEOID-026 | Eventos de auditoría críticos se descartaban con `.ok()` | Corregido: emisión de tokens/código y consentimiento fallan cerrados; denegaciones/revocaciones registran el error; `set_status` y `remove` auditan y revocan en transacción |
 | NEOID-026b | `ServerError::Audit` se mapeaba a 422 con detalle interno | Corregido: 500 genérico en `oauth_api_error` |
 | NEOID-026c | `set_status`/`remove` perdían la atribución del usuario objetivo | Corregido: `resource=identity_id` y metadata de estado |
@@ -211,8 +213,8 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | OK |
 | `cargo test --workspace --all-features` | **101 unitarias, 0 failed** |
 | PostgreSQL 17 desechable + `migrate` (incluye `0025` y `0026`) | OK |
-| **133 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **133 passed, 0 failed** |
-| `neoid-server audit verify` tras la suite | `audit chain ok: 620 events` |
+| **134 pruebas de integración** de identity, organizations, api, authn, authz, email, oidc y server | **134 passed, 0 failed** |
+| `neoid-server audit verify` tras la suite | `audit chain ok: 621 events` |
 | `cargo xtask check-arch` | OK |
 | OpenAPI regenerado y comparado | Sin deriva |
 | `node --test "web/test/**/*.test.mjs"` | 15 passed |
@@ -229,6 +231,7 @@ compartido en NAT y break-glass sin rotación de contraseña.
 | `distributed_reauthentication_is_globally_throttled` | OK: 100 fallos desde IPs distintas bloquean la cuenta |
 | `concurrent_reauth_burst_cannot_exceed_the_threshold` | OK: 20 intentos concurrentes no superan el umbral |
 | `concurrent_login_burst_cannot_exceed_the_threshold` | OK: 20 logins concurrentes no superan el umbral |
+| `concurrent_password_reset_requests_are_throttled` | OK: 20 solicitudes concurrentes generan un solo token de reset |
 | `mfa_reauthentication_does_not_trim_passwords` / `spaces_only_passwords_are_not_treated_as_empty` | OK: espacios iniciales/finales y solo espacios se respetan |
 | `token_issuance_fails_closed_when_the_audit_fails` | OK: fallo de auditoría → 500, familia del canje revocada y otras familias intactas |
 | `platform_auditor_roles_require_mfa` | OK: rol `platform_auditor` sin factor recibe 403 |
