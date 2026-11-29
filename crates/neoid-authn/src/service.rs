@@ -879,8 +879,9 @@ impl AuthnService {
     ///   `mfa_verification_required`, so the gate only allows completing the
     ///   step-up or leaving the tenant.
     ///
-    /// A missing or inactive organization fails closed instead of keeping a
-    /// stale tenant selected.
+    /// A missing, inactive or no-longer-member organization is dropped from the
+    /// returned context instead of keeping a stale tenant selected. The stored
+    /// flag is not mutated; the next switch or login resolves the real state.
     pub async fn session(&self, token: &str) -> Result<crate::session::SessionContext, AuthnError> {
         let mut context = self.sessions.validate(token).await?;
         if let Some(organization_id) = context.organization_id {
@@ -893,14 +894,29 @@ impl AuthnService {
                     .tenant_mfa_requirement(context.identity_id, context.aal, organization_id)
                     .await?
                 {
-                    MfaRequirement::None => {}
-                    MfaRequirement::Enrollment => context.mfa_enrollment_required = true,
-                    MfaRequirement::Verification => context.mfa_verification_required = true,
+                    MfaRequirement::None => {
+                        context.mfa_enrollment_required = false;
+                        context.mfa_verification_required = false;
+                    }
+                    MfaRequirement::Enrollment => {
+                        context.mfa_enrollment_required = true;
+                        context.mfa_verification_required = false;
+                    }
+                    MfaRequirement::Verification => {
+                        // The identity has a factor now (possibly enrolled from
+                        // another device), so this session needs a step-up, not
+                        // a new enrollment.
+                        context.mfa_enrollment_required = false;
+                        context.mfa_verification_required = true;
+                    }
                 }
             } else {
                 // The membership disappeared while the session was alive. Drop
-                // the stale tenant instead of locking the session to it.
+                // the stale tenant and its restriction instead of locking the
+                // session to it.
                 context.organization_id = None;
+                context.mfa_enrollment_required = false;
+                context.mfa_verification_required = false;
             }
         }
         Ok(context)

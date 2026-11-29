@@ -256,30 +256,10 @@ impl SessionService {
         Ok(context)
     }
 
-    /// Marks a session as recently elevated and appends the method to `amr`.
-    pub async fn record_step_up(&self, session_id: Uuid, method: &str) -> Result<(), SessionError> {
-        sqlx::query(
-            "UPDATE sessions
-                SET step_up_at = now(),
-                    aal = GREATEST(aal, 2),
-                    amr = CASE WHEN $2 = ANY(amr)
-                               THEN amr
-                               ELSE array_append(amr, $2) END
-              WHERE id = $1 AND revoked_at IS NULL",
-        )
-        .bind(session_id)
-        .bind(method)
-        .execute(&self.pool)
-        .await?;
-        Ok(())
-    }
-
     /// Applies a step-up and rotates the token in one compare-and-swap.
     ///
     /// The elevation is bound to the presented token: if another request has
     /// rotated it in the meantime, this update matches no row and fails closed.
-    /// That prevents a concurrent holder of the old token from inheriting the
-    /// elevation.
     pub async fn elevate_and_rotate(
         &self,
         token: &str,
@@ -399,13 +379,6 @@ impl SessionService {
         Ok(updated.rows_affected())
     }
 
-    /// Rotates the token while preserving the session and its organization.
-    pub async fn rotate(&self, token: &str) -> Result<SessionToken, SessionError> {
-        let context = self.validate(token).await?;
-        let organization_id = context.organization_id;
-        self.rotate_context(context, organization_id).await
-    }
-
     /// Rotates the token, sets the active organization and tightens limits.
     ///
     /// The rotation is a single transaction: the token row is locked, limits
@@ -441,17 +414,6 @@ impl SessionService {
         }
         transaction.commit().await?;
         Ok(next)
-    }
-
-    /// Applies stricter limits without extending the absolute deadline.
-    pub async fn apply_limits(
-        &self,
-        session_id: Uuid,
-        limits: SessionLimits,
-    ) -> Result<(), SessionError> {
-        let mut connection = self.pool.acquire().await?;
-        self.apply_limits_in(&mut connection, session_id, limits)
-            .await
     }
 
     async fn apply_limits_in(
@@ -507,25 +469,5 @@ impl SessionService {
         .execute(&mut *connection)
         .await?;
         Ok(updated.rows_affected() == 1)
-    }
-
-    async fn rotate_context(
-        &self,
-        context: SessionContext,
-        organization_id: Option<Uuid>,
-    ) -> Result<SessionToken, SessionError> {
-        let next = SessionToken::generate()?;
-        let hash = token::hash(next.expose());
-        sqlx::query(
-            "UPDATE sessions
-                SET token_hash = $2, organization_id = $3
-              WHERE id = $1 AND revoked_at IS NULL",
-        )
-        .bind(context.session_id)
-        .bind(hash.as_slice())
-        .bind(organization_id)
-        .execute(&self.pool)
-        .await?;
-        Ok(next)
     }
 }

@@ -654,7 +654,7 @@ async fn losing_the_membership_drops_the_active_tenant() {
     let source = fixture.organization(false).await;
     fixture.join(source).await;
     let token = fixture.login().await;
-    let target = fixture.organization(false).await;
+    let target = fixture.organization(true).await;
     fixture.join(target).await;
     let rotated = fixture
         .auth
@@ -675,6 +675,7 @@ async fn losing_the_membership_drops_the_active_tenant() {
         .await
         .expect("the session must stay usable");
     assert_eq!(context.organization_id, None);
+    assert!(!context.mfa_enrollment_required);
     assert!(!context.mfa_verification_required);
     fixture.cleanup().await;
 }
