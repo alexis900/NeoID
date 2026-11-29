@@ -49,6 +49,23 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   return response;
 }
 
+/** The server requires a fresh second factor before repeating the operation. */
+export class StepUpRequiredError extends Error {
+  constructor() {
+    super('step-up required');
+    this.name = 'StepUpRequiredError';
+  }
+}
+
+async function problemType(response: Response): Promise<string | null> {
+  try {
+    const body = (await response.clone().json()) as { type?: unknown };
+    return typeof body.type === 'string' ? body.type : null;
+  } catch {
+    return null;
+  }
+}
+
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await request(path, init);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -266,6 +283,7 @@ export const httpClient: ApiClient = {
       aal: number;
       step_up_fresh: boolean;
       mfa_enrollment_required: boolean;
+      mfa_verification_required?: boolean;
     };
     return {
       identityId: body.identity_id,
@@ -280,6 +298,7 @@ export const httpClient: ApiClient = {
       aal: body.aal,
       stepUpFresh: body.step_up_fresh,
       mfaEnrollmentRequired: body.mfa_enrollment_required,
+      mfaVerificationRequired: body.mfa_verification_required ?? false,
     } satisfies AuthSession;
   },
   async login(email, password) {
@@ -364,6 +383,17 @@ export const httpClient: ApiClient = {
     });
     if (!response.ok) throw new Error('No se pudo verificar el código');
   },
+  async regenerateRecoveryCodes() {
+    const response = await request('/v1/auth/mfa/recovery-codes', { method: 'POST' });
+    if (!response.ok) {
+      if ((await problemType(response)) === 'urn:neoid:step-up-required') {
+        throw new StepUpRequiredError();
+      }
+      throw new Error('No se pudieron regenerar los códigos');
+    }
+    const body = (await response.json()) as { recovery_codes: string[] };
+    return body.recovery_codes;
+  },
   async logout() {
     await request('/v1/auth/logout', { method: 'POST' });
   },
@@ -408,7 +438,12 @@ export const httpClient: ApiClient = {
       method: 'POST',
       body: JSON.stringify({ organization_id: organizationId }),
     });
-    if (!response.ok) throw new Error('No se pudo cambiar de organización');
+    if (!response.ok) {
+      if ((await problemType(response)) === 'urn:neoid:step-up-required') {
+        throw new StepUpRequiredError();
+      }
+      throw new Error('No se pudo cambiar de organización');
+    }
   },
   async listMembers(organizationId) {
     const body = await json<Array<Record<string, unknown>>>(

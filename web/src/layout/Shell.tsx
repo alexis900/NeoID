@@ -42,6 +42,7 @@ export function Shell({
   notifySecurityEmail,
   mfaEnabled,
   stepUpFresh,
+  onSessionChange,
 }: {
   client: ApiClient;
   identityId: string;
@@ -56,6 +57,7 @@ export function Shell({
   notifySecurityEmail: boolean;
   mfaEnabled: boolean;
   stepUpFresh: boolean;
+  onSessionChange: () => void;
 }) {
   const { t } = useI18n();
   const [groupsOpenByDefault] = useState(() =>
@@ -105,14 +107,19 @@ export function Shell({
     };
   }, [client]);
 
-  async function selectOrganization(item: Organization) {
+  function selectOrganization(item: Organization) {
     if (item.id === organization?.id) return;
-    try {
-      await client.switchOrganization(item.id);
-      setOrganization(item);
-    } catch {
-      notify({ title: t('No se pudo cambiar de organización'), tone: 'error' });
-    }
+    runStepUp(async () => {
+      try {
+        await client.switchOrganization(item.id);
+        setOrganization(item);
+        // The destination may require enrollment or verification; refresh the
+        // session so the gate renders the right screen.
+        onSessionChange();
+      } catch {
+        notify({ title: t('No se pudo cambiar de organización'), tone: 'error' });
+      }
+    });
   }
 
   useEffect(() => {

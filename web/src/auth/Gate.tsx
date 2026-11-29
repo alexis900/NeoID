@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { LoadingState } from '@neoui/react';
 import { LoginScreen } from './LoginScreen.js';
+import { MfaVerificationScreen } from './MfaVerificationScreen.js';
 import { VerificationScreen } from './VerificationScreen.js';
 import { InvitationAccept } from './InvitationAccept.js';
 import { ConsentScreen } from './ConsentScreen.js';
@@ -91,6 +92,19 @@ export function Gate({
     clearFragment();
   }, [resetToken]);
 
+  function refreshSession() {
+    client
+      .currentSession()
+      .then((result) => {
+        setSession(result);
+        if (result) {
+          onTheme(result.theme);
+          onLocale(result.locale.startsWith('en') ? 'en' : 'es');
+        }
+      })
+      .catch(() => setSession(null));
+  }
+
   useEffect(() => {
     let active = true;
     client
@@ -161,6 +175,19 @@ export function Gate({
       />
     );
   }
+  if (session.mfaVerificationRequired) {
+    return (
+      <MfaVerificationScreen
+        client={client}
+        branding={branding}
+        onVerified={refreshSession}
+        onLogout={async () => {
+          await client.logout();
+          setSession(null);
+        }}
+      />
+    );
+  }
   if (inviteToken) {
     return <InvitationAccept client={client} token={inviteToken} />;
   }
@@ -189,6 +216,7 @@ export function Gate({
       notifySecurityEmail={session.notifySecurityEmail}
       mfaEnabled={session.mfaEnabled}
       stepUpFresh={session.stepUpFresh}
+      onSessionChange={refreshSession}
     />
   );
 }

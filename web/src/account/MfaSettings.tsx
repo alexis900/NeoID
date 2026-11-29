@@ -30,6 +30,8 @@ export function MfaSettings({
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [disablePassword, setDisablePassword] = useState('');
   const [verificationCode, setVerificationCode] = useState('');
+  const [regenerateOpen, setRegenerateOpen] = useState(false);
+  const [regenerateCode, setRegenerateCode] = useState('');
   const [pending, setPending] = useState(false);
 
   async function startEnrollment() {
@@ -90,6 +92,34 @@ export function MfaSettings({
     }
   }
 
+  async function regenerateRecoveryCodes() {
+    setPending(true);
+    setError(null);
+    try {
+      await client.stepUp(regenerateCode.trim());
+      const codes = await client.regenerateRecoveryCodes();
+      setRegenerateOpen(false);
+      setRegenerateCode('');
+      if (codes.length === 0 || codes.some((code) => code.trim() === '')) {
+        setError(t('La activación se completó, pero no se pudieron mostrar los códigos de recuperación.'));
+      } else {
+        setRecoveryCodes(codes);
+      }
+      try {
+        onStatusChange(await client.mfaStatus());
+      } catch {
+        // Keep the one-time codes visible even if the status refresh fails.
+      }
+      notify({ title: t('Códigos regenerados'), tone: 'success' });
+    } catch {
+      setError(
+        t('No se pudieron regenerar los códigos. Revisa el código e inténtalo de nuevo.'),
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
   return (
     <>
       <Stack gap={4}>
@@ -128,6 +158,16 @@ export function MfaSettings({
               value={disablePassword}
               onChange={(event) => setDisablePassword(event.currentTarget.value)}
             />
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setRegenerateCode('');
+                setError(null);
+                setRegenerateOpen(true);
+              }}
+            >
+              {t('Regenerar códigos de recuperación')}
+            </Button>
             <Button
               variant="danger"
               loading={pending}
@@ -200,6 +240,42 @@ export function MfaSettings({
             ) : null}
           </Stack>
         ) : null}
+      </Dialog>
+
+      <Dialog
+        open={regenerateOpen}
+        title={t('Regenerar códigos de recuperación')}
+        closeLabel={t('Cerrar')}
+        onClose={() => setRegenerateOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setRegenerateOpen(false)}>
+              {t('Cancelar')}
+            </Button>
+            <Button loading={pending} loadingLabel={t('Verificando')} onClick={regenerateRecoveryCodes}>
+              {t('Regenerar')}
+            </Button>
+          </>
+        }
+      >
+        <Stack gap={3}>
+          <Alert tone="warning" title={t('Guárdalos ahora')}>
+            {t('Se invalidarán los códigos anteriores.')}
+          </Alert>
+          {error ? (
+            <Alert tone="error" title={t('Error')}>
+              {error}
+            </Alert>
+          ) : null}
+          <TextField
+            label={t('Código de verificación')}
+            hint={t('Código actual o uno de tus códigos de recuperación.')}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            value={regenerateCode}
+            onChange={(event) => setRegenerateCode(event.currentTarget.value)}
+          />
+        </Stack>
       </Dialog>
 
     </>

@@ -69,7 +69,7 @@ export function RecoveryCodesPanel({
       <Alert tone="warning" title={t('Guárdalos ahora')}>
         {t('No se volverán a mostrar. Cada código sirve una sola vez.')}
       </Alert>
-      <p>{t('No se volverán a mostrar. Si pierdes el dispositivo, un administrador debe restablecer tu segundo factor.')}</p>
+      <p>{t('No se volverán a mostrar. Si los pierdes, puedes generar unos nuevos desde tu cuenta.')}</p>
       <ul aria-label={t('Códigos de recuperación')}>
         {codes.map((code) => (
           <li key={code}>

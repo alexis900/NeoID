@@ -94,6 +94,7 @@ export type AuthSession = {
   aal: number;
   stepUpFresh: boolean;
   mfaEnrollmentRequired: boolean;
+  mfaVerificationRequired: boolean;
 };
 
 export type LoginResult = {
@@ -196,6 +197,7 @@ export interface ApiClient {
   confirmMfaEnrollment(factorId: string, code: string): Promise<string[]>;
   disableMfa(password: string): Promise<void>;
   stepUp(code: string): Promise<void>;
+  regenerateRecoveryCodes(): Promise<string[]>;
   logout(): Promise<void>;
   verifyEmail(token: string): Promise<void>;
   requestEmailVerification(email: string): Promise<void>;

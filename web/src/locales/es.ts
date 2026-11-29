@@ -353,4 +353,13 @@ export const es: Record<string, string> = {
   "No se pudo retirar el rol": "No se pudo retirar el rol",
   "No se pudo asignar el rol al grupo": "No se pudo asignar el rol al grupo",
   "No se pudo retirar el rol al grupo": "No se pudo retirar el rol al grupo",
+  "No se volverán a mostrar. Si los pierdes, puedes generar unos nuevos desde tu cuenta.": "No se volverán a mostrar. Si los pierdes, puedes generar unos nuevos desde tu cuenta.",
+  "Verifica tu identidad": "Verifica tu identidad",
+  "La organización activa exige un segundo factor. Introduce el código de tu aplicación autenticadora.": "La organización activa exige un segundo factor. Introduce el código de tu aplicación autenticadora.",
+  "Regenerar códigos de recuperación": "Regenerar códigos de recuperación",
+  "Se invalidarán los códigos anteriores.": "Se invalidarán los códigos anteriores.",
+  "No se pudieron regenerar los códigos. Revisa el código e inténtalo de nuevo.": "No se pudieron regenerar los códigos. Revisa el código e inténtalo de nuevo.",
+  "Códigos regenerados": "Códigos regenerados",
+  "Regenerar": "Regenerar",
+  "Si los pierdes, puedes generar unos nuevos desde tu cuenta.": "Si los pierdes, puedes generar unos nuevos desde tu cuenta.",
 };

@@ -385,4 +385,13 @@ export const en: Record<string, string> = {
   'No se pudo retirar el rol': 'Could not remove the role',
   'No se pudo asignar el rol al grupo': 'Could not assign the role to the group',
   'No se pudo retirar el rol al grupo': 'Could not remove the role from the group',
+  'No se volverán a mostrar. Si los pierdes, puedes generar unos nuevos desde tu cuenta.': 'They will not be shown again. If you lose them, you can generate new ones from your account.',
+  'Verifica tu identidad': 'Verify your identity',
+  'La organización activa exige un segundo factor. Introduce el código de tu aplicación autenticadora.': 'The active organization requires a second factor. Enter the code from your authenticator app.',
+  'Regenerar códigos de recuperación': 'Regenerate recovery codes',
+  'Se invalidarán los códigos anteriores.': 'The previous codes will stop working.',
+  'No se pudieron regenerar los códigos. Revisa el código e inténtalo de nuevo.': 'Could not regenerate the codes. Check the code and try again.',
+  'Códigos regenerados': 'Codes regenerated',
+  'Regenerar': 'Regenerate',
+  'Si los pierdes, puedes generar unos nuevos desde tu cuenta.': 'If you lose them, you can generate new ones from your account.',
 };

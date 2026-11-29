@@ -14,6 +14,7 @@ let App;
 let LoginScreen;
 let MembersSection;
 let MfaSettings;
+let MfaVerificationScreen;
 let GroupsSection;
 let RolesSection;
 let ApplicationsSection;
@@ -33,6 +34,7 @@ before(async () => {
   ({ LoginScreen } = await server.ssrLoadModule('./src/auth/LoginScreen.tsx'));
   ({ MembersSection } = await server.ssrLoadModule('./src/organizations/Members.tsx'));
   ({ MfaSettings } = await server.ssrLoadModule('./src/account/MfaSettings.tsx'));
+  ({ MfaVerificationScreen } = await server.ssrLoadModule('./src/auth/MfaVerificationScreen.tsx'));
   ({ GroupsSection } = await server.ssrLoadModule('./src/organizations/Groups.tsx'));
   ({ RolesSection } = await server.ssrLoadModule('./src/organizations/Roles.tsx'));
   ({ ApplicationsSection } = await server.ssrLoadModule('./src/organizations/Applications.tsx'));
@@ -147,7 +149,25 @@ describe('mfa settings', () => {
       ),
     );
     assert.match(enabled, /Códigos de recuperación disponibles/);
+    assert.match(enabled, /Regenerar códigos de recuperación/);
     assert.match(enabled, /Desactivar verificación en dos pasos/);
+  });
+});
+
+describe('tenant MFA verification', () => {
+  it('prompts for a second factor before entering the tenant', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(MfaVerificationScreen, {
+        client: mockClient,
+        branding: { productName: 'NeoID', logoUrl: null },
+        onVerified() {},
+        onLogout() {},
+      }),
+    );
+    assert.match(html, /Verifica tu identidad/);
+    assert.match(html, /La organización activa exige un segundo factor/);
+    assert.match(html, /Código de verificación/);
+    assert.match(html, /Cerrar sesión/);
   });
 });
 

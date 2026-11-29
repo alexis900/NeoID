@@ -108,6 +108,7 @@ export const mockClient: ApiClient = {
       aal: 1,
       stepUpFresh: false,
       mfaEnrollmentRequired: false,
+      mfaVerificationRequired: false,
     };
   },
   async login() {
@@ -140,6 +141,9 @@ export const mockClient: ApiClient = {
   },
   async stepUp() {
     return;
+  },
+  async regenerateRecoveryCodes() {
+    return Array.from({ length: 10 }, (_, index) => `DEMOCODE-${index}`);
   },
   async logout() {
     return;
