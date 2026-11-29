@@ -147,6 +147,12 @@ fn admin_error(error: AdminError) -> ApiError {
         AdminError::LastOwner => {
             ApiError::Conflict("the organization must keep an active owner".to_owned())
         }
+        AdminError::LastAdmin => {
+            ApiError::Conflict("the platform must keep an administrator".to_owned())
+        }
+        AdminError::MembershipAttached => {
+            ApiError::Conflict("remove the membership roles or groups before moving it".to_owned())
+        }
         other @ (AdminError::Database(_) | AdminError::Session(_) | AdminError::Audit(_)) => {
             ApiError::Internal(anyhow::Error::new(other))
         }

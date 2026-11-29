@@ -124,6 +124,12 @@ pub enum AdminError {
     /// The organization would lose its last active owner.
     #[error("the organization must keep an active owner")]
     LastOwner,
+    /// The platform would lose its last administrator.
+    #[error("the platform must keep an administrator")]
+    LastAdmin,
+    /// The membership still has organization roles or groups.
+    #[error("the membership has roles or groups; remove them before moving")]
+    MembershipAttached,
     /// PostgreSQL failed.
     #[error(transparent)]
     Database(#[from] sqlx::Error),
@@ -276,14 +282,7 @@ impl AdminService {
             .execute(&mut *transaction)
             .await?;
         } else {
-            sqlx::query("DELETE FROM platform_admins WHERE identity_id = $1")
-                .bind(identity_id)
-                .execute(&mut *transaction)
-                .await?;
-            sqlx::query("DELETE FROM platform_role_assignments WHERE identity_id = $1")
-                .bind(identity_id)
-                .execute(&mut *transaction)
-                .await?;
+            Self::revoke_platform_admin(&mut transaction, identity_id).await?;
             self.sessions
                 .revoke_all_in(&mut transaction, identity_id, "platform admin revoked")
                 .await?;
@@ -458,6 +457,7 @@ impl AdminService {
         let mut transaction = self.pool.begin().await?;
         if status != UserStatus::Active {
             Self::ensure_owner_retained(&mut transaction, identity_id, None).await?;
+            Self::revoke_platform_admin(&mut transaction, identity_id).await?;
         }
         let updated = sqlx::query(
             "UPDATE identities
@@ -546,6 +546,7 @@ impl AdminService {
         }
         let mut transaction = self.pool.begin().await?;
         Self::ensure_owner_retained(&mut transaction, identity_id, None).await?;
+        Self::revoke_platform_admin(&mut transaction, identity_id).await?;
         let updated = sqlx::query(
             "UPDATE identities
                 SET status = 'deactivated', deactivated_at = now(), updated_at = now()
@@ -610,27 +611,59 @@ impl AdminService {
             return Err(AdminError::AlreadyMember);
         }
         Self::ensure_owner_retained(&mut transaction, identity_id, Some(from_organization)).await?;
-        let moved = sqlx::query(
-            "UPDATE memberships SET organization_id = $3
-              WHERE identity_id = $1 AND organization_id = $2",
+        let membership_id: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM memberships WHERE identity_id = $1 AND organization_id = $2",
         )
         .bind(identity_id)
+        .bind(from_organization)
+        .fetch_optional(&mut *transaction)
+        .await?;
+        let Some(membership_id) = membership_id else {
+            return Err(AdminError::SourceMissing);
+        };
+        let attached: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1 FROM membership_roles
+                 WHERE organization_id = $1 AND membership_id = $2
+             ) OR EXISTS (
+                SELECT 1 FROM group_members
+                 WHERE organization_id = $1 AND membership_id = $2
+             )",
+        )
+        .bind(from_organization)
+        .bind(membership_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if attached {
+            return Err(AdminError::MembershipAttached);
+        }
+        sqlx::query(
+            "UPDATE memberships SET organization_id = $3
+              WHERE id = $1 AND organization_id = $2",
+        )
+        .bind(membership_id)
         .bind(from_organization)
         .bind(to_organization)
         .execute(&mut *transaction)
         .await?;
-        if moved.rows_affected() == 0 {
-            return Err(AdminError::SourceMissing);
-        }
+        self.sessions
+            .revoke_all_in(&mut transaction, identity_id, "membership moved")
+            .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(actor),
+                Some(from_organization),
+                "admin.membership.move",
+                Some(&membership_id.to_string()),
+                request_id,
+                &serde_json::json!({
+                    "from_organization_id": from_organization,
+                    "to_organization_id": to_organization,
+                }),
+            )
+            .await?;
         transaction.commit().await?;
-        self.record(
-            actor,
-            identity_id,
-            "admin.membership.move",
-            &to_organization.to_string(),
-            request_id,
-        )
-        .await;
         Ok(())
     }
 
@@ -642,6 +675,39 @@ impl AdminService {
         rows.into_iter()
             .map(|row| Ok((row.try_get("id")?, row.try_get("name")?)))
             .collect()
+    }
+
+    async fn revoke_platform_admin(
+        transaction: &mut PgConnection,
+        identity_id: Uuid,
+    ) -> Result<(), AdminError> {
+        let is_admin: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM platform_admins WHERE identity_id = $1)",
+        )
+        .bind(identity_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if !is_admin {
+            return Ok(());
+        }
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('platform_admins', 0))")
+            .execute(&mut *transaction)
+            .await?;
+        let admins: i64 = sqlx::query_scalar("SELECT count(*) FROM platform_admins")
+            .fetch_one(&mut *transaction)
+            .await?;
+        if admins <= 1 {
+            return Err(AdminError::LastAdmin);
+        }
+        sqlx::query("DELETE FROM platform_admins WHERE identity_id = $1")
+            .bind(identity_id)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query("DELETE FROM platform_role_assignments WHERE identity_id = $1")
+            .bind(identity_id)
+            .execute(&mut *transaction)
+            .await?;
+        Ok(())
     }
 
     async fn ensure_owner_retained(
