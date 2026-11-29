@@ -2335,6 +2335,7 @@
         "description": "Consent screen data.",
         "required": [
           "client_name",
+          "organization_id",
           "organization_name",
           "scopes"
         ],
@@ -2342,6 +2343,11 @@
           "client_name": {
             "type": "string",
             "description": "Client display name."
+          },
+          "organization_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Organization the request will issue for."
           },
           "organization_name": {
             "type": "string",

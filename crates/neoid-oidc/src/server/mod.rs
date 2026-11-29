@@ -172,6 +172,27 @@ impl OidcService {
             .ok_or(ServerError::Token)
     }
 
+    /// Returns the organization the authorization flow will actually use.
+    ///
+    /// The caller uses it to enforce tenant policy with the same resolution as
+    /// `authorize`, including the single-membership fallback when the session
+    /// has no active organization.
+    pub async fn authorization_organization(
+        &self,
+        identity_id: Uuid,
+        session_organization: Option<Uuid>,
+        requested_slug: Option<&str>,
+    ) -> Result<Option<Uuid>, ServerError> {
+        match self
+            .resolve_organization(identity_id, session_organization, requested_slug)
+            .await
+        {
+            Ok(OrganizationResolution::One { id, .. }) => Ok(Some(id)),
+            Ok(OrganizationResolution::Many(_)) | Err(ServerError::AccessDenied) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     pub(super) async fn resolve_organization(
         &self,
         identity_id: Uuid,

@@ -191,9 +191,6 @@ pub(crate) async fn authorize(
     if let Err(error) = crate::tenant::ensure_enrollment(request.uri().path(), &session) {
         return error.into_response();
     }
-    if let Err(error) = crate::tenant::enforce_tenant_mfa(&state, &session, organization_id).await {
-        return error.into_response();
-    }
     let request_id = request
         .headers()
         .get(REQUEST_ID_HEADER)
@@ -203,7 +200,16 @@ pub(crate) async fn authorize(
         .require(session.identity_id, organization_id, permission, request_id)
         .await
     {
-        Ok(()) => next.run(request).await,
+        Ok(()) => {
+            // Membership and permission are checked first so the MFA gate does
+            // not become an oracle for tenant existence or policy.
+            if let Err(error) =
+                crate::tenant::enforce_tenant_mfa(&state, &session, organization_id).await
+            {
+                return error.into_response();
+            }
+            next.run(request).await
+        }
         Err(error) => authz_error(error).into_response(),
     }
 }
