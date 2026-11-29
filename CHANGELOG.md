@@ -8,6 +8,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Added
 
+- Revisión de cierre de seguridad M7 en `docs/audits/m7-security-review-2026-11.md`.
 - Rotación de claves de firma con solapamiento JWKS y rotación de la master key con generaciones por fila, lectura dual y recifrado de firma, TOTP y correo (`keys rotate`, `keys reencrypt`, `keys verify`).
 - Migración `0022_master_key_versions.sql` con `key_version` en `signing_keys`, `totp_factors` y `email_settings`, y restricciones de integridad de los pares ciphertext/nonce.
 - Migración `0023_crypto_format_versions.sql` con `crypto_version`, formato v2 con HKDF-SHA-256 y AAD ligado a fila, y sesiones de inscripción obligatoria de MFA.

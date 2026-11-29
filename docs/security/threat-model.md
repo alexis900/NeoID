@@ -132,4 +132,7 @@ PostgreSQL  ── red privada, sin exposición pública
 
 ## Revisión
 
+La revisión de cierre de M7 está en [m7-security-review-2026-11](../audits/m7-security-review-2026-11.md).
+
+
 El modelo se revisa en cada hito que cambie la superficie de ataque (M3, M6, M7) y antes de 1.0. Cualquier amenaza nueva debe añadirse con su control y test asociado.
