@@ -3,6 +3,11 @@ export type InvitationInfo = {
   email: string;
 };
 
+export type Changelog = {
+  version: string;
+  markdown: string;
+};
+
 export type Organization = {
   id: string;
   name: string;
@@ -163,6 +168,7 @@ export type OrganizationOption = {
 
 export interface ApiClient {
   getBranding(): Promise<Branding>;
+  getChangelog(): Promise<Changelog>;
   updateBranding(branding: Branding): Promise<Branding>;
   listAdminUsers(search: string): Promise<AdminUser[]>;
   listAdminOrganizations(): Promise<OrganizationOption[]>;

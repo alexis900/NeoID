@@ -104,6 +104,9 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
 
 /** Real API adapter. Session lives in an HttpOnly cookie. */
 export const httpClient: ApiClient = {
+  async getChangelog() {
+    return json<{ version: string; markdown: string }>('/v1/system/changelog');
+  },
   async getBranding() {
     const body = await json<{ product_name: string; logo_url: string | null }>('/v1/branding');
     return { productName: body.product_name, logoUrl: body.logo_url };

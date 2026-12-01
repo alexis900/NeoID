@@ -1,5 +1,7 @@
 //! Branding and instance settings.
 
+const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
+
 use axum::Json;
 use axum::extract::State;
 use neoid_settings::{Branding, SettingsError};
@@ -17,6 +19,49 @@ pub struct BrandingResponse {
     pub product_name: String,
     /// Optional logo.
     pub logo_url: Option<String>,
+}
+
+/// Changelog for the running version.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ChangelogResponse {
+    /// Running version.
+    pub version: &'static str,
+    /// Markdown for this version.
+    pub markdown: String,
+}
+
+/// Public changelog for the running version.
+#[utoipa::path(get, path = "/v1/system/changelog", tag = "settings", responses((status = 200, body = ChangelogResponse)))]
+pub async fn changelog() -> Json<ChangelogResponse> {
+    let version = env!("CARGO_PKG_VERSION");
+    Json(ChangelogResponse {
+        version,
+        markdown: current_section(version),
+    })
+}
+
+fn current_section(version: &str) -> String {
+    let header = format!("## [{version}]");
+    let mut section = Vec::new();
+    let mut in_section = false;
+    for line in CHANGELOG.lines() {
+        if line.starts_with(&header) {
+            in_section = true;
+            section.push(line);
+            continue;
+        }
+        if in_section {
+            if line.starts_with("## [") {
+                break;
+            }
+            section.push(line);
+        }
+    }
+    if section.is_empty() {
+        format!("## [{version}]\n\nNo changelog entry for this version.")
+    } else {
+        section.join("\n").trim().to_owned()
+    }
 }
 
 /// Admin update payload.

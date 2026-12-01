@@ -23,6 +23,9 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /** Deterministic in-memory adapter used until the API is wired. */
 export const mockClient: ApiClient = {
+  async getChangelog() {
+    return { version: '0.5.0', markdown: '### Fixed\n- Example release note.' };
+  },
   async getBranding() {
     return { productName: 'NeoID', logoUrl: null };
   },

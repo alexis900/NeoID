@@ -54,6 +54,7 @@ pub fn router(state: AppState) -> Router {
             post(crate::invitations::accept_invitation),
         )
         .route("/v1/branding", get(crate::settings::branding))
+        .route("/v1/system/changelog", get(crate::settings::changelog))
         .route("/v1/admin/audit", get(crate::audit::platform_list))
         .route("/v1/admin/audit/export", get(crate::audit::platform_export))
         .route(
