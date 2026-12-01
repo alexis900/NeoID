@@ -3,6 +3,7 @@ import {
   Button,
   Checkbox,
   PageHeader,
+  ReleaseNotes,
   SelectField,
   Stack,
   TextField,
@@ -10,7 +11,7 @@ import {
 } from '@neoui/react';
 import { LOCALES as UI_LOCALES, useI18n } from '../i18n.js';
 import { MfaSettings } from './MfaSettings.js';
-import type { ApiClient, MfaStatus } from '../api/types.js';
+import type { ApiClient, Changelog, MfaStatus } from '../api/types.js';
 
 export function AccountSettings({
   client,
@@ -48,11 +49,23 @@ export function AccountSettings({
   const [newPassword, setNewPassword] = useState('');
   const [changing, setChanging] = useState(false);
   const [mfa, setMfa] = useState<MfaStatus | null | undefined>(undefined);
+  const [changelog, setChangelog] = useState<Changelog | null>(null);
   const [verificationCode, setVerificationCode] = useState('');
 
   useEffect(() => {
     setLanguage(locale);
   }, [locale]);
+
+  useEffect(() => {
+    let active = true;
+    client
+      .getChangelog()
+      .then((value) => active && setChangelog(value))
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [client]);
 
   useEffect(() => {
     let active = true;
@@ -185,6 +198,10 @@ export function AccountSettings({
       </Stack>
 
       <MfaSettings client={client} status={mfa} onStatusChange={setMfa} />
+      <ReleaseNotes
+        title={`${t('Novedades de la versión')} ${changelog?.version ?? ''}`.trim()}
+        markdown={changelog?.markdown ?? t('No hay notas de versión disponibles.')}
+      />
     </Stack>
   );
 }

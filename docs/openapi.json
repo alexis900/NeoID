@@ -1949,6 +1949,26 @@
           "401": {}
         }
       }
+    },
+    "/v1/system/changelog": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Public changelog for the running version.",
+        "operationId": "changelog",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangelogResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2245,6 +2265,24 @@
           "new_password": {
             "type": "string",
             "description": "New password."
+          }
+        }
+      },
+      "ChangelogResponse": {
+        "type": "object",
+        "description": "Changelog for the running version.",
+        "required": [
+          "version",
+          "markdown"
+        ],
+        "properties": {
+          "markdown": {
+            "type": "string",
+            "description": "Markdown for this version."
+          },
+          "version": {
+            "type": "string",
+            "description": "Running version."
           }
         }
       },

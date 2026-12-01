@@ -364,4 +364,6 @@ export const es: Record<string, string> = {
   "Si los pierdes, puedes generar unos nuevos desde tu cuenta.": "Si los pierdes, puedes generar unos nuevos desde tu cuenta.",
   "Demasiados intentos. Espera unos minutos.": "Demasiados intentos. Espera unos minutos.",
   "Error del servidor. Inténtalo más tarde.": "Error del servidor. Inténtalo más tarde.",
+  "Novedades de la versión": "Novedades de la versión",
+  "No hay notas de versión disponibles.": "No hay notas de versión disponibles.",
 };
