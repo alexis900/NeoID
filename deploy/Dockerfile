@@ -7,6 +7,7 @@ FROM rust:1.90-slim AS builder
 WORKDIR /src
 
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY CHANGELOG.md ./
 COPY crates ./crates
 COPY migrations ./migrations
 COPY xtask ./xtask
