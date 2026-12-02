@@ -7,6 +7,7 @@ import {
   DescriptionList,
   Dialog,
   IconButton,
+  MoreIcon,
   PageHeader,
   SelectField,
   Stack,
@@ -16,7 +17,6 @@ import {
 } from '@neoui/react';
 import type { TableColumn } from '@neoui/react';
 import { LOCALES as UI_LOCALES, useI18n } from '../i18n.js';
-import { MoreIcon } from '../icons.js';
 import type { AdminUser, ApiClient, OrganizationOption } from '../api/types.js';
 
 export function AdminUsers({

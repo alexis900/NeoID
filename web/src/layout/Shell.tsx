@@ -5,19 +5,24 @@ import {
   Dialog,
   Header,
   IconButton,
+  LayersIcon,
   Menu,
   MenuItem,
+  MoonIcon,
   PageHeader,
   Sidebar,
   SidebarGroup,
   SidebarItem,
+  ShieldIcon,
   SkipLink,
   Stack,
+  SettingsIcon,
+  SunIcon,
   TextField,
+  UsersIcon,
   useToast,
 } from '@neoui/react';
 import { useI18n } from '../i18n.js';
-import { LayersIcon, MoonIcon, SettingsIcon, ShieldIcon, SunIcon, UsersIcon } from '../icons.js';
 import { MembersSection, InvitationsSection } from '../organizations/Members.js';
 import { GroupsSection } from '../organizations/Groups.js';
 import { RolesSection } from '../organizations/Roles.js';
