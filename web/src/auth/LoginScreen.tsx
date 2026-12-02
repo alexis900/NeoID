@@ -1,8 +1,15 @@
 import { useState } from 'react';
-import { Alert, Button, IconButton, Stack, TextField } from '@neoui/react';
+import {
+  Alert,
+  Button,
+  IconButton,
+  MoonIcon,
+  Stack,
+  SunIcon,
+  TextField,
+} from '@neoui/react';
 import { Brand } from '../Brand.js';
 import { useI18n } from '../i18n.js';
-import { MoonIcon, SunIcon } from '../icons.js';
 import { RecoveryCodesPanel } from '../RecoveryCodes.js';
 import type { ApiClient, Branding, MfaEnrollment } from '../api/types.js';
 

@@ -8,6 +8,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Added
 
+- Los iconos de la consola vienen de NeoUI 0.2.3; se elimina la copia local.
+
 - La consola muestra las novedades de la versión actual con el componente compartido `ReleaseNotes` de NeoUI 0.2.1 y `GET /v1/system/changelog`.
 
 - CI compila el bundle real (`VITE_API_MODE=http VITE_BASE=/app/`) y ejecuta un smoke test que sirve `/app/` y comprueba el asset JavaScript.
