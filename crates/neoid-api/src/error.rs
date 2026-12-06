@@ -27,6 +27,12 @@ pub enum ApiError {
     /// The request body or parameters are invalid.
     #[error("{0}")]
     Validation(String),
+    /// The request body exceeds the accepted size.
+    #[error("payload too large")]
+    PayloadTooLarge,
+    /// The request media type is not supported.
+    #[error("unsupported media type")]
+    UnsupportedMediaType,
     /// The request conflicts with current state.
     #[error("{0}")]
     Conflict(String),
@@ -45,6 +51,8 @@ impl ApiError {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden | Self::StepUpRequired => StatusCode::FORBIDDEN,
             Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::Conflict(_) => StatusCode::CONFLICT,
             Self::TooMany(_) => StatusCode::TOO_MANY_REQUESTS,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -59,6 +67,10 @@ impl ApiError {
             Self::Forbidden => ("urn:neoid:forbidden", "Forbidden"),
             Self::StepUpRequired => ("urn:neoid:step-up-required", "Step-up required"),
             Self::Validation(_) => ("urn:neoid:validation", "Invalid request"),
+            Self::PayloadTooLarge => ("urn:neoid:payload-too-large", "Payload too large"),
+            Self::UnsupportedMediaType => {
+                ("urn:neoid:unsupported-media-type", "Unsupported media type")
+            }
             Self::Conflict(_) => ("urn:neoid:conflict", "Conflict"),
             Self::TooMany(_) => ("urn:neoid:rate-limited", "Too many requests"),
             Self::Internal(_) => ("urn:neoid:internal", "Internal error"),
@@ -72,6 +84,10 @@ impl ApiError {
                 problem.with_detail("Verify a second factor again before repeating this operation.")
             }
             Self::NotFound | Self::Unauthorized | Self::Forbidden => problem,
+            Self::PayloadTooLarge => problem.with_detail("The uploaded file is too large."),
+            Self::UnsupportedMediaType => {
+                problem.with_detail("Only PNG, JPEG and WebP images are accepted.")
+            }
             Self::TooMany(_) => problem.with_detail("Try again later."),
             Self::Internal(_) => problem.with_detail("The request could not be completed."),
         }

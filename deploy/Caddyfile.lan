@@ -24,9 +24,21 @@
 		Referrer-Policy "no-referrer"
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
 		Cross-Origin-Opener-Policy "same-origin"
-		Cross-Origin-Resource-Policy "same-origin"
+		# La CORP se aplica por ruta: los avatares son cross-origin.
 		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 		-Server
+	}
+
+	# La CORP se aplica por ruta: los avatares son cross-origin.
+	@avatars path /avatars/*
+	@nonAvatars not path /avatars/*
+	header @avatars Cross-Origin-Resource-Policy "cross-origin"
+	header @nonAvatars Cross-Origin-Resource-Policy "same-origin"
+
+	# Imágenes de perfil: públicas y cacheables. La app pone las cabeceras de
+	# caché y CORS en el 200, así que un 404 no se cachea como inmutable.
+	handle /avatars/* {
+		reverse_proxy neoid:8080
 	}
 
 	handle /v1/* {

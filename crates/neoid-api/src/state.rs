@@ -41,6 +41,7 @@ pub struct AppState {
     applications: ApplicationService,
     oidc: Option<OidcService>,
     identities: IdentityService,
+    avatar_store: Option<neoid_identity::AvatarStore>,
     mailer: Arc<dyn Mailer>,
     email_settings: Option<EmailSettingsService>,
 }
@@ -87,6 +88,7 @@ impl AppState {
             applications,
             oidc: None,
             identities,
+            avatar_store: None,
             mailer,
             email_settings: None,
         }
@@ -208,6 +210,28 @@ impl AppState {
     #[must_use]
     pub fn identities(&self) -> &IdentityService {
         &self.identities
+    }
+
+    /// Attaches the avatar file store.
+    #[must_use]
+    pub fn with_avatar_store(mut self, store: neoid_identity::AvatarStore) -> Self {
+        self.avatar_store = Some(store);
+        self
+    }
+
+    /// Avatar file store, when configured.
+    #[must_use]
+    pub fn avatar_store(&self) -> Option<&neoid_identity::AvatarStore> {
+        self.avatar_store.as_ref()
+    }
+
+    /// Public URL for an avatar token.
+    #[must_use]
+    pub fn avatar_url(&self, token: &str) -> String {
+        match self.issuer_origin.as_deref() {
+            Some(origin) => format!("{}/avatars/{token}", origin.trim_end_matches('/')),
+            None => format!("/avatars/{token}"),
+        }
     }
 
     /// Appends and queries the audit trail.

@@ -184,6 +184,14 @@ async fn serve() -> Result<()> {
             config.email.clone(),
             config.issuer.to_string(),
         ));
+    let avatar_store =
+        neoid_identity::AvatarStore::new(&config.avatar.directory, config.avatar.max_bytes)
+            .with_context(|| {
+                format!(
+                    "cannot create the avatar directory at {}",
+                    config.avatar.directory.display()
+                )
+            })?;
     let state = AppState::with_mailer(pool, config.metrics.enabled, Arc::clone(&mailer))
         .with_email_service(email_settings, mailer)
         .with_cookie_secure(config.security.cookie_secure)
@@ -195,7 +203,8 @@ async fn serve() -> Result<()> {
         .await
         .context("cannot initialize the OIDC signing key")?
         .with_webauthn(&config.webauthn)
-        .context("cannot initialize WebAuthn")?;
+        .context("cannot initialize WebAuthn")?
+        .with_avatar_store(avatar_store);
 
     state
         .admin()

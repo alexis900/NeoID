@@ -595,6 +595,15 @@ async fn oidc_flow_supports_multiple_applications() {
         .expect("openidconnect validates the ID token");
     assert_eq!(openid_claims.subject().as_str(), identity_id.to_string());
 
+    // A profile image is exposed to clients as the standard `picture` claim.
+    let avatar_token = neoid_identity::AvatarStore::new_token().expect("avatar token");
+    sqlx::query("UPDATE identities SET avatar_token = $2 WHERE id = $1")
+        .bind(identity_id)
+        .bind(&avatar_token)
+        .execute(&pool)
+        .await
+        .expect("avatar");
+
     let userinfo = app
         .clone()
         .oneshot(
@@ -610,6 +619,10 @@ async fn oidc_flow_supports_multiple_applications() {
     assert_eq!(userinfo["sub"], identity_id.to_string());
     assert_eq!(userinfo["org"], organization.slug.as_str());
     assert_eq!(userinfo["roles"][0], "owner");
+    assert_eq!(
+        userinfo["picture"],
+        format!("https://id.example.test/avatars/{avatar_token}")
+    );
 
     // Rotating the signing keys keeps old tokens verifiable and publishes the
     // new keys; subsequent tokens use the new current key.

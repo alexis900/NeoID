@@ -1,0 +1,2 @@
+# Keeps /data/avatars in the image so a fresh named volume inherits the
+# non-root ownership. The server ignores files that are not avatar tokens.

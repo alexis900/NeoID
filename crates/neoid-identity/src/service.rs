@@ -274,6 +274,86 @@ impl IdentityService {
         Ok(())
     }
 
+    /// Current avatar token, if the identity has a profile image.
+    pub async fn avatar_token(&self, identity_id: Uuid) -> Result<Option<String>, IdentityError> {
+        let token: Option<Option<String>> =
+            sqlx::query_scalar("SELECT avatar_token FROM identities WHERE id = $1")
+                .bind(identity_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        token.ok_or(IdentityError::Profile("identity not found"))
+    }
+
+    /// Whether `token` is still the current avatar of some identity.
+    pub async fn avatar_token_exists(&self, token: &str) -> Result<bool, IdentityError> {
+        let exists: Option<i32> =
+            sqlx::query_scalar("SELECT 1 FROM identities WHERE avatar_token = $1")
+                .bind(token)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(exists.is_some())
+    }
+
+    /// Stores the metadata of a new avatar and returns the previous token.
+    pub async fn set_avatar(
+        &self,
+        identity_id: Uuid,
+        token: &str,
+        content_type: &str,
+        size_bytes: usize,
+    ) -> Result<Option<String>, IdentityError> {
+        let previous: Option<Option<String>> =
+            sqlx::query_scalar("SELECT avatar_token FROM identities WHERE id = $1")
+                .bind(identity_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        let previous = previous.ok_or(IdentityError::Profile("identity not found"))?;
+        let size_bytes =
+            i32::try_from(size_bytes).map_err(|_| IdentityError::Profile("avatar is too large"))?;
+        let updated = sqlx::query(
+            "UPDATE identities
+                SET avatar_token = $2,
+                    avatar_content_type = $3,
+                    avatar_size_bytes = $4,
+                    avatar_updated_at = now(),
+                    updated_at = now()
+              WHERE id = $1",
+        )
+        .bind(identity_id)
+        .bind(token)
+        .bind(content_type)
+        .bind(size_bytes)
+        .execute(&self.pool)
+        .await?;
+        if updated.rows_affected() == 0 {
+            return Err(IdentityError::Profile("identity not found"));
+        }
+        Ok(previous)
+    }
+
+    /// Removes the avatar metadata and returns the token that was current.
+    pub async fn clear_avatar(&self, identity_id: Uuid) -> Result<Option<String>, IdentityError> {
+        let previous: Option<Option<String>> =
+            sqlx::query_scalar("SELECT avatar_token FROM identities WHERE id = $1")
+                .bind(identity_id)
+                .fetch_optional(&self.pool)
+                .await?;
+        let previous = previous.ok_or(IdentityError::Profile("identity not found"))?;
+        sqlx::query(
+            "UPDATE identities
+                SET avatar_token = NULL,
+                    avatar_content_type = NULL,
+                    avatar_size_bytes = NULL,
+                    avatar_updated_at = NULL,
+                    updated_at = now()
+              WHERE id = $1",
+        )
+        .bind(identity_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(previous)
+    }
+
     /// Consumes a verification token and activates the identity.
     pub async fn verify_email(&self, token: &str) -> Result<Uuid, IdentityError> {
         let token_hash = token::hash(token);

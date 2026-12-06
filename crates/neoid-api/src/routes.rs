@@ -36,6 +36,7 @@ pub fn router(state: AppState) -> Router {
             get(crate::oidc::discovery),
         )
         .route("/.well-known/jwks.json", get(crate::oidc::jwks))
+        .route("/avatars/{token}", get(crate::avatar::image))
         .route("/oauth2/authorize", get(crate::oidc::authorize))
         .route("/oauth2/token", post(crate::oidc::token))
         .route("/oauth2/userinfo", get(crate::oidc::userinfo))
@@ -327,6 +328,10 @@ fn auth_routes() -> Router<AppState> {
         .route(
             "/v1/auth/preferences",
             axum::routing::put(crate::auth::update_preferences),
+        )
+        .route(
+            "/v1/auth/avatar",
+            axum::routing::put(crate::avatar::upload).delete(crate::avatar::remove),
         )
         .route(
             "/v1/auth/password-reset/request",

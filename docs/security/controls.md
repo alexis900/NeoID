@@ -180,10 +180,27 @@ Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 X-Content-Type-Options: nosniff
 Referrer-Policy: no-referrer
 Permissions-Policy: camera=(), microphone=(), geolocation=()
-Cache-Control: no-store  (login, token, userinfo, consentimiento)
+Cache-Control: no-store  (login, token, userinfo, consentimiento; `/avatars/*` es público y cacheable)
 ```
 
 Sin `unsafe-inline` ni `unsafe-eval`. Si se necesita un nonce, se genera por respuesta.
+
+## Imágenes de perfil
+
+- Solo se aceptan PNG, JPEG o WebP verificados por sus magic bytes; SVG y HTML
+  se rechazan porque serían documentos activos.
+- Máximo 2 MiB (`NEOID_AVATAR_MAX_BYTES`) y límite global de cuerpo de 2 MiB.
+- Los bytes viven en `NEOID_AVATAR_DIRECTORY`, fuera de PostgreSQL, con un
+  nombre aleatorio de 128 bits que se regenera en cada subida.
+- `GET /avatars/{token}` es público y cacheable (`public, max-age=31536000,
+  immutable`) con `X-Content-Type-Options: nosniff` y
+  `Cross-Origin-Resource-Policy: cross-origin` para que cualquier aplicación
+  pueda incrustarlo. El token se comprueba contra la base de datos: al sustituir
+  o borrar la imagen, la URL anterior devuelve 404 aunque quede un fichero
+  huérfano.
+- La subida y el borrado exigen sesión y pasan por la puerta de MFA de
+  plataforma; se auditan como `identity.avatar.updated` y
+  `identity.avatar.removed`.
 
 ## Claves de firma
 

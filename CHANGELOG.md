@@ -16,6 +16,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Endpoints `POST /v1/auth/webauthn/register/start|finish`, `POST /v1/auth/webauthn/authenticate/start|finish`, `GET /v1/auth/webauthn/passkeys` y `PUT|DELETE /v1/auth/webauthn/passkeys/{id}`.
 - Auditoría `auth.webauthn.enrolled|updated|removed|verified|failed`; el reset administrativo y el break-glass eliminan también las passkeys.
 - Consola: opción «Usar passkey» en el segundo factor, inscripción de passkey cuando la organización exige factor y sección **Passkeys** en Mi cuenta, con i18n es/en.
+- Imagen de perfil por identidad: `PUT|DELETE /v1/auth/avatar` (cuerpo binario, PNG/JPEG/WebP hasta 2 MiB) y `GET /avatars/{token}` público, cacheable e incrustable desde otras aplicaciones. La sesión expone `avatar_url` y UserInfo/`id_token` emiten el claim estándar `picture`.
+- Migración `0031_identity_avatar.sql` con `avatar_token`, `avatar_content_type`, `avatar_size_bytes` y `avatar_updated_at`; el token rota en cada subida y el fichero anterior se borra.
+- Configuración `NEOID_AVATAR_DIRECTORY` y `NEOID_AVATAR_MAX_BYTES`; volumen `avatar-data` en Compose y cabeceras CORS/CORP para `/avatars/*`.
+- Consola: sección **Imagen de perfil** en Mi cuenta para subir, cambiar y quitar la imagen.
 - Los iconos de la consola vienen de NeoUI 0.2.3; se elimina la copia local.
 
 - La consola muestra las novedades de la versión actual con el componente compartido `ReleaseNotes` de NeoUI 0.2.1 y `GET /v1/system/changelog`.

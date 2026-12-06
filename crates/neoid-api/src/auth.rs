@@ -147,6 +147,8 @@ pub struct SessionResponse {
     pub locale: String,
     /// Preferred IANA time zone.
     pub timezone: String,
+    /// Public URL of the profile image, when one is set.
+    pub avatar_url: Option<String>,
     /// Whether security notices are sent by email.
     pub notify_security_email: bool,
     /// Whether a TOTP second factor is active.
@@ -305,6 +307,13 @@ pub async fn current(
         .timezone(session.identity_id)
         .await
         .unwrap_or_else(|_| "UTC".to_owned());
+    let avatar_url = state
+        .identities()
+        .avatar_token(session.identity_id)
+        .await
+        .ok()
+        .flatten()
+        .map(|token| state.avatar_url(&token));
     let notify_security_email = state
         .identities()
         .security_notifications(session.identity_id)
@@ -328,6 +337,7 @@ pub async fn current(
         theme,
         locale,
         timezone,
+        avatar_url,
         notify_security_email,
         mfa_enabled,
         passkey_enabled,
