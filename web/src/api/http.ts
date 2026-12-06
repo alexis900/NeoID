@@ -5,6 +5,9 @@ import type {
   LoginResult,
   MfaEnrollment,
   MfaStatus,
+  Passkey,
+  PasskeyLoginStart,
+  PasskeyRegistrationStart,
   Branding,
   EmailSettings,
   Invitation,
@@ -312,6 +315,7 @@ export const httpClient: ApiClient = {
       timezone: string;
       notify_security_email: boolean;
       mfa_enabled: boolean;
+      passkey_enabled: boolean;
       amr: string[];
       aal: number;
       step_up_fresh: boolean;
@@ -327,6 +331,7 @@ export const httpClient: ApiClient = {
       timezone: body.timezone,
       notifySecurityEmail: body.notify_security_email,
       mfaEnabled: body.mfa_enabled,
+      passkeyEnabled: body.passkey_enabled,
       amr: body.amr,
       aal: body.aal,
       stepUpFresh: body.step_up_fresh,
@@ -369,6 +374,102 @@ export const httpClient: ApiClient = {
       body: JSON.stringify({ challenge, code }),
     });
     if (!response.ok) throw new Error('Código de verificación incorrecto');
+  },
+  async startPasskeyLogin(challenge) {
+    const body = await json<{
+      challenge_id: string;
+      public_key: PasskeyLoginStart['publicKey'];
+    }>('/v1/auth/webauthn/authenticate/start', {
+      method: 'POST',
+      body: JSON.stringify({ challenge }),
+    });
+    return {
+      challengeId: body.challenge_id,
+      publicKey: body.public_key,
+    } satisfies PasskeyLoginStart;
+  },
+  async finishPasskeyLogin(challengeId, credential) {
+    const response = await request('/v1/auth/webauthn/authenticate/finish', {
+      method: 'POST',
+      body: JSON.stringify({ challenge_id: challengeId, credential }),
+    });
+    if (!response.ok) throw new Error('No se pudo verificar con passkey');
+  },
+  async startPasskeyRegistration(password) {
+    const body = await json<{
+      challenge_id: string;
+      public_key: PasskeyRegistrationStart['publicKey'];
+    }>('/v1/auth/webauthn/register/start', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+    return {
+      challengeId: body.challenge_id,
+      publicKey: body.public_key,
+    } satisfies PasskeyRegistrationStart;
+  },
+  async finishPasskeyRegistration(challengeId, name, credential) {
+    return mapPasskey(
+      await json<Record<string, unknown>>('/v1/auth/webauthn/register/finish', {
+        method: 'POST',
+        body: JSON.stringify({ challenge_id: challengeId, name, credential }),
+      }),
+    );
+  },
+  async startPasskeyStepUp() {
+    const body = await json<{
+      challenge_id: string;
+      public_key: PasskeyLoginStart['publicKey'];
+    }>('/v1/auth/webauthn/step-up/start', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    return {
+      challengeId: body.challenge_id,
+      publicKey: body.public_key,
+    } satisfies PasskeyLoginStart;
+  },
+  async finishPasskeyStepUp(challengeId, credential) {
+    const response = await request('/v1/auth/webauthn/step-up/finish', {
+      method: 'POST',
+      body: JSON.stringify({ challenge_id: challengeId, credential }),
+    });
+    if (!response.ok) {
+      if ((await problemType(response)) === 'urn:neoid:step-up-required') {
+        throw new StepUpRequiredError();
+      }
+      throw new Error('No se pudo elevar la sesión con passkey');
+    }
+  },
+  async listPasskeys() {
+    const body = await json<Array<Record<string, unknown>>>('/v1/auth/webauthn/passkeys');
+    return body.map(mapPasskey);
+  },
+  async renamePasskey(id, name, password) {
+    return mapPasskey(
+      await json<Record<string, unknown>>(
+        `/v1/auth/webauthn/passkeys/${encodeURIComponent(id)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ name, password }),
+        },
+      ),
+    );
+  },
+  async deletePasskey(id, password) {
+    const response = await request(
+      `/v1/auth/webauthn/passkeys/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        body: JSON.stringify({ password }),
+      },
+    );
+    if (!response.ok) {
+      if ((await problemType(response)) === 'urn:neoid:step-up-required') {
+        throw new StepUpRequiredError();
+      }
+      throw new Error('No se pudo eliminar la passkey');
+    }
   },
   async mfaStatus() {
     const body = await json<{
@@ -734,6 +835,15 @@ export const httpClient: ApiClient = {
     );
   },
 };
+
+function mapPasskey(body: Record<string, unknown>): Passkey {
+  return {
+    id: String(body.id),
+    name: String(body.name),
+    createdAt: String(body.created_at),
+    lastUsedAt: body.last_used_at ? String(body.last_used_at) : null,
+  };
+}
 
 function mapApplication(body: Record<string, unknown>): Application {
   return {

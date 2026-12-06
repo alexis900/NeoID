@@ -149,8 +149,10 @@ pub struct SessionResponse {
     pub timezone: String,
     /// Whether security notices are sent by email.
     pub notify_security_email: bool,
-    /// Whether a second factor is active.
+    /// Whether a TOTP second factor is active.
     pub mfa_enabled: bool,
+    /// Whether at least one passkey is registered and WebAuthn is enabled.
+    pub passkey_enabled: bool,
     /// Authentication methods used by this session.
     pub amr: Vec<String>,
     /// Authentication assurance level.
@@ -188,8 +190,11 @@ pub struct LoginResponse {
     /// Whether the session only allows enrolling the required second factor.
     #[serde(default)]
     pub mfa_enrollment_required: bool,
-    /// Single-use challenge for `/v1/auth/mfa/verify`.
+    /// Single-use challenge for `/v1/auth/mfa/verify` or the passkey endpoints.
     pub challenge: Option<String>,
+    /// Available second factors: `totp` and/or `webauthn`.
+    #[serde(default)]
+    pub methods: Vec<String>,
 }
 
 pub(crate) fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[String]) -> String {
@@ -232,12 +237,15 @@ pub async fn login(
                 .insert(header::SET_COOKIE, session_cookie(&state, token.expose()));
             Ok(response)
         }
-        Login::MfaRequired { challenge, .. } => Ok((
+        Login::MfaRequired {
+            challenge, methods, ..
+        } => Ok((
             StatusCode::OK,
             Json(LoginResponse {
                 mfa_required: true,
                 mfa_enrollment_required: false,
                 challenge: Some(challenge),
+                methods,
             }),
         )
             .into_response()),
@@ -248,6 +256,7 @@ pub async fn login(
                     mfa_required: false,
                     mfa_enrollment_required: true,
                     challenge: None,
+                    methods: Vec::new(),
                 }),
             )
                 .into_response();
@@ -306,6 +315,12 @@ pub async fn current(
         .mfa_status(session.identity_id)
         .await
         .is_ok_and(|status| status.enabled);
+    let passkey_enabled = state.auth().webauthn_enabled()
+        && state
+            .auth()
+            .list_passkeys(session.identity_id)
+            .await
+            .is_ok_and(|passkeys| !passkeys.is_empty());
     Ok(Json(SessionResponse {
         identity_id: session.identity_id,
         organization_id: session.organization_id,
@@ -315,6 +330,7 @@ pub async fn current(
         timezone,
         notify_security_email,
         mfa_enabled,
+        passkey_enabled,
         amr: session.amr,
         aal: session.aal,
         step_up_fresh: session.step_up_fresh,
@@ -622,8 +638,18 @@ pub async fn revoke_all(
 
 pub(crate) fn auth_error(error: AuthnError) -> ApiError {
     match error {
-        AuthnError::InvalidCredentials | AuthnError::Inactive => ApiError::Unauthorized,
-        AuthnError::Locked(retry_after) | AuthnError::Mfa(MfaError::Locked(retry_after)) => {
+        AuthnError::InvalidCredentials
+        | AuthnError::Inactive
+        | AuthnError::Webauthn(
+            neoid_authn::WebauthnError::NotEnabled
+            | neoid_authn::WebauthnError::InvalidChallenge
+            | neoid_authn::WebauthnError::InvalidCredential
+            | neoid_authn::WebauthnError::UserVerificationRequired
+            | neoid_authn::WebauthnError::CorruptCredential,
+        ) => ApiError::Unauthorized,
+        AuthnError::Locked(retry_after)
+        | AuthnError::Mfa(MfaError::Locked(retry_after))
+        | AuthnError::Webauthn(neoid_authn::WebauthnError::Locked(retry_after)) => {
             ApiError::TooMany(retry_after.as_secs())
         }
         AuthnError::WeakPassword(reason) => ApiError::Validation(reason.to_owned()),
@@ -637,6 +663,12 @@ pub(crate) fn auth_error(error: AuthnError) -> ApiError {
         }
         AuthnError::MfaNotConfigured => {
             ApiError::Internal(anyhow::anyhow!("second factor is not configured"))
+        }
+        AuthnError::Webauthn(neoid_authn::WebauthnError::DuplicateCredential) => {
+            ApiError::Conflict("passkey is already registered".to_owned())
+        }
+        AuthnError::Webauthn(neoid_authn::WebauthnError::Disabled) => {
+            ApiError::Conflict("webauthn is not configured".to_owned())
         }
         AuthnError::Conflict => {
             ApiError::Conflict("the operation conflicts with the current state".to_owned())

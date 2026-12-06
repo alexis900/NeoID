@@ -14,6 +14,7 @@ let App;
 let LoginScreen;
 let MembersSection;
 let MfaSettings;
+let PasskeySettings;
 let MfaVerificationScreen;
 let shouldContinueAfterAuth;
 let safeContinue;
@@ -37,6 +38,7 @@ before(async () => {
   ({ LoginScreen } = await server.ssrLoadModule('./src/auth/LoginScreen.tsx'));
   ({ MembersSection } = await server.ssrLoadModule('./src/organizations/Members.tsx'));
   ({ MfaSettings } = await server.ssrLoadModule('./src/account/MfaSettings.tsx'));
+  ({ PasskeySettings } = await server.ssrLoadModule('./src/account/PasskeySettings.tsx'));
   ({ MfaVerificationScreen } = await server.ssrLoadModule('./src/auth/MfaVerificationScreen.tsx'));
   ({ shouldContinueAfterAuth, safeContinue } = await server.ssrLoadModule('./src/auth/Gate.tsx'));
   ({ GroupsSection } = await server.ssrLoadModule('./src/organizations/Groups.tsx'));
@@ -158,6 +160,21 @@ describe('mfa settings', () => {
   });
 });
 
+describe('passkey settings', () => {
+  it('renders the passkey section and its loading state', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(
+        ToastProvider,
+        { regionLabel: 'Notificaciones', closeLabel: 'Cerrar' },
+        React.createElement(PasskeySettings, { client: mockClient }),
+      ),
+    );
+    assert.match(html, /Passkeys/);
+    assert.match(html, /Cargando passkeys/);
+    assert.match(html, /Añade una passkey/);
+  });
+});
+
 describe('OIDC continue redirect', () => {
   it('waits until enrollment and verification are complete', () => {
     const base = { mfaEnrollmentRequired: false, mfaVerificationRequired: false };
@@ -174,6 +191,8 @@ describe('tenant MFA verification', () => {
       React.createElement(MfaVerificationScreen, {
         client: mockClient,
         branding: { productName: 'NeoID', logoUrl: null },
+        mfaEnabled: true,
+        passkeyEnabled: false,
         onVerified() {},
         onLogout() {},
       }),

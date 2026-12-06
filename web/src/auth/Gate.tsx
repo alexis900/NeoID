@@ -227,6 +227,8 @@ export function Gate({
       <MfaVerificationScreen
         client={client}
         branding={branding}
+        mfaEnabled={session.mfaEnabled}
+        passkeyEnabled={session.passkeyEnabled}
         onVerified={refreshSession}
         onLogout={async () => {
           await client.logout();
@@ -262,6 +264,7 @@ export function Gate({
       timezone={session.timezone}
       notifySecurityEmail={session.notifySecurityEmail}
       mfaEnabled={session.mfaEnabled}
+      passkeyEnabled={session.passkeyEnabled}
       stepUpFresh={session.stepUpFresh}
       onSessionChange={refreshSession}
     />

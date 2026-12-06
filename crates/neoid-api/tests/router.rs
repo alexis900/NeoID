@@ -234,6 +234,9 @@ async fn session_endpoints_reject_requests_without_a_cookie() {
         Request::get("/v1/auth/mfa")
             .body(Body::empty())
             .expect("request"),
+        Request::get("/v1/auth/webauthn/passkeys")
+            .body(Body::empty())
+            .expect("request"),
         Request::put("/v1/auth/password")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(r#"{"current_password":"x","new_password":"y"}"#))

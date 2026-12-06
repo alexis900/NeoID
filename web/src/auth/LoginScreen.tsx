@@ -11,6 +11,12 @@ import {
 import { Brand } from '../Brand.js';
 import { useI18n } from '../i18n.js';
 import { RecoveryCodesPanel } from '../RecoveryCodes.js';
+import {
+  createPasskey,
+  getPasskey,
+  passkeyErrorKey,
+  webauthnAvailable,
+} from './webauthn.js';
 import type { ApiClient, Branding, MfaEnrollment } from '../api/types.js';
 
 export function LoginScreen({
@@ -36,7 +42,10 @@ export function LoginScreen({
   const [password, setPassword] = useState('');
   const [token, setToken] = useState(initialResetToken ?? '');
   const [challenge, setChallenge] = useState<string | null>(null);
+  const [methods, setMethods] = useState<string[]>([]);
+  const [useTotp, setUseTotp] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
+  const [passkeyName, setPasskeyName] = useState('');
   const [enrollmentRequired, setEnrollmentRequired] = useState(
     initialEnrollmentRequired,
   );
@@ -78,9 +87,17 @@ export function LoginScreen({
               t('Tu organización exige un segundo factor. Configúralo para continuar.'),
             );
           } else if (result.mfaRequired && result.challenge) {
+            const available = result.methods ?? ['totp'];
+            const canPasskey = available.includes('webauthn') && webauthnAvailable();
             setChallenge(result.challenge);
+            setMethods(available);
+            setUseTotp(!canPasskey);
             setPassword('');
-            setNotice(t('Introduce el código de tu aplicación autenticadora.'));
+            setNotice(
+              available.includes('webauthn')
+                ? t('Usa tu passkey para completar la verificación.')
+                : t('Introduce el código de tu aplicación autenticadora.'),
+            );
           } else {
             onAuthenticated();
           }
@@ -127,6 +144,51 @@ export function LoginScreen({
     }
   }
 
+  async function usePasskey() {
+    if (!challenge) return;
+    setPending(true);
+    setError(null);
+    try {
+      const start = await client.startPasskeyLogin(challenge);
+      const credential = await getPasskey(start.publicKey);
+      await client.finishPasskeyLogin(start.challengeId, credential);
+      onAuthenticated();
+    } catch (cause) {
+      console.error('passkey login failed', cause);
+      setError(t(passkeyErrorKey(cause, 'login')));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function registerPasskeyForEnrollment() {
+    if (passkeyName.trim() === '') {
+      setError(t('Escribe un nombre para la passkey.'));
+      return;
+    }
+    if (password === '') {
+      setError(t('Escribe tu contraseña actual.'));
+      return;
+    }
+    setPending(true);
+    setError(null);
+    try {
+      const start = await client.startPasskeyRegistration(password);
+      const credential = await createPasskey(start.publicKey);
+      await client.finishPasskeyRegistration(
+        start.challengeId,
+        passkeyName.trim(),
+        credential,
+      );
+      onAuthenticated();
+    } catch (cause) {
+      console.error('passkey registration failed', cause);
+      setError(t(passkeyErrorKey(cause, 'register')));
+    } finally {
+      setPending(false);
+    }
+  }
+
   async function resendVerification() {
     setError(null);
     setNotice(null);
@@ -144,6 +206,11 @@ export function LoginScreen({
       setPending(false);
     }
   }
+
+  const canPasskey =
+    challenge !== null && methods.includes('webauthn') && webauthnAvailable();
+  const canTotp = challenge !== null && methods.includes('totp');
+  const showTotpForm = canTotp && (useTotp || !canPasskey);
 
   const dark =
     typeof document !== 'undefined' &&
@@ -236,18 +303,49 @@ export function LoginScreen({
                 value={password}
                 onChange={(event) => setPassword(event.currentTarget.value)}
               />
+              {webauthnAvailable() ? (
+                <>
+                  <TextField
+                    label={t('Nombre de la passkey')}
+                    hint={t('Por ejemplo, «Móvil» o «Portátil».')}
+                    value={passkeyName}
+                    onChange={(event) => setPasskeyName(event.currentTarget.value)}
+                  />
+                  <Button
+                    variant="secondary"
+                    loading={pending}
+                    loadingLabel={t('Preparando')}
+                    onClick={registerPasskeyForEnrollment}
+                  >
+                    {t('Configurar passkey')}
+                  </Button>
+                </>
+              ) : (
+                <Alert tone="info" title={t('Passkeys no disponibles')}>
+                  {t('Tu navegador no admite passkeys.')}
+                </Alert>
+              )}
             </>
           )
         ) : challenge ? (
-          <TextField
-            label={t('Código de verificación')}
-            hint={t('Código de 6 dígitos o uno de tus códigos de recuperación.')}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            required
-            value={mfaCode}
-            onChange={(event) => setMfaCode(event.currentTarget.value)}
-          />
+          <>
+            {showTotpForm ? (
+              <TextField
+                label={t('Código de verificación')}
+                hint={t('Código de 6 dígitos o uno de tus códigos de recuperación.')}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                required
+                value={mfaCode}
+                onChange={(event) => setMfaCode(event.currentTarget.value)}
+              />
+            ) : null}
+            {methods.includes('webauthn') && !webauthnAvailable() ? (
+              <Alert tone="info" title={t('Passkeys no disponibles')}>
+                {t('Tu navegador no admite passkeys.')}
+              </Alert>
+            ) : null}
+          </>
         ) : (
           <>
             <TextField
@@ -277,23 +375,44 @@ export function LoginScreen({
         <Button
           loading={pending}
           loadingLabel={t('Enviando')}
-          onClick={enrollmentRequired && !enrollment ? startEnrollment : submit}
+          onClick={
+            enrollmentRequired && !enrollment
+              ? startEnrollment
+              : challenge
+                ? showTotpForm
+                  ? submit
+                  : usePasskey
+                : submit
+          }
         >
           {enrollmentRequired
             ? enrollment
               ? t('Verificar')
               : t('Configurar segundo factor')
             : challenge
-              ? t('Verificar')
+              ? showTotpForm
+                ? t('Verificar')
+                : t('Usar passkey')
               : mode === 'login'
                 ? t('Entrar')
                 : t('Continuar')}
         </Button>
+        {challenge && canPasskey && canTotp ? (
+          <Button
+            variant="secondary"
+            loading={pending}
+            onClick={() => setUseTotp(!showTotpForm)}
+          >
+            {showTotpForm ? t('Usar passkey') : t('Usar código de verificación')}
+          </Button>
+        ) : null}
         {challenge ? (
           <Button
             variant="tertiary"
             onClick={() => {
               setChallenge(null);
+              setMethods([]);
+              setUseTotp(false);
               setMfaCode('');
               setNotice(null);
               setError(null);

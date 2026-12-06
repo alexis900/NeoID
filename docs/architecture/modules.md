@@ -36,7 +36,7 @@ Una flecha significa «puede depender de». Las dependencias no declaradas está
 
 - Identidad global, emails y verificación.
 - Credenciales de contraseña y factores MFA como datos.
-- **Posee:** `identities`, `identity_emails`, `password_credentials`, `totp_factors`, `recovery_codes`, `email_tokens`.
+- **Posee:** `identities`, `identity_emails`, `password_credentials`, `totp_factors`, `recovery_codes`, `webauthn_credentials`, `email_tokens`.
 - **No decide** sesiones ni autorización.
 
 ### `organizations`
@@ -55,8 +55,8 @@ Una flecha significa «puede depender de». Las dependencias no declaradas está
 
 - Login, verificación de contraseña, sesiones, revocación, recuperación.
 - Throttle y anti-enumeración.
-- TOTP, recovery codes y step-up.
-- **Posee:** `sessions`, `auth_throttles`.
+- TOTP, recovery codes, passkeys WebAuthn y step-up.
+- **Posee:** `sessions`, `auth_throttles`, `webauthn_challenges`.
 - Emite `amr`/`aal`; no emite tokens OAuth.
 
 ### `authz`

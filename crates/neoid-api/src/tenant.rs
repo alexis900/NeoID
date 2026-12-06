@@ -199,6 +199,7 @@ fn enrollment_path(path: &str) -> bool {
             | "/v1/auth/mfa/enroll"
             | "/v1/auth/mfa/enroll/confirm"
     ) || path == "/v1/auth/sessions"
+        || path.starts_with("/v1/auth/webauthn/")
         || path.starts_with("/v1/auth/sessions/")
 }
 

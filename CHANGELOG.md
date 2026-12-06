@@ -8,6 +8,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Added
 
+- Passkeys WebAuthn como segundo factor del login con `webauthn-rs 0.6.2`: registro, listado, renombrado y borrado desde la cuenta; `LoginResponse.methods` indica `totp` y `webauthn`; la sesión resultante es `pwd + webauthn` con `aal=2`. La passkey es la opción principal del login y el OTP queda como alternativa. Ver ADR-0019.
+- Step-up con passkey para operaciones sensibles (`/v1/auth/webauthn/step-up/start|finish`); `require_step_up` exige elevación si la identidad tiene TOTP o passkey. Migración `0030_webauthn_step_up.sql`.
+- La sesión expone `passkey_enabled` para que la consola ofrezca step-up con passkey sin depender de TOTP.
+- Migración `0029_webauthn.sql` con `webauthn_credentials` y `webauthn_challenges` (estado de ceremonia en servidor, 5 min, consumo único, 5 intentos) y purga en `cleanup`.
+- Configuración `NEOID_WEBAUTHN_RP_ID`, `NEOID_WEBAUTHN_RP_ORIGIN` y `NEOID_WEBAUTHN_RP_NAME`; sin RP ID y origen, WebAuthn queda deshabilitado y se rechazan IP como RP ID.
+- Endpoints `POST /v1/auth/webauthn/register/start|finish`, `POST /v1/auth/webauthn/authenticate/start|finish`, `GET /v1/auth/webauthn/passkeys` y `PUT|DELETE /v1/auth/webauthn/passkeys/{id}`.
+- Auditoría `auth.webauthn.enrolled|updated|removed|verified|failed`; el reset administrativo y el break-glass eliminan también las passkeys.
+- Consola: opción «Usar passkey» en el segundo factor, inscripción de passkey cuando la organización exige factor y sección **Passkeys** en Mi cuenta, con i18n es/en.
 - Los iconos de la consola vienen de NeoUI 0.2.3; se elimina la copia local.
 
 - La consola muestra las novedades de la versión actual con el componente compartido `ReleaseNotes` de NeoUI 0.2.1 y `GET /v1/system/changelog`.
@@ -31,6 +39,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Changed
 
+- Un passkey registrado cuenta como segundo factor para `mfa_required`, la política de administradores y el gate de sesión; mientras WebAuthn no esté configurado, las credenciales almacenadas no satisfacen la política.
+- El reset administrativo y `admin reset-mfa` eliminan también las passkeys y sus challenges, y reportan `passkeys_removed` en la auditoría.
 - Política de MFA para usuarios no administradores: opcional salvo `mfa_required` de la organización; la desactivación sigue exigiendo contraseña y step-up y revoca todas las sesiones.
 - `keys reencrypt` recifra los tres almacenes cifrados y es idempotente y reanudable; `keys verify` es la puerta para retirar la clave anterior.
 - `NEOID_MASTER_KEY_NEW[_FILE]` se elimina: la rotación usa `NEOID_MASTER_KEY`, `NEOID_MASTER_KEY_VERSION` y `NEOID_MASTER_KEY_PREVIOUS` en la misma configuración que el servidor.

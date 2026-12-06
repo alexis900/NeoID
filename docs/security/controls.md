@@ -79,6 +79,23 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | Reset administrativo | Factor, recovery codes, challenges, sesiones y evento de auditoría en una sola transacción |
 | Fallo criptográfico | Se intentan los recovery codes y no consume intentos de throttle |
 
+## Passkeys (WebAuthn)
+
+| Control | Valor |
+|---|---|
+| Librería | `webauthn-rs 0.6.2` (MPL-2.0), solo `danger-allow-state-serialisation` |
+| RP ID / origen | Configurables con `NEOID_WEBAUTHN_RP_ID` y `NEOID_WEBAUTHN_RP_ORIGIN`; sin ambos, WebAuthn queda deshabilitado |
+| IP como RP ID | Rechazada: el origen debe usar un dominio DNS; en producción exige HTTPS |
+| User verification | `required` en registro y autenticación; se comprueba `user_verified()` en el resultado |
+| Challenge | Estado serializado en `webauthn_challenges`, solo en servidor; 5 min, un solo uso y máximo 5 intentos |
+| Segundo factor | La autenticación consume el mismo `mfa_challenges` que TOTP; sesión con `amr = pwd + webauthn` y `aal = 2` |
+| Login | La passkey es la opción principal cuando existe; el OTP queda como alternativa |
+| Step-up | `webauthn_challenges.kind = step_up`, 5 min, un solo uso, 5 intentos y throttle compartido con TOTP; eleva y rota el token |
+| Alta y gestión | Requieren contraseña actual; si existe TOTP, también step-up fresco |
+| Reset administrativo / break-glass | Eliminan también las passkeys y sus challenges |
+| Auditoría | `auth.webauthn.enrolled`, `auth.webauthn.updated`, `auth.webauthn.removed`, `auth.webauthn.verified`, `auth.webauthn.failed` |
+| Passwordless | Fuera del MVP; no se activan credenciales residentes ni login descubrible |
+
 ## Recuperación
 - Token de 256 bits, hash en BD, un solo uso, 30 min.
 - Enlaces con el token en el fragmento (`#`), nunca en query string.

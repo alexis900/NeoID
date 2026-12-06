@@ -68,7 +68,48 @@ Variables de entorno del despliegue:
 | `NEOID_ADMIN_IDENTITIES` | vacío | Semilla inicial de administradores de plataforma, separados por comas; solo se aplica en el primer bootstrap (marcador `platform_admin_bootstrap`) |
 | `NEOID_MASTER_KEY_VERSION` | `1` | Generación de la master key usada para nuevas escrituras |
 | `NEOID_MASTER_KEY_PREVIOUS` | vacío | Clave anterior durante una rotación; admite `_FILE` |
+| `NEOID_WEBAUTHN_RP_ID` | vacío | RP ID de WebAuthn; debe ser el dominio de la consola |
+| `NEOID_WEBAUTHN_RP_ORIGIN` | vacío | Origen de la consola, por ejemplo `https://10-0-1-10.sslip.io` |
+| `NEOID_WEBAUTHN_RP_NAME` | `NeoID` | Nombre mostrado por el autenticador |
 | `RUST_LOG` | `info,tower_http=warn` | Filtro de logs |
+
+## Passkeys y WebAuthn
+
+WebAuthn no acepta una IP como RP ID. Mientras la consola se publique en
+`https://10.0.1.10`, deja `NEOID_WEBAUTHN_RP_ID` y `NEOID_WEBAUTHN_RP_ORIGIN`
+vacíos: la función queda deshabilitada y el resto del producto no cambia.
+
+Para habilitarla:
+
+1. Publica la consola en `https://10-0-1-10.sslip.io` con un certificado válido
+   (el DNS resuelve a `10.0.1.10`).
+2. Configura:
+   ```bash
+   NEOID_WEBAUTHN_RP_ID=10-0-1-10.sslip.io
+   NEOID_WEBAUTHN_RP_ORIGIN=https://10-0-1-10.sslip.io
+   NEOID_WEBAUTHN_RP_NAME=NeoID
+   ```
+3. Aplica las migraciones hasta `0030` y reinicia el servicio.
+4. Registra una passkey desde **Mi cuenta → Passkeys** y comprueba el login.
+
+El `RP ID` queda ligado a las credenciales: cambiarlo invalida las passkeys
+registradas. El issuer OIDC puede migrarse después, pero el origen de la consola
+debe seguir siendo el configurado en `RP_ORIGIN`. NeoDNS y NeoList no necesitan
+cambios de protocolo: el login y el segundo factor ocurren en la consola, y el
+Custom Tab de Android usa el mismo origen web.
+
+También se puede usar un nombre interno como `neoid.home.arpa`:
+
+```bash
+NEOID_WEBAUTHN_RP_ID=neoid.home.arpa
+NEOID_WEBAUTHN_RP_ORIGIN=https://neoid.home.arpa
+```
+
+En ese caso el registro DNS debe apuntar a `10.0.1.10` y cada dispositivo debe
+confiar en la CA que emite el certificado de la consola. `.home.arpa` no admite
+certificados públicos, así que sin esa CA instalada WebAuthn no funcionará en el
+móvil. Es una alternativa válida si ya distribuyes la CA interna; `sslip.io`
+evita ese paso con un certificado público.
 
 ## Secretos
 

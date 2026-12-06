@@ -365,6 +365,39 @@ fn auth_routes() -> Router<AppState> {
         )
         .route("/v1/auth/mfa/verify", post(crate::mfa::verify))
         .route("/v1/auth/step-up", post(crate::mfa::step_up))
+        .route(
+            "/v1/auth/webauthn/register/start",
+            post(crate::webauthn::register_start),
+        )
+        .route(
+            "/v1/auth/webauthn/register/finish",
+            post(crate::webauthn::register_finish),
+        )
+        .route(
+            "/v1/auth/webauthn/passkeys",
+            get(crate::webauthn::list_passkeys),
+        )
+        .route(
+            "/v1/auth/webauthn/passkeys/{passkey_id}",
+            axum::routing::put(crate::webauthn::rename_passkey)
+                .delete(crate::webauthn::delete_passkey),
+        )
+        .route(
+            "/v1/auth/webauthn/authenticate/start",
+            post(crate::webauthn::authenticate_start),
+        )
+        .route(
+            "/v1/auth/webauthn/authenticate/finish",
+            post(crate::webauthn::authenticate_finish),
+        )
+        .route(
+            "/v1/auth/webauthn/step-up/start",
+            post(crate::webauthn::step_up_start),
+        )
+        .route(
+            "/v1/auth/webauthn/step-up/finish",
+            post(crate::webauthn::step_up_finish),
+        )
 }
 
 fn admin_email_oauth2_routes() -> Router<AppState> {

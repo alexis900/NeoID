@@ -11,6 +11,8 @@ import {
 } from '@neoui/react';
 import { LOCALES as UI_LOCALES, useI18n } from '../i18n.js';
 import { MfaSettings } from './MfaSettings.js';
+import { PasskeySettings } from './PasskeySettings.js';
+import { useStepUp } from './useStepUp.js';
 import type { ApiClient, Changelog, MfaStatus } from '../api/types.js';
 
 export function AccountSettings({
@@ -18,6 +20,9 @@ export function AccountSettings({
   initialTheme,
   initialTimezone,
   initialNotifySecurityEmail,
+  mfaEnabled,
+  passkeyEnabled,
+  stepUpFresh,
   onTheme,
   onLocale,
 }: {
@@ -25,6 +30,9 @@ export function AccountSettings({
   initialTheme: 'light' | 'dark' | 'system';
   initialTimezone: string;
   initialNotifySecurityEmail: boolean;
+  mfaEnabled: boolean;
+  passkeyEnabled: boolean;
+  stepUpFresh: boolean;
   onTheme: (theme: 'light' | 'dark' | 'system') => void;
   onLocale: (locale: string) => void;
 }) {
@@ -50,7 +58,12 @@ export function AccountSettings({
   const [changing, setChanging] = useState(false);
   const [mfa, setMfa] = useState<MfaStatus | null | undefined>(undefined);
   const [changelog, setChangelog] = useState<Changelog | null>(null);
-  const [verificationCode, setVerificationCode] = useState('');
+  const { run: runStepUp, dialog: stepUpDialog } = useStepUp(
+    client,
+    mfaEnabled,
+    passkeyEnabled,
+    stepUpFresh,
+  );
 
   useEffect(() => {
     setLanguage(locale);
@@ -103,10 +116,9 @@ export function AccountSettings({
     }
   }
 
-  async function updatePassword() {
+  async function changePasswordNow() {
     setChanging(true);
     try {
-      if (mfa?.enabled) await client.stepUp(verificationCode.trim());
       await client.changePassword(currentPassword, newPassword);
       notify({ title: t('Contraseña actualizada'), tone: 'success' });
       window.location.reload();
@@ -115,6 +127,10 @@ export function AccountSettings({
     } finally {
       setChanging(false);
     }
+  }
+
+  function updatePassword() {
+    void runStepUp(changePasswordNow);
   }
 
   return (
@@ -182,22 +198,14 @@ export function AccountSettings({
           value={newPassword}
           onChange={(event) => setNewPassword(event.currentTarget.value)}
         />
-        {mfa?.enabled ? (
-          <TextField
-            label={t('Código de verificación')}
-            hint={t('Necesario para elevar la sesión antes de cambiar la contraseña.')}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            value={verificationCode}
-            onChange={(event) => setVerificationCode(event.currentTarget.value)}
-          />
-        ) : null}
         <Button loading={changing} loadingLabel={t('Guardando')} onClick={updatePassword}>
           {t('Cambiar contraseña')}
         </Button>
       </Stack>
 
       <MfaSettings client={client} status={mfa} onStatusChange={setMfa} />
+      <PasskeySettings client={client} />
+      {stepUpDialog}
       <ReleaseNotes
         title={`${t('Novedades de la versión')} ${changelog?.version ?? ''}`.trim()}
         markdown={changelog?.markdown ?? t('No hay notas de versión disponibles.')}

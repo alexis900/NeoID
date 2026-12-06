@@ -47,6 +47,12 @@ pub enum IdentityError {
     /// Profile values violate their limits.
     #[error("invalid profile: {0}")]
     Profile(&'static str),
+    /// The passkey credential id is already registered.
+    #[error("passkey is already registered")]
+    WebauthnDuplicate,
+    /// The passkey label is empty or too long.
+    #[error("invalid passkey name: {0}")]
+    WebauthnName(&'static str),
     /// The email itself is invalid.
     #[error(transparent)]
     Email(#[from] EmailError),

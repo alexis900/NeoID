@@ -364,6 +364,57 @@ pub struct MetricsConfig {
     pub enabled: bool,
 }
 
+/// WebAuthn relying-party settings.
+///
+/// WebAuthn cannot use an IP address as relying-party identifier, so the
+/// feature stays disabled until both `rp_id` and `rp_origin` point at a DNS
+/// name served over HTTPS. The rest of the issuer configuration is independent.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WebauthnConfig {
+    /// Relying-party identifier; must be the console domain or a parent domain.
+    #[serde(default)]
+    pub rp_id: String,
+    /// Browser origin where the console runs, for example
+    /// `https://10-0-1-10.sslip.io`.
+    #[serde(default)]
+    pub rp_origin: String,
+    /// Human-readable relying-party name shown by authenticators.
+    #[serde(default = "default_webauthn_rp_name")]
+    pub rp_name: String,
+}
+
+fn default_webauthn_rp_name() -> String {
+    "NeoID".to_owned()
+}
+
+impl WebauthnConfig {
+    /// Whether both relying-party values are present.
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        !self.rp_id.trim().is_empty() && !self.rp_origin.trim().is_empty()
+    }
+
+    /// Parsed RP origin, if configured.
+    #[must_use]
+    pub fn origin(&self) -> Option<Url> {
+        Url::parse(self.rp_origin.trim()).ok()
+    }
+
+    /// Trimmed relying-party identifier.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        self.rp_id.trim()
+    }
+
+    /// Trimmed relying-party display name, defaulting to `NeoID`.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        let name = self.rp_name.trim();
+        if name.is_empty() { "NeoID" } else { name }
+    }
+}
+
 /// Validated application configuration.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -383,6 +434,9 @@ pub struct Config {
     /// Metrics settings.
     #[serde(default)]
     pub metrics: MetricsConfig,
+    /// WebAuthn/passkey settings.
+    #[serde(default)]
+    pub webauthn: WebauthnConfig,
     /// Platform administrators.
     #[serde(default)]
     pub admin: AdminConfig,
@@ -512,6 +566,15 @@ impl Config {
             self.metrics.enabled = value.parse().map_err(|_| ConfigError::Environment {
                 variable: "NEOID_METRICS_ENABLED",
             })?;
+        }
+        if let Some(value) = lookup("NEOID_WEBAUTHN_RP_ID") {
+            self.webauthn.rp_id = value;
+        }
+        if let Some(value) = lookup("NEOID_WEBAUTHN_RP_ORIGIN") {
+            self.webauthn.rp_origin = value;
+        }
+        if let Some(value) = lookup("NEOID_WEBAUTHN_RP_NAME") {
+            self.webauthn.rp_name = value;
         }
         if let Some(value) = lookup("NEOID_EMAIL_MODE") {
             self.email.mode = match value.as_str() {
@@ -702,7 +765,55 @@ impl Config {
             }
         }
 
+        self.validate_webauthn(production)?;
+
         Ok(())
+    }
+
+    fn validate_webauthn(&self, production: bool) -> Result<(), ConfigError> {
+        let rp_id = self.webauthn.id();
+        let rp_origin = self.webauthn.rp_origin.trim();
+        match (rp_id.is_empty(), rp_origin.is_empty()) {
+            (true, true) => Ok(()),
+            (false, false) => {
+                let origin = Url::parse(rp_origin).map_err(|_| {
+                    invalid("webauthn.rp_origin", "must be an absolute URL with a host")
+                })?;
+                if origin.query().is_some() || origin.fragment().is_some() || origin.path() != "/" {
+                    return Err(invalid(
+                        "webauthn.rp_origin",
+                        "must be a bare origin without path, query or fragment",
+                    ));
+                }
+                let secure_scheme = origin.scheme() == "https"
+                    || (!production
+                        && origin.scheme() == "http"
+                        && matches!(origin.host_str(), Some("localhost" | "127.0.0.1")));
+                if !secure_scheme {
+                    return Err(invalid(
+                        "webauthn.rp_origin",
+                        "must use https (http is only accepted for localhost in development)",
+                    ));
+                }
+                let Some(domain) = origin.domain() else {
+                    return Err(invalid(
+                        "webauthn.rp_origin",
+                        "must use a DNS domain; WebAuthn does not accept IP addresses",
+                    ));
+                };
+                if domain != rp_id && !domain.ends_with(&format!(".{rp_id}")) {
+                    return Err(invalid(
+                        "webauthn.rp_id",
+                        "must be the rp_origin domain or a parent domain",
+                    ));
+                }
+                Ok(())
+            }
+            _ => Err(invalid(
+                "webauthn",
+                "rp_id and rp_origin must be configured together",
+            )),
+        }
     }
 }
 
@@ -718,6 +829,9 @@ const ENVIRONMENT_VARIABLES: &[&str] = &[
     "NEOID_MASTER_KEY_PREVIOUS",
     "NEOID_MASTER_KEY_VERSION",
     "NEOID_METRICS_ENABLED",
+    "NEOID_WEBAUTHN_RP_ID",
+    "NEOID_WEBAUTHN_RP_ORIGIN",
+    "NEOID_WEBAUTHN_RP_NAME",
     "NEOID_TRUSTED_PROXIES",
     "NEOID_ADMIN_IDENTITIES",
     "NEOID_EMAIL_MODE",
@@ -887,6 +1001,51 @@ mod tests {
         assert!(config.environment.is_production());
         assert!(config.metrics.enabled);
         assert_eq!(config.security.master_key.len(), 32);
+    }
+
+    #[test]
+    fn accepts_webauthn_with_a_dns_origin() {
+        let config = production_with(|config| {
+            config.webauthn.rp_id = "10-0-1-10.sslip.io".to_owned();
+            config.webauthn.rp_origin = "https://10-0-1-10.sslip.io".to_owned();
+        })
+        .expect("valid webauthn");
+        assert!(config.webauthn.is_enabled());
+        assert_eq!(config.webauthn.id(), "10-0-1-10.sslip.io");
+    }
+
+    #[test]
+    fn rejects_an_ip_webauthn_origin() {
+        let error = production_with(|config| {
+            config.webauthn.rp_id = "10.0.1.10".to_owned();
+            config.webauthn.rp_origin = "https://10.0.1.10".to_owned();
+        })
+        .expect_err("ip origins are not valid rp ids");
+        assert!(error.to_string().contains("rp_origin"), "{error}");
+    }
+
+    #[test]
+    fn requires_both_webauthn_values() {
+        let error = production_with(|config| {
+            config.webauthn.rp_id = "id.example.com".to_owned();
+        })
+        .expect_err("partial configuration is rejected");
+        assert!(error.to_string().contains("webauthn"), "{error}");
+    }
+
+    #[test]
+    fn allows_http_localhost_webauthn_only_in_development() {
+        let mut config = Config::from_toml(DEVELOPMENT).expect("valid");
+        config.webauthn.rp_id = "localhost".to_owned();
+        config.webauthn.rp_origin = "http://localhost:8080".to_owned();
+        config.validate().expect("development localhost is allowed");
+
+        let error = production_with(|config| {
+            config.webauthn.rp_id = "localhost".to_owned();
+            config.webauthn.rp_origin = "http://localhost:8080".to_owned();
+        })
+        .expect_err("http is not accepted in production");
+        assert!(error.to_string().contains("rp_origin"), "{error}");
     }
 
     #[test]

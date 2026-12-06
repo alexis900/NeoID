@@ -107,6 +107,7 @@ export const mockClient: ApiClient = {
       timezone: 'Europe/Madrid',
       notifySecurityEmail: true,
       mfaEnabled: false,
+      passkeyEnabled: false,
       amr: ['pwd'],
       aal: 1,
       stepUpFresh: false,
@@ -118,6 +119,67 @@ export const mockClient: ApiClient = {
     return { mfaRequired: false, mfaEnrollmentRequired: false };
   },
   async verifyMfa() {
+    return;
+  },
+  async startPasskeyLogin(challenge) {
+    return {
+      challengeId: 'passkey-login-demo',
+      publicKey: {
+        challenge,
+        rpId: 'localhost',
+        allowCredentials: [],
+        userVerification: 'required',
+      },
+    };
+  },
+  async finishPasskeyLogin() {
+    return;
+  },
+  async startPasskeyRegistration() {
+    return {
+      challengeId: 'passkey-register-demo',
+      publicKey: {
+        challenge: 'ZGVtby1jaGFsbGVuZ2U',
+        rp: { name: 'NeoID' },
+        user: {
+          id: 'ZGVtby11c2Vy',
+          name: 'demo@example.test',
+          displayName: 'Demo',
+        },
+        pubKeyCredParams: [{ type: 'public-key' as const, alg: -7 }],
+        authenticatorSelection: { userVerification: 'required' },
+      },
+    };
+  },
+  async finishPasskeyRegistration(_challengeId, name) {
+    return {
+      id: 'passkey-demo',
+      name,
+      createdAt: '2026-12-06 10:00',
+      lastUsedAt: null,
+    };
+  },
+  async startPasskeyStepUp() {
+    return {
+      challengeId: 'passkey-step-up-demo',
+      publicKey: {
+        challenge: 'ZGVtby1jaGFsbGVuZ2U',
+        rpId: 'localhost',
+        allowCredentials: [],
+        userVerification: 'required',
+      },
+    };
+  },
+  async finishPasskeyStepUp() {
+    return;
+  },
+  async listPasskeys() {
+    return [];
+  },
+  async renamePasskey(id, name) {
+    return { id, name, createdAt: '2026-12-06 10:00', lastUsedAt: null };
+  },
+  async deletePasskey() {
     return;
   },
   async mfaStatus() {
