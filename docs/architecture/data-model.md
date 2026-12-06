@@ -47,6 +47,23 @@ transacción; solo los hashes llegan a la base de datos.
 
 `id`, `identity_id`, `token_hash` (unique), `ip`, `user_agent`, `attempts`, `created_at`, `expires_at`, `consumed_at`.
 
+### `webauthn_credentials`
+
+`id`, `identity_id`, `credential_id` (unique), `passkey` (jsonb con el `Passkey` público de `webauthn-rs`), `name`, `created_at`, `last_used_at`.
+
+- La etiqueta mide entre 1 y 100 caracteres.
+- `credential_id` es único globalmente, no solo por identidad.
+- Pertenece a `neoid-identity`; la ceremonia de `neoid-authn` la inserta y
+  actualiza mediante los métodos del módulo dueño.
+
+### `webauthn_challenges`
+
+`id`, `identity_id`, `kind` (`registration`, `authentication`), `mfa_challenge_id`, `state` (jsonb), `ip`, `attempts`, `created_at`, `expires_at`, `consumed_at`.
+
+- `authentication` exige `mfa_challenge_id`; `registration` lo prohíbe.
+- Vida de 5 minutos, consumo único y máximo de 5 intentos.
+- El estado solo vive en servidor; nunca se acepta desde el cliente.
+
 ### `email_tokens`
 
 `id`, `identity_id`, `purpose` (`verify_email`, `reset_password`), `token_hash`, `email`, `expires_at`, `used_at`, `created_at`.

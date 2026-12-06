@@ -22,6 +22,7 @@ Cada ADR registra una decisión con su contexto, alternativas y consecuencias. U
 | [0016](0016-persistent-throttle.md) | Throttle persistente en PostgreSQL | Aceptado |
 | [0017](0017-key-rotation.md) | Rotación de claves de firma y master key | Aceptado |
 | [0018](0018-master-key-versioning.md) | Versionado de la master key y recifrado | Aceptado |
+| [0019](0019-webauthn-passkeys.md) | Passkeys WebAuthn como segundo factor | Aceptado |
 
 ## Convención
 

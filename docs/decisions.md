@@ -17,7 +17,7 @@ Registro de decisiones abiertas y cerradas. Las decisiones de arquitectura con c
 | D9 | Master key | Abierta | Fichero 0400 o Docker secret | M7 |
 | D10 | Idiomas de la consola | Abierta | Copy externalizada; primer locale `es` | M8 |
 | D11 | Registro de usuarios | Abierta | Solo por invitación en 0.x | M2 |
-| D12 | Passkeys/WebAuthn | Aplazada | Fuera de 0.x; esquema preparado | Post-1.0 |
+| D12 | Passkeys/WebAuthn | **Aceptada** | Segundo factor con `webauthn-rs`; passwordless en fase posterior; ADR-0019 | 0.6.0 |
 | D13 | Licencia | **Aceptada** | Apache-2.0; NeoUI también Apache-2.0 desde 0.1.7 | Release |
 | D14 | `sqlx` 0.9.1 vs 0.8.x | Abierta | Validar en M1; fijar 0.8.x si hay fricción | M1 |
 | D15 | Integración LDAP | **Aplazada** | Pasarela de solo lectura después de 1.0; nunca servidor LDAP ni unión a dominio | Post-1.0 |
@@ -48,6 +48,15 @@ El aislamiento se garantiza en aplicación con `TenantScope`, claves compuestas 
 ## D7 — Rate limit
 
 Las sesiones viven en PostgreSQL. El throttle de autenticación, MFA y recuperación también vive en PostgreSQL (`throttle_entries`, claves SHA-256 de cuenta e IP, ventana y bloqueo atómicos). Dos instancias comparten el estado y un reinicio no borra los bloqueos. Ver [ADR-0016](adr/0016-persistent-throttle.md).
+
+## D12 — Passkeys/WebAuthn
+
+Se implementan como segundo factor después de la contraseña, reutilizando
+`mfa_challenges` y exigiendo user verification. `webauthn-rs 0.6.2` ejecuta las
+ceremonias y el estado se guarda en servidor; las credenciales viven en
+`neoid-identity`. La configuración de RP es independiente del issuer y la
+función queda deshabilitada si falta. El login passwordless con credenciales
+residentes se pospone. Ver [ADR-0019](adr/0019-webauthn-passkeys.md).
 
 ## D13 — Licencia
 

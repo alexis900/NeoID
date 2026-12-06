@@ -6,7 +6,7 @@ Lee este documento antes de proponer o implementar cambios. La arquitectura docu
 
 ## Estado actual
 
-**M6 completado (0.5.0).** Existen identidades globales, organizaciones, membresías, `TenantScope` auditado, autenticación Argon2id, sesiones con revocación y rotación, recuperación por email, throttle, MFA TOTP con recovery codes, step-up, catálogo de permisos, roles, grupos, middleware de autorización y un proveedor OpenID Connect/OAuth 2.0 con aplicaciones, clientes, consentimiento, PKCE, refresh rotation, UserInfo, revocación, logout, discovery y JWKS, con consola de login, consentimiento, aplicaciones, grupos y roles. M7 (auditoría y endurecimiento) es el siguiente hito.
+**M6 completado (0.5.0).** Existen identidades globales, organizaciones, membresías, `TenantScope` auditado, autenticación Argon2id, sesiones con revocación y rotación, recuperación por email, throttle, MFA TOTP con recovery codes, step-up, catálogo de permisos, roles, grupos, middleware de autorización y un proveedor OpenID Connect/OAuth 2.0 con aplicaciones, clientes, consentimiento, PKCE, refresh rotation, UserInfo, revocación, logout, discovery y JWKS, con consola de login, consentimiento, aplicaciones, grupos y roles. Las passkeys WebAuthn se añaden como segundo factor (ADR-0019); el login passwordless queda para una fase posterior. M7 (auditoría y endurecimiento) es el siguiente hito.
 
 ## Reglas permanentes
 
