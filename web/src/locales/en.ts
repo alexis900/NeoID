@@ -420,4 +420,6 @@ export const en: Record<string, string> = {
   "mfa.enrollment-code-hint": "La necesitas para confirmar la inscripción.",
   "mfa.verification-code-required": "Tu sesión necesita un código de verificación. Introdúcelo y vuelve a intentarlo.",
   "mfa.current-code-hint": "Código actual de tu aplicación autenticadora.",
+  "admin.with-image": "With image",
+  "admin.without-image": "No image",
 };

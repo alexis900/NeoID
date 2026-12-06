@@ -198,6 +198,7 @@ export type AdminUser = {
   theme: string;
   hasPassword: boolean;
   mfaEnabled: boolean;
+  hasAvatar: boolean;
   isAdmin: boolean;
   createdAt: string;
   updatedAt: string;

@@ -2319,6 +2319,7 @@
           "theme",
           "has_password",
           "mfa_enabled",
+          "has_avatar",
           "is_admin",
           "created_at",
           "updated_at",
@@ -2351,6 +2352,10 @@
           "email_verified": {
             "type": "boolean",
             "description": "Whether the primary email is verified."
+          },
+          "has_avatar": {
+            "type": "boolean",
+            "description": "Whether the identity has a profile image."
           },
           "has_password": {
             "type": "boolean",

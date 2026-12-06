@@ -142,6 +142,7 @@ export const httpClient: ApiClient = {
       theme: String(user.theme),
       hasPassword: Boolean(user.has_password),
       mfaEnabled: Boolean(user.mfa_enabled),
+      hasAvatar: Boolean(user.has_avatar),
       isAdmin: Boolean(user.is_admin),
       createdAt: String(user.created_at),
       updatedAt: String(user.updated_at),

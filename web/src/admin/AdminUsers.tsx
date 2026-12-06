@@ -370,6 +370,12 @@ export function AdminUsers({
                   description: details.emailVerified ? t('common.yes') : t('common.no'),
                 },
                 {
+                  term: t('account.avatar.title'),
+                  description: details.hasAvatar
+                    ? t('admin.with-image')
+                    : t('admin.without-image'),
+                },
+                {
                   term: t('admin.status'),
                   description:
                     t(

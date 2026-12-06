@@ -421,4 +421,6 @@ export const es: Record<string, string> = {
   "mfa.enrollment-code-hint": "You need it to confirm the enrolment.",
   "mfa.verification-code-required": "Your session needs a verification code. Enter it and try again.",
   "mfa.current-code-hint": "Current code from your authenticator app.",
+  "admin.with-image": "Con imagen",
+  "admin.without-image": "Sin imagen",
 };

@@ -20,6 +20,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Migración `0031_identity_avatar.sql` con `avatar_token`, `avatar_content_type`, `avatar_size_bytes` y `avatar_updated_at`; el token rota en cada subida y el fichero anterior se borra.
 - Configuración `NEOID_AVATAR_DIRECTORY` y `NEOID_AVATAR_MAX_BYTES`; volumen `avatar-data` en Compose y cabeceras CORS/CORP para `/avatars/*`.
 - Consola: sección **Imagen de perfil** en Mi cuenta para subir, cambiar y quitar la imagen.
+- Consola de administración: las propiedades de cada usuario indican si tiene imagen de perfil (`has_avatar` en `/v1/admin/users`).
 - Los iconos de la consola vienen de NeoUI 0.2.3; se elimina la copia local.
 
 - La consola muestra las novedades de la versión actual con el componente compartido `ReleaseNotes` de NeoUI 0.2.1 y `GET /v1/system/changelog`.
