@@ -51,6 +51,8 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `session.created` | allowed | identidad | organización | sesión | high |
 | `session.revoked` | allowed | identidad | organización | sesión o `all` | high |
 | `identity.email.verified` | allowed | identidad | — | email | medium |
+| `identity.avatar.updated` | allowed | identidad | — | identidad | medium |
+| `identity.avatar.removed` | allowed | identidad | — | identidad | medium |
 | `tenant.resolve` | denied | identidad | organización | organización | low |
 | `tenant.switch` | denied | identidad | organización | organización | medium |
 | `tenant.switched` | allowed | identidad | organización destino | organización | medium |

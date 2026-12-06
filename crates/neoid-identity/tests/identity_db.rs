@@ -284,3 +284,63 @@ async fn stores_timezone_and_security_notification_preferences() {
             .expect("notifications")
     );
 }
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn stores_rotates_and_clears_the_avatar_token() {
+    let pool = pool().await;
+    let service = IdentityService::new(pool.clone(), Arc::new(CapturingMailer::default()));
+    let identity_id = service
+        .register(Registration::new(unique_email()))
+        .await
+        .expect("register");
+
+    assert_eq!(
+        service.avatar_token(identity_id).await.expect("token"),
+        None
+    );
+
+    let first = neoid_identity::AvatarStore::new_token().expect("token");
+    let previous = service
+        .set_avatar(identity_id, &first, "image/png", 128)
+        .await
+        .expect("set avatar");
+    assert_eq!(previous, None);
+    assert_eq!(
+        service.avatar_token(identity_id).await.expect("token"),
+        Some(first.clone())
+    );
+    assert!(service.avatar_token_exists(&first).await.expect("exists"));
+
+    let second = neoid_identity::AvatarStore::new_token().expect("token");
+    let previous = service
+        .set_avatar(identity_id, &second, "image/webp", 256)
+        .await
+        .expect("replace avatar");
+    assert_eq!(previous, Some(first.clone()));
+    assert!(
+        !service
+            .avatar_token_exists(&first)
+            .await
+            .expect("old token")
+    );
+    assert!(
+        service
+            .avatar_token_exists(&second)
+            .await
+            .expect("new token")
+    );
+
+    let removed = service.clear_avatar(identity_id).await.expect("clear");
+    assert_eq!(removed, Some(second.clone()));
+    assert_eq!(
+        service.avatar_token(identity_id).await.expect("token"),
+        None
+    );
+    assert!(
+        !service
+            .avatar_token_exists(&second)
+            .await
+            .expect("removed token")
+    );
+}

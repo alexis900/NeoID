@@ -93,6 +93,7 @@ export type AuthSession = {
   theme: 'light' | 'dark' | 'system';
   locale: string;
   timezone: string;
+  avatarUrl: string | null;
   notifySecurityEmail: boolean;
   mfaEnabled: boolean;
   passkeyEnabled: boolean;
@@ -197,6 +198,7 @@ export type AdminUser = {
   theme: string;
   hasPassword: boolean;
   mfaEnabled: boolean;
+  hasAvatar: boolean;
   isAdmin: boolean;
   createdAt: string;
   updatedAt: string;
@@ -241,6 +243,8 @@ export interface ApiClient {
   setLocale(locale: string): Promise<void>;
   setTimezone(timezone: string): Promise<void>;
   setSecurityNotifications(enabled: boolean): Promise<void>;
+  uploadAvatar(file: File): Promise<{ url: string }>;
+  deleteAvatar(): Promise<void>;
   changePassword(currentPassword: string, newPassword: string): Promise<void>;
   invitationInfo(token: string): Promise<InvitationInfo>;
   acceptInvitation(token: string): Promise<void>;

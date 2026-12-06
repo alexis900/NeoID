@@ -7,7 +7,7 @@ import type { ApiClient, Branding } from './api/types.js';
 function Notifications({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   return (
-    <ToastProvider regionLabel={t('Notificaciones')} closeLabel={t('Cerrar notificación')}>
+    <ToastProvider regionLabel={t('app.notifications')} closeLabel={t('app.dismiss-notification')}>
       {children}
     </ToastProvider>
   );

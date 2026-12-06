@@ -5,12 +5,12 @@ import type { ApiClient, ConsentInfo } from '../api/types.js';
 
 // Values are i18n keys translated at render time.
 const SCOPE_LABELS: Record<string, string> = {
-  openid: 'Identificarte con tu cuenta de NeoID',
-  profile: 'Ver tu nombre y preferencias',
-  email: 'Ver tu dirección de correo',
-  offline_access: 'Mantener el acceso cuando no estés conectado',
-  'neoid.roles': 'Ver tus roles y grupos en la organización',
-  'neoid.permissions': 'Ver tus permisos en la aplicación',
+  openid: 'auth.identify-you-with-your-neoid-account',
+  profile: 'auth.see-your-name-and-preferences',
+  email: 'auth.see-your-email-address',
+  offline_access: 'auth.keep-access-while-you-are-signed-out',
+  'neoid.roles': 'auth.see-your-roles-and-groups-in-the',
+  'neoid.permissions': 'auth.see-your-permissions-in-the-application',
 };
 
 /** Consent screen for an OAuth authorization request. */
@@ -31,7 +31,7 @@ export function ConsentScreen({
     client
       .consentInfo(requestId)
       .then((result) => active && setInfo(result))
-      .catch(() => active && setError(t('La solicitud ha caducado o no es válida.')));
+      .catch(() => active && setError(t('auth.the-request-expired-or-is-invalid')));
     return () => {
       active = false;
     };
@@ -44,7 +44,7 @@ export function ConsentScreen({
       const redirect = await client.consentDecision(requestId, allow);
       window.location.assign(redirect);
     } catch {
-      setError(t('No se pudo completar la autorización.'));
+      setError(t('auth.could-not-complete-the-authorization'));
       setPending(false);
     }
   }
@@ -52,27 +52,27 @@ export function ConsentScreen({
   if (error && !info) {
     return (
       <main id="neo-main" className="neo-auth">
-        <Alert tone="error" title={t('No se pudo autorizar')}>
+        <Alert tone="error" title={t('auth.could-not-authorize')}>
           {error}
         </Alert>
       </main>
     );
   }
 
-  if (!info) return <LoadingState label={t('Cargando autorización')} />;
+  if (!info) return <LoadingState label={t('auth.loading-authorization')} />;
 
   return (
     <main id="neo-main" className="neo-auth">
       <Stack gap={4}>
         <div>
-          <h1>{t('Autorizar acceso')}</h1>
+          <h1>{t('auth.authorize-access')}</h1>
           <p>
-            {info.clientName} {t('quiere acceder a tu cuenta en')}{' '}
+            {info.clientName} {t('auth.wants-to-access-your-account-in')}{' '}
             {info.organizationName}.
           </p>
         </div>
         <Stack gap={2}>
-          <strong>{t('Permisos solicitados')}</strong>
+          <strong>{t('auth.requested-permissions')}</strong>
           <ul>
             {info.scopes.map((scope) => (
               <li key={scope}>
@@ -82,20 +82,20 @@ export function ConsentScreen({
           </ul>
         </Stack>
         {error ? (
-          <Alert tone="error" title={t('Error')}>
+          <Alert tone="error" title={t('common.error')}>
             {error}
           </Alert>
         ) : null}
         <Stack direction="row" gap={3}>
           <Button onClick={() => void decide(true)} disabled={pending}>
-            {t('Permitir')}
+            {t('auth.allow')}
           </Button>
           <Button
             variant="secondary"
             onClick={() => void decide(false)}
             disabled={pending}
           >
-            {t('Cancelar')}
+            {t('common.cancel')}
           </Button>
         </Stack>
       </Stack>

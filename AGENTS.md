@@ -25,7 +25,7 @@ Lee este documento antes de proponer o implementar cambios. La arquitectura docu
 11. **Versionado semántico.** `0.0.x` interno, `0.x.0` funcional, `1.0.0` estable. Ver [ADR-0005](docs/adr/0005-versioning-and-release.md).
 12. **Documentación viva.** Todo cambio de API pública, modelo de datos, seguridad o despliegue actualiza su documento o añade un ADR. El CHANGELOG se actualiza en el mismo PR, en `[Unreleased]` (Keep a Changelog).
 13. **Secretos fuera del repositorio.** Nunca se commitean claves, tokens, contraseñas ni `.env` reales. Los logs no contienen secretos ni PII innecesaria.
-14. **Idioma.** Documentación y textos de producto en español. Identificadores, tablas, columnas, permisos y código en inglés. La UI recibe las cadenas desde la aplicación, nunca desde NeoUI. En la consola, todo texto visible pasa por `t(...)`; los catálogos están en `web/src/locales/es.ts` y `web/src/locales/en.ts` y ninguna cadena de interfaz se hardcodea en los componentes.
+14. **Idioma.** Documentación y textos de producto en español. Identificadores, tablas, columnas, permisos y código en inglés. La UI recibe las cadenas desde la aplicación, nunca desde NeoUI. En la consola, todo texto visible pasa por `t(...)`; los catálogos están en `web/src/locales/es.ts` y `web/src/locales/en.ts`, las claves son identificadores punteados en inglés (`account.avatar.upload`) y ninguna cadena de interfaz se hardcodea en los componentes.
 
 ## Mapa y límites
 
@@ -105,7 +105,7 @@ pnpm --dir web test
 ```
 
 - `pnpm --dir web test` usa `node --test` y axe, no vitest.
-- **i18n:** las cadenas fuente están en español y son las claves de `web/src/locales/es.ts` y `web/src/locales/en.ts`; `web/src/i18n.tsx` solo contiene el contexto y el provider. Al añadir texto visible, añade la entrada en ambos catálogos y úsalo con `t(...)`. Los mensajes de error que se muestran al usuario también se traducen con `t(cause.message)`. Los identificadores técnicos (`SMTP`, `Client ID`, nombres de scopes) pueden quedar sin traducir. `I18nProvider` actualiza `document.documentElement.lang`.
+- **i18n:** las claves son identificadores punteados en inglés (`account.avatar.upload`) y los valores viven en `web/src/locales/es.ts` y `web/src/locales/en.ts`; `web/src/i18n.tsx` solo contiene el contexto y el provider. Al añadir texto visible, añade la entrada en ambos catálogos y úsalo con `t(...)`. Los mensajes de error que se muestran al usuario también se traducen con `t(cause.message)`. Los identificadores técnicos (`SMTP`, `Client ID`, nombres de scopes) pueden quedar sin traducir. `I18nProvider` actualiza `document.documentElement.lang`.
 - Para el despliegue bajo Caddy en `/app/`, usa el cliente HTTP real y el prefijo correcto:
 
 ```bash

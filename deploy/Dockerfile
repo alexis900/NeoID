@@ -23,6 +23,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM gcr.io/distroless/cc-debian12:nonroot
 
 COPY --from=builder /usr/local/bin/neoid-server /usr/local/bin/neoid-server
+# Named volume mount point for profile images, writable by the runtime user.
+COPY --chown=65532:65532 deploy/avatars/.keep /data/avatars/.keep
 COPY LICENSE /licenses/LICENSE
 
 ENV NEOID_CONFIG=/etc/neoid/neoid.toml

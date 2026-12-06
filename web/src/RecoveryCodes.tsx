@@ -58,19 +58,19 @@ export function RecoveryCodesPanel({
 
   if (codes.length === 0) {
     return (
-      <Alert tone="error" title={t('Error')}>
-        {t('La activación se completó, pero no se pudieron mostrar los códigos de recuperación.')}
+      <Alert tone="error" title={t('common.error')}>
+        {t('common.enrollment-completed-but-the-recovery-codes-could')}
       </Alert>
     );
   }
 
   return (
     <Stack gap={4}>
-      <Alert tone="warning" title={t('Guárdalos ahora')}>
-        {t('No se volverán a mostrar. Cada código sirve una sola vez.')}
+      <Alert tone="warning" title={t('app.save-them-now')}>
+        {t('app.they-will-not-be-shown-again-each')}
       </Alert>
-      <p>{t('No se volverán a mostrar. Si los pierdes, puedes generar unos nuevos desde tu cuenta.')}</p>
-      <ul aria-label={t('Códigos de recuperación')}>
+      <p>{t('app.they-will-not-be-shown-again-if')}</p>
+      <ul aria-label={t('app.recovery-codes')}>
         {codes.map((code) => (
           <li key={code}>
             <code>{code}</code>
@@ -84,7 +84,7 @@ export function RecoveryCodesPanel({
             setCopyState((await copyRecoveryCodes(codes)) ? 'ok' : 'error');
           }}
         >
-          {t('Copiar códigos')}
+          {t('app.copy-codes')}
         </Button>
         <Button
           variant="secondary"
@@ -92,30 +92,30 @@ export function RecoveryCodesPanel({
             setDownloadState(downloadRecoveryCodes(codes) ? 'ok' : 'error');
           }}
         >
-          {t('Descargar códigos')}
+          {t('app.download-codes')}
         </Button>
       </Stack>
       {copyState !== 'idle' ? (
         <p role="status">
           {copyState === 'ok'
-            ? t('Códigos copiados')
-            : t('No se pudo copiar automáticamente. Selecciona los códigos y cópialos manualmente.')}
+            ? t('app.codes-copied')
+            : t('app.automatic-copy-failed-select-the-codes-and')}
         </p>
       ) : null}
       {downloadState !== 'idle' ? (
         <p role="status">
           {downloadState === 'ok'
-            ? t('Códigos descargados')
-            : t('No se pudieron descargar los códigos')}
+            ? t('app.codes-downloaded')
+            : t('app.could-not-download-the-codes')}
         </p>
       ) : null}
       <Checkbox
-        label={t('He guardado los códigos')}
+        label={t('common.i-have-saved-the-codes')}
         checked={saved}
         onChange={(event) => setSaved(event.currentTarget.checked)}
       />
       <Button disabled={!saved} onClick={onConfirm}>
-        {confirmLabel ?? t('Continuar')}
+        {confirmLabel ?? t('common.continue')}
       </Button>
     </Stack>
   );

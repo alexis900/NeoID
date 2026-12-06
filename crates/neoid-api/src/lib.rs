@@ -5,6 +5,7 @@ pub mod applications;
 pub mod audit;
 pub mod auth;
 pub mod authz;
+pub mod avatar;
 pub mod email_admin;
 pub mod email_verify;
 pub mod error;

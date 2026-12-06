@@ -54,6 +54,11 @@ impl OidcService {
             email: if wants_email { identity.1 } else { None },
             email_verified: if wants_email { identity.2 } else { None },
             locale: if wants_profile { identity.3 } else { None },
+            picture: if wants_profile {
+                identity.4.as_deref().map(|token| self.avatar_url(token))
+            } else {
+                None
+            },
             org: claims.org,
             org_id: claims.org_id,
             permissions: claims.permissions,
@@ -516,6 +521,11 @@ impl OidcService {
                 email: if wants_email { profile.1 } else { None },
                 email_verified: if wants_email { profile.2 } else { None },
                 locale: if wants_profile { profile.3 } else { None },
+                picture: if wants_profile {
+                    profile.4.as_deref().map(|token| self.avatar_url(token))
+                } else {
+                    None
+                },
                 roles,
                 groups,
                 org: organization.0,

@@ -60,9 +60,9 @@ export function AdminSettings({
         setEmailPassword('');
         const refreshed = await client.getEmailSettings();
         setEmail(refreshed);
-        notify({ title: t('Configuración de correo guardada'), tone: 'success' });
+        notify({ title: t('admin.email-settings-saved'), tone: 'success' });
       } catch {
-        notify({ title: t('No se pudo guardar el correo'), tone: 'error' });
+        notify({ title: t('admin.could-not-save-email-settings'), tone: 'error' });
       } finally {
         setEmailPending(false);
       }
@@ -74,9 +74,9 @@ export function AdminSettings({
       setTesting(true);
       try {
         await client.testEmail();
-        notify({ title: t('Correo de prueba enviado'), tone: 'success' });
+        notify({ title: t('admin.test-email-sent'), tone: 'success' });
       } catch {
-        notify({ title: t('No se pudo enviar la prueba'), tone: 'error' });
+        notify({ title: t('admin.could-not-send-the-test'), tone: 'error' });
       } finally {
         setTesting(false);
       }
@@ -92,11 +92,11 @@ export function AdminSettings({
           logoUrl: logoUrl.trim() === '' ? null : logoUrl.trim(),
         });
         onSaved(saved);
-        notify({ title: t('Configuración guardada'), tone: 'success' });
+        notify({ title: t('admin.settings-saved'), tone: 'success' });
       } catch (cause) {
         notify({
-          title: t('No se pudo guardar'),
-          description: cause instanceof Error ? t(cause.message) : t('Revisa los valores'),
+          title: t('common.save-failed'),
+          description: cause instanceof Error ? t(cause.message) : t('admin.check-the-values'),
           tone: 'error',
         });
       } finally {
@@ -108,18 +108,18 @@ export function AdminSettings({
   return (
     <Stack gap={6}>
       <PageHeader
-        title={t('Configuración')}
-        description={t('Marca, correo y otras opciones del producto.')}
+        title={t('admin.settings')}
+        description={t('admin.branding-email-and-other-product-options')}
       />
       <Switch
-        label={t('Mostrar todas las secciones')}
-        hint={t('Desactivado solo se ven los apartados principales.')}
+        label={t('admin.show-all-sections')}
+        hint={t('admin.when-off-only-the-main-sections-are')}
         checked={allOpen}
         onCheckedChange={(next) => setSections({ branding: next, email: next })}
       />
       <Disclosure
-        title={t('Marca e identidad')}
-        description={t('Nombre y logo del producto.')}
+        title={t('admin.brand-and-identity')}
+        description={t('admin.product-name-and-logo')}
         open={sections.branding}
         onOpenChange={(next) => setSections((value) => ({ ...value, branding: next }))}
       >
@@ -128,34 +128,34 @@ export function AdminSettings({
         </Card>
         <Stack gap={4}>
           <TextField
-            label={t('Nombre del producto')}
+            label={t('admin.product-name')}
             value={productName}
             maxLength={40}
             onChange={(event) => setProductName(event.currentTarget.value)}
-            hint={t('Se muestra en el login y en la cabecera.')}
+            hint={t('admin.shown-on-the-login-screen-and-header')}
           />
           <TextField
-            label={t('URL del logo')}
+            label={t('admin.logo-url')}
             value={logoUrl}
-            hint={t('https://… o una ruta del propio sitio. Déjalo vacío para usar la marca integrada.')}
+            hint={t('admin.https-or-a-path-on-this-site')}
             onChange={(event) => setLogoUrl(event.currentTarget.value)}
           />
-          <Button loading={pending} loadingLabel={t('Guardando')} onClick={save}>
-            {t('Guardar')}
+          <Button loading={pending} loadingLabel={t('common.saving')} onClick={save}>
+            {t('common.save')}
           </Button>
         </Stack>
       </Disclosure>
 
       <Disclosure
-        title={t('Correo')}
-        description={t('Envío de verificaciones, invitaciones y restablecimientos.')}
+        title={t('admin.email')}
+        description={t('admin.delivery-of-verifications-invitations-and-resets')}
         open={sections.email}
         onOpenChange={(next) => setSections((value) => ({ ...value, email: next }))}
       >
         {email ? (
           <>
             <SelectField
-              label={t('Modo')}
+              label={t('admin.mode')}
               value={email.mode}
               onChange={(event) =>
                 setEmail({
@@ -164,17 +164,17 @@ export function AdminSettings({
                 })
               }
             >
-              <option value="discard">{t('Descartar (sin envío)')}</option>
-              <option value="file">{t('Archivo local')}</option>
+              <option value="discard">{t('admin.discard-no-delivery')}</option>
+              <option value="file">{t('admin.local-file')}</option>
               <option value="smtp">SMTP</option>
             </SelectField>
             <TextField
-              label={t('Servidor SMTP')}
+              label={t('admin.smtp-server')}
               value={email.host}
               onChange={(event) => setEmail({ ...email, host: event.currentTarget.value })}
             />
             <TextField
-              label={t('Puerto')}
+              label={t('admin.port')}
               type="number"
               value={String(email.port)}
               onChange={(event) =>
@@ -182,48 +182,48 @@ export function AdminSettings({
               }
             />
             <TextField
-              label={t('Usuario SMTP')}
+              label={t('admin.smtp-username')}
               value={email.username}
               onChange={(event) => setEmail({ ...email, username: event.currentTarget.value })}
             />
             <TextField
-              label={t('Contraseña SMTP')}
+              label={t('admin.smtp-password')}
               type="password"
               value={emailPassword}
               hint={
                 email.passwordConfigured
-                  ? t('Ya hay una contraseña guardada; déjalo vacío para conservarla.')
-                  : t('Sin contraseña guardada.')
+                  ? t('admin.a-password-is-already-stored-leave-empty')
+                  : t('admin.no-password-stored')
               }
               onChange={(event) => setEmailPassword(event.currentTarget.value)}
             />
             <TextField
-              label={t('Remitente')}
+              label={t('admin.sender')}
               type="email"
               value={email.from}
               onChange={(event) => setEmail({ ...email, from: event.currentTarget.value })}
             />
             <Checkbox
-              label={t('Exigir TLS')}
+              label={t('admin.require-tls')}
               checked={email.tls}
               onChange={(event) => setEmail({ ...email, tls: event.currentTarget.checked })}
             />
             <Stack gap={2} direction="row">
-              <Button loading={emailPending} loadingLabel={t('Guardando')} onClick={saveEmail}>
-                {t('Guardar correo')}
+              <Button loading={emailPending} loadingLabel={t('common.saving')} onClick={saveEmail}>
+                {t('admin.save-email')}
               </Button>
               <Button
                 variant="secondary"
                 loading={testing}
-                loadingLabel={t('Enviando')}
+                loadingLabel={t('admin.sending')}
                 onClick={testEmail}
               >
-                {t('Enviar prueba')}
+                {t('admin.send-test')}
               </Button>
             </Stack>
           </>
         ) : (
-          <LoadingState label={t('Cargando correo')} />
+          <LoadingState label={t('admin.loading-email-settings')} />
         )}
       </Disclosure>
     </Stack>

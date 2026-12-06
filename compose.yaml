@@ -37,6 +37,8 @@ x-app: &app
     NEOID_EMAIL_FROM: ${NEOID_EMAIL_FROM:-no-reply@localhost}
     NEOID_EMAIL_DIRECTORY: /var/mail
     NEOID_EMAIL_TLS: ${NEOID_EMAIL_TLS:-true}
+    NEOID_AVATAR_DIRECTORY: /data/avatars
+    NEOID_AVATAR_MAX_BYTES: ${NEOID_AVATAR_MAX_BYTES:-2097152}
     RUST_LOG: ${RUST_LOG:-info,tower_http=warn}
   secrets:
     - database_url
@@ -44,6 +46,7 @@ x-app: &app
   volumes:
     - ./deploy/neoid.toml:/etc/neoid/neoid.toml:ro
     - db-certs:/certs:ro
+    - avatar-data:/data/avatars
   restart: unless-stopped
   logging:
     driver: json-file
@@ -183,6 +186,7 @@ secrets:
 volumes:
   db-data:
   db-certs:
+  avatar-data:
   caddy-data:
   caddy-config:
 

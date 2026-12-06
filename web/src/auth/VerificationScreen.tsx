@@ -19,20 +19,20 @@ export function VerificationScreen({
         markSrc={branding.logoUrl ?? undefined}
         productName={branding.productName}
       />
-      <h1>{t('Verificar correo')}</h1>
-      {status === 'pending' ? <LoadingState label={t('Verificando correo')} /> : null}
+      <h1>{t('auth.verify-email')}</h1>
+      {status === 'pending' ? <LoadingState label={t('auth.verifying-email')} /> : null}
       {status === 'done' ? (
-        <Alert tone="success" title={t('Hecho')}>
-          {t('Correo verificado. Ya puedes iniciar sesión.')}
+        <Alert tone="success" title={t('auth.done')}>
+          {t('auth.email-verified-you-can-sign-in-now')}
         </Alert>
       ) : null}
       {status === 'error' ? (
-        <Alert tone="error" title={t('Error')}>
-          {t('El enlace no es válido o ha caducado.')}
+        <Alert tone="error" title={t('common.error')}>
+          {t('auth.the-link-is-invalid-or-has-expired')}
         </Alert>
       ) : null}
       {status === 'pending' ? null : (
-        <Button onClick={onContinue}>{t('Continuar')}</Button>
+        <Button onClick={onContinue}>{t('common.continue')}</Button>
       )}
     </main>
   );

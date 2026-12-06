@@ -123,6 +123,9 @@ pub struct UserInfo {
     pub email_verified: Option<bool>,
     /// Locale.
     pub locale: Option<String>,
+    /// Profile image URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// Organization slug.
     pub org: String,
     /// Organization id.
@@ -219,6 +222,9 @@ pub struct IdTokenClaims {
     /// Locale.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
+    /// Profile image URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
     /// Role keys, when `neoid.roles` was granted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<String>,

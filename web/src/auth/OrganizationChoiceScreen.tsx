@@ -21,7 +21,7 @@ export function OrganizationChoiceScreen({
       .listOrganizations()
       .then((result) => active && setOrganizations(result))
       .catch(
-        () => active && setError(t('No se pudieron cargar las organizaciones')),
+        () => active && setError(t('auth.could-not-load-organizations')),
       );
     return () => {
       active = false;
@@ -37,20 +37,20 @@ export function OrganizationChoiceScreen({
   if (error) {
     return (
       <main id="neo-main" className="neo-auth">
-        <Alert tone="error" title={t('Error')}>
+        <Alert tone="error" title={t('common.error')}>
           {error}
         </Alert>
       </main>
     );
   }
 
-  if (!organizations) return <LoadingState label={t('Cargando organizaciones')} />;
+  if (!organizations) return <LoadingState label={t('auth.loading-organizations')} />;
 
   return (
     <main id="neo-main" className="neo-auth">
       <Stack gap={4}>
-        <h1>{t('Elige una organización')}</h1>
-        <p>{t('La aplicación accederá con el contexto de la organización elegida.')}</p>
+        <h1>{t('auth.choose-an-organization')}</h1>
+        <p>{t('auth.the-application-will-use-the-selected-organization')}</p>
         <Stack gap={3}>
           {organizations.map((organization) => (
             <Button

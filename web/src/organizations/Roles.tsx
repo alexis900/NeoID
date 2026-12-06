@@ -69,7 +69,7 @@ export function RolesSection({
         setRoles(roleList);
         setCatalog(permissionList);
       })
-      .catch(() => active && setError(t('No se pudieron cargar los roles')));
+      .catch(() => active && setError(t('org.could-not-load-roles')));
     return () => {
       active = false;
     };
@@ -106,9 +106,9 @@ export function RolesSection({
       }
       setRoles(await client.listRoles(organizationId));
       setEditing(null);
-      notify({ title: t('Rol guardado'), tone: 'success' });
+      notify({ title: t('org.role-saved'), tone: 'success' });
     } catch {
-      setError(t('No se pudo guardar el rol'));
+      setError(t('org.could-not-save-the-role'));
     } finally {
       setPending(false);
     }
@@ -118,9 +118,9 @@ export function RolesSection({
     try {
       await client.deleteRole(organizationId, role.id);
       setRoles(await client.listRoles(organizationId));
-      notify({ title: t('Rol eliminado'), tone: 'success' });
+      notify({ title: t('org.role-deleted'), tone: 'success' });
     } catch {
-      notify({ title: t('No se pudo eliminar el rol'), tone: 'error' });
+      notify({ title: t('app.could-not-delete-the-role'), tone: 'error' });
     }
   }
 
@@ -149,44 +149,44 @@ export function RolesSection({
       }
       setAssigned(await client.membershipRoles(organizationId, assigning.membershipId));
       setAssigning(null);
-      notify({ title: t('Roles actualizados'), tone: 'success' });
+      notify({ title: t('org.roles-updated'), tone: 'success' });
     } catch {
-      setError(t('No se pudieron actualizar los roles del miembro'));
+      setError(t('org.could-not-update-the-member-roles'));
     } finally {
       setPending(false);
     }
   }
 
   const columns: TableColumn<Role>[] = [
-    { key: 'name', header: t('Nombre') },
-    { key: 'key', header: t('Clave') },
+    { key: 'name', header: t('org.name') },
+    { key: 'key', header: t('org.key') },
     {
       key: 'permissions',
-      header: t('Permisos'),
+      header: t('org.permissions'),
       render: (role) => `${role.permissions.length}`,
     },
     {
       key: 'isSystem',
-      header: t('Tipo'),
+      header: t('org.type'),
       render: (role) => (
         <Badge tone={role.isSystem ? 'neutral' : 'accent'}>
-          {t(role.isSystem ? 'Sistema' : 'Personalizado')}
+          {t(role.isSystem ? 'common.system' : 'common.custom')}
         </Badge>
       ),
     },
     {
       key: 'actions',
-      header: t('Acciones'),
+      header: t('org.actions'),
       render: (role) => (
         <Stack gap={2} direction="row">
           {canManage && !role.isSystem ? (
             <Button size="sm" variant="tertiary" onClick={() => startEdit(role)}>
-              {t('Editar')}
+              {t('common.edit')}
             </Button>
           ) : null}
           {canManage && !role.isSystem ? (
             <Button size="sm" variant="danger" onClick={() => void remove(role)}>
-              {t('Eliminar')}
+              {t('common.delete')}
             </Button>
           ) : null}
         </Stack>
@@ -200,48 +200,48 @@ export function RolesSection({
   return (
     <Stack gap={6}>
       <PageHeader
-        title={t('Roles')}
-        description={t('Permisos efectivos por rol y asignación a miembros.')}
+        title={t('layout.roles')}
+        description={t('org.effective-permissions-by-role-and-member-assignment')}
         actions={
-          canManage ? <Button onClick={startNew}>{t('Nuevo rol')}</Button> : undefined
+          canManage ? <Button onClick={startNew}>{t('org.new-role')}</Button> : undefined
         }
       />
       {error ? (
-        <Alert tone="error" title={t('Error')}>
+        <Alert tone="error" title={t('common.error')}>
           {error}
         </Alert>
       ) : null}
       {roles === null ? (
-        <LoadingState label={t('Cargando roles')} />
+        <LoadingState label={t('org.loading-roles')} />
       ) : roles.length === 0 ? (
-        <EmptyState title={t('Sin roles')} description={t('Crea el primer rol de la organización.')} />
+        <EmptyState title={t('org.no-roles')} description={t('org.create-the-first-role-of-the-organization')} />
       ) : (
-        <Table rows={roles} columns={columns} getRowId={(role) => role.id} caption={t('Roles')} />
+        <Table rows={roles} columns={columns} getRowId={(role) => role.id} caption={t('layout.roles')} />
       )}
 
       {canAssign ? (
         <Stack gap={3}>
-          <h2>{t('Asignar roles a miembros')}</h2>
+          <h2>{t('org.assign-roles-to-members')}</h2>
           {members.length === 0 ? (
-            <p>{t('No hay miembros para asignar.')}</p>
+            <p>{t('org.there-are-no-members-to-assign')}</p>
           ) : (
             <Table
               rows={members}
               columns={[
-                { key: 'displayName', header: t('Nombre') },
-                { key: 'email', header: t('Correo') },
+                { key: 'displayName', header: t('org.name') },
+                { key: 'email', header: t('admin.email') },
                 {
                   key: 'roles',
-                  header: t('Acciones'),
+                  header: t('org.actions'),
                   render: (member) => (
                     <Button size="sm" variant="tertiary" onClick={() => void openAssign(member)}>
-                      {t('Roles')}
+                      {t('layout.roles')}
                     </Button>
                   ),
                 },
               ]}
               getRowId={(member) => member.membershipId}
-              caption={t('Miembros')}
+              caption={t('org.members')}
             />
           )}
         </Stack>
@@ -249,35 +249,35 @@ export function RolesSection({
 
       <Dialog
         open={editing !== null}
-        title={editing === 'new' ? t('Nuevo rol') : t('Editar rol')}
-        closeLabel={t('Cerrar')}
+        title={editing === 'new' ? t('org.new-role') : t('org.edit-role')}
+        closeLabel={t('common.close')}
         onClose={() => setEditing(null)}
         size="lg"
         footer={
           <>
             <Button variant="secondary" onClick={() => setEditing(null)}>
-              {t('Cancelar')}
+              {t('common.cancel')}
             </Button>
-            <Button loading={pending} loadingLabel={t('Guardando')} onClick={save}>
-              {t('Guardar')}
+            <Button loading={pending} loadingLabel={t('common.saving')} onClick={save}>
+              {t('common.save')}
             </Button>
           </>
         }
       >
         <Stack gap={4}>
           <TextField
-            label={t('Clave')}
+            label={t('org.key')}
             value={key}
             disabled={editing !== 'new'}
             onChange={(event) => setKey(event.currentTarget.value)}
           />
           <TextField
-            label={t('Nombre')}
+            label={t('org.name')}
             value={name}
             onChange={(event) => setName(event.currentTarget.value)}
           />
           <TextField
-            label={t('Descripción')}
+            label={t('org.description')}
             value={description}
             onChange={(event) => setDescription(event.currentTarget.value)}
           />
@@ -308,16 +308,16 @@ export function RolesSection({
 
       <Dialog
         open={assigning !== null}
-        title={`${t('Roles de')} ${assigning?.displayName ?? ''}`}
-        closeLabel={t('Cerrar')}
+        title={`${t('org.roles-for')} ${assigning?.displayName ?? ''}`}
+        closeLabel={t('common.close')}
         onClose={() => setAssigning(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setAssigning(null)}>
-              {t('Cancelar')}
+              {t('common.cancel')}
             </Button>
-            <Button loading={pending} loadingLabel={t('Guardando')} onClick={saveAssignment}>
-              {t('Guardar')}
+            <Button loading={pending} loadingLabel={t('common.saving')} onClick={saveAssignment}>
+              {t('common.save')}
             </Button>
           </>
         }

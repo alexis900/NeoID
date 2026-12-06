@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToStaticMarkup as renderRaw } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 
@@ -12,6 +12,11 @@ let server;
 let RecoveryCodesPanel;
 let copyRecoveryCodes;
 let downloadRecoveryCodes;
+let I18nProvider;
+
+function renderToStaticMarkup(element) {
+  return renderRaw(React.createElement(I18nProvider, { locale: 'es' }, element));
+}
 
 before(async () => {
   const dom = new JSDOM(
@@ -37,6 +42,7 @@ before(async () => {
   });
   ({ RecoveryCodesPanel, copyRecoveryCodes, downloadRecoveryCodes } =
     await server.ssrLoadModule('./src/RecoveryCodes.tsx'));
+  ({ I18nProvider } = await server.ssrLoadModule('./src/i18n.tsx'));
 });
 
 after(async () => {
@@ -54,7 +60,13 @@ async function mount(props) {
   document.body.append(container);
   const root = createRoot(container);
   await act(async () => {
-    root.render(React.createElement(RecoveryCodesPanel, props));
+    root.render(
+      React.createElement(
+        I18nProvider,
+        { locale: 'es' },
+        React.createElement(RecoveryCodesPanel, props),
+      ),
+    );
   });
   return { container, root };
 }

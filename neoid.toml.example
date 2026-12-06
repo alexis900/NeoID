@@ -10,7 +10,8 @@
 # NEOID_EMAIL_USERNAME, NEOID_EMAIL_PASSWORD, NEOID_EMAIL_FROM,
 # NEOID_EMAIL_DIRECTORY, NEOID_EMAIL_TLS, NEOID_EMAIL_OAUTH2_CLIENT_ID,
 # NEOID_EMAIL_OAUTH2_TENANT, NEOID_EMAIL_OAUTH2_CLIENT_SECRET and
-# NEOID_EMAIL_OAUTH2_SCOPE.
+# NEOID_EMAIL_OAUTH2_SCOPE. For profile images, NEOID_AVATAR_DIRECTORY and
+# NEOID_AVATAR_MAX_BYTES.
 #
 # Any variable may be replaced by a <VARIABLE>_FILE companion pointing to a
 # file, which is how Docker secrets and systemd LoadCredential are consumed.
@@ -55,6 +56,12 @@ port = 587
 username = "no-reply@example.com"
 from = "no-reply@example.com"
 tls = true
+
+# Profile images. The directory must be writable by the service user and
+# persistent across restarts; it is not a backup of PostgreSQL.
+[avatar]
+directory = "var/avatars"
+max_bytes = 2097152
 
 # OAuth2 (XOAUTH2): needed for Outlook.com and Exchange Online.
 # [email.oauth2]

@@ -112,7 +112,7 @@ impl OidcService {
             "id_token_signing_alg_values_supported": ["RS256"],
             "subject_types_supported": ["public"],
             "scopes_supported": ["openid", "profile", "email", "offline_access", "neoid.roles", "neoid.permissions"],
-            "claims_supported": ["sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr", "sid", "email", "email_verified", "name", "locale", "org", "org_id", "roles", "groups", "permissions"]
+            "claims_supported": ["sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "acr", "amr", "sid", "email", "email_verified", "name", "picture", "locale", "org", "org_id", "roles", "groups", "permissions"]
         })
     }
 
@@ -129,10 +129,20 @@ impl OidcService {
     pub(super) async fn identity_profile(
         &self,
         identity_id: &str,
-    ) -> Result<(Option<String>, Option<String>, Option<bool>, Option<String>), ServerError> {
+    ) -> Result<
+        (
+            Option<String>,
+            Option<String>,
+            Option<bool>,
+            Option<String>,
+            Option<String>,
+        ),
+        ServerError,
+    > {
         let id = Uuid::parse_str(identity_id).map_err(|_| ServerError::InvalidGrant)?;
         let row = sqlx::query(
-            "SELECT i.display_name, i.locale, e.email, e.verified_at IS NOT NULL AS verified
+            "SELECT i.display_name, i.locale, i.avatar_token,
+                    e.email, e.verified_at IS NOT NULL AS verified
                FROM identities i
                LEFT JOIN identity_emails e ON e.identity_id = i.id AND e.is_primary
               WHERE i.id = $1",
@@ -146,7 +156,13 @@ impl OidcService {
             row.try_get("email")?,
             row.try_get("verified")?,
             Some(row.try_get::<String, _>("locale")?),
+            row.try_get("avatar_token")?,
         ))
+    }
+
+    /// Absolute URL of an avatar, served by the issuer.
+    pub(super) fn avatar_url(&self, token: &str) -> String {
+        format!("{}/avatars/{token}", self.issuer.trim_end_matches('/'))
     }
 
     pub(super) fn sign<T: Serialize>(&self, claims: &T, typ: &str) -> Result<String, ServerError> {

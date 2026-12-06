@@ -60,7 +60,7 @@ export function AdminUsers({
       setError(null);
       return userList;
     } catch {
-      setError(t('No se pudieron cargar los usuarios'));
+      setError(t('admin.could-not-load-users'));
       return [];
     }
   }
@@ -78,9 +78,9 @@ export function AdminUsers({
         setDetails((current) =>
           current ? (list.find((item) => item.id === current.id) ?? null) : null,
         );
-        notify({ title: t('Estado actualizado'), tone: 'success' });
+        notify({ title: t('admin.status-updated'), tone: 'success' });
       } catch {
-        notify({ title: t('No se pudo cambiar el estado'), tone: 'error' });
+        notify({ title: t('admin.could-not-change-the-status'), tone: 'error' });
       }
     });
   }
@@ -93,9 +93,9 @@ export function AdminUsers({
         setMoving(null);
         setEditing(null);
         await load();
-        notify({ title: t('Usuario eliminado'), tone: 'success' });
+        notify({ title: t('admin.user-deleted'), tone: 'success' });
       } catch {
-        notify({ title: t('No se pudo eliminar'), tone: 'error' });
+        notify({ title: t('admin.could-not-delete'), tone: 'error' });
       }
     });
   }
@@ -108,9 +108,9 @@ export function AdminUsers({
         setDetails((current) =>
           current ? (list.find((item) => item.id === current.id) ?? null) : null,
         );
-        notify({ title: t('Segundo factor restablecido'), tone: 'success' });
+        notify({ title: t('admin.second-factor-reset'), tone: 'success' });
       } catch {
-        notify({ title: t('No se pudo restablecer el segundo factor'), tone: 'error' });
+        notify({ title: t('admin.could-not-reset-the-second-factor'), tone: 'error' });
       }
     });
   }
@@ -129,11 +129,11 @@ export function AdminUsers({
         setDetails((selected) =>
           selected ? (list.find((item) => item.id === selected.id) ?? null) : null,
         );
-        notify({ title: t('Usuario actualizado'), tone: 'success' });
+        notify({ title: t('admin.user-updated'), tone: 'success' });
       } catch (cause) {
         notify({
-          title: t('No se pudo actualizar'),
-          description: cause instanceof Error ? t(cause.message) : t('Revisa los valores'),
+          title: t('admin.could-not-update'),
+          description: cause instanceof Error ? t(cause.message) : t('admin.check-the-values'),
           tone: 'error',
         });
       }
@@ -163,11 +163,11 @@ export function AdminUsers({
         setNewPassword('');
         setNewIsAdmin(false);
         await load();
-        notify({ title: t('Usuario creado'), tone: 'success' });
+        notify({ title: t('admin.user-created'), tone: 'success' });
       } catch (cause) {
         notify({
-          title: t('No se pudo crear'),
-          description: cause instanceof Error ? t(cause.message) : t('Revisa los datos'),
+          title: t('admin.could-not-create'),
+          description: cause instanceof Error ? t(cause.message) : t('admin.check-the-details'),
           tone: 'error',
         });
       }
@@ -189,9 +189,9 @@ export function AdminUsers({
         setDetails((selected) =>
           selected ? (list.find((item) => item.id === selected.id) ?? null) : null,
         );
-        notify({ title: t('Usuario movido'), tone: 'success' });
+        notify({ title: t('admin.user-moved'), tone: 'success' });
       } catch {
-        notify({ title: t('No se pudo mover'), tone: 'error' });
+        notify({ title: t('admin.could-not-move'), tone: 'error' });
       } finally {
         setPending(false);
       }
@@ -201,18 +201,18 @@ export function AdminUsers({
   const columns: TableColumn<AdminUser>[] = [
     {
       key: 'displayName',
-      header: t('Nombre'),
+      header: t('org.name'),
       render: (user) => (
         <>
           {user.displayName || '—'}
-          {user.id === currentIdentityId ? ` · ${t('(tú)')}` : ''}
-          {user.isAdmin ? ` · ${t('Admin')}` : ''}
+          {user.id === currentIdentityId ? ` · ${t('admin.you')}` : ''}
+          {user.isAdmin ? ` · ${t('admin.admin')}` : ''}
         </>
       ),
     },
     {
       key: 'email',
-      header: t('Correo'),
+      header: t('admin.email'),
       render: (user) => (
         <>
           {user.email || '—'}
@@ -222,35 +222,35 @@ export function AdminUsers({
     },
     {
       key: 'status',
-      header: t('Estado'),
+      header: t('admin.status'),
       render: (user) => (
         <Badge tone={user.status === 'active' ? 'success' : user.status === 'suspended' ? 'warning' : 'danger'}>
-          {t(user.status === 'active' ? 'Activo' : user.status === 'suspended' ? 'Suspendido' : 'Eliminado')}
+          {t(user.status === 'active' ? 'common.active' : user.status === 'suspended' ? 'common.suspended' : 'common.removed')}
         </Badge>
       ),
     },
     {
       key: 'mfaEnabled',
-      header: t('Segundo factor'),
+      header: t('admin.second-factor'),
       render: (user) => (
         <Badge tone={user.mfaEnabled ? 'success' : 'neutral'}>
-          {t(user.mfaEnabled ? 'Configurado' : 'No configurado')}
+          {t(user.mfaEnabled ? 'common.configured' : 'common.not-configured')}
         </Badge>
       ),
     },
-    { key: 'locale', header: t('Idioma') },
-    { key: 'createdAt', header: t('Alta') },
+    { key: 'locale', header: t('account.language') },
+    { key: 'createdAt', header: t('admin.created') },
     {
       key: 'memberships',
-      header: t('Organizaciones'),
+      header: t('admin.organizations'),
       render: (user) => user.memberships.map((membership) => membership.organizationName).join(', ') || '—',
     },
     {
       key: 'actions',
-      header: t('Acciones'),
+      header: t('org.actions'),
       render: (user) => (
         <IconButton
-          label={`${t('Propiedades de')} ${user.displayName}`}
+          label={`${t('admin.properties-of')} ${user.displayName}`}
           variant="tertiary"
           size="sm"
           onClick={() => setDetails(user)}
@@ -264,9 +264,9 @@ export function AdminUsers({
   return (
     <Stack gap={6}>
       <PageHeader
-        title={t('Usuarios')}
-        description={t('Ciclo de vida y pertenencia a organizaciones.')}
-        actions={<Button onClick={() => setCreating(true)}>{t('Nuevo usuario')}</Button>}
+        title={t('admin.users.title')}
+        description={t('admin.lifecycle-and-organization-membership')}
+        actions={<Button onClick={() => setCreating(true)}>{t('admin.new-user')}</Button>}
       />
       <form
         onSubmit={(event) => {
@@ -276,52 +276,52 @@ export function AdminUsers({
       >
         <div className="neo-search">
           <TextField
-            label={t('Buscar')}
+            label={t('common.search')}
             value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
           />
-          <Button type="submit">{t('Buscar')}</Button>
+          <Button type="submit">{t('common.search')}</Button>
         </div>
       </form>
-      {error ? <Alert tone="error" title={t('Error')}>{error}</Alert> : null}
-      <Table rows={users} columns={columns} getRowId={(user) => user.id} caption={t('Usuarios')} />
+      {error ? <Alert tone="error" title={t('common.error')}>{error}</Alert> : null}
+      <Table rows={users} columns={columns} getRowId={(user) => user.id} caption={t('admin.users.title')} />
       <Dialog
         open={creating}
-        title={t('Nuevo usuario')}
-        closeLabel={t('Cerrar')}
+        title={t('admin.new-user')}
+        closeLabel={t('common.close')}
         onClose={() => setCreating(false)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setCreating(false)}>
-              {t('Cancelar')}
+              {t('common.cancel')}
             </Button>
-            <Button onClick={createUser}>{t('Crear')}</Button>
+            <Button onClick={createUser}>{t('common.create')}</Button>
           </>
         }
       >
         <Stack gap={4}>
           <TextField
-            label={t('Nombre')}
+            label={t('org.name')}
             value={newName}
             onChange={(event) => setNewName(event.currentTarget.value)}
           />
           <TextField
-            label={t('Correo electrónico')}
+            label={t('admin.email-2')}
             type="email"
             required
             value={newEmail}
             onChange={(event) => setNewEmail(event.currentTarget.value)}
           />
           <TextField
-            label={t('Contraseña inicial')}
+            label={t('admin.initial-password')}
             type="password"
             required
-            hint={t('Mínimo 12 caracteres; no puede contener el correo ni el nombre.')}
+            hint={t('account.at-least-12-characters-it-cannot-contain')}
             value={newPassword}
             onChange={(event) => setNewPassword(event.currentTarget.value)}
           />
           <SelectField
-            label={t('Idioma')}
+            label={t('account.language')}
             value={newLocale}
             onChange={(event) => setNewLocale(event.currentTarget.value)}
           >
@@ -332,7 +332,7 @@ export function AdminUsers({
             ))}
           </SelectField>
           <Checkbox
-            label={t('Administrador de plataforma')}
+            label={t('admin.platform-administrator')}
             checked={newIsAdmin}
             onChange={(event) => setNewIsAdmin(event.currentTarget.checked)}
           />
@@ -341,16 +341,16 @@ export function AdminUsers({
 
       <Dialog
         open={details !== null}
-        title={`${t('Propiedades de')} ${details?.displayName ?? ''}`}
-        closeLabel={t('Cerrar')}
+        title={`${t('admin.properties-of')} ${details?.displayName ?? ''}`}
+        closeLabel={t('common.close')}
         size="lg"
         onClose={() => setDetails(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setDetails(null)}>
-              {t('Cerrar')}
+              {t('common.close')}
             </Button>
-            <Button onClick={() => details && startEditing(details)}>{t('Editar')}</Button>
+            <Button onClick={() => details && startEditing(details)}>{t('common.edit')}</Button>
           </>
         }
       >
@@ -358,51 +358,57 @@ export function AdminUsers({
           <Stack gap={4}>
             <DescriptionList
               items={[
-                { term: t('Identidad'), description: details.id },
-                { term: t('Nombre'), description: details.displayName || '—' },
-                { term: t('Correo'), description: details.email || '—' },
+                { term: t('admin.identity'), description: details.id },
+                { term: t('org.name'), description: details.displayName || '—' },
+                { term: t('admin.email'), description: details.email || '—' },
                 {
-                  term: t('Correo normalizado'),
+                  term: t('admin.normalized-email'),
                   description: details.emailNormalized || '—',
                 },
                 {
-                  term: t('Correo verificado'),
-                  description: details.emailVerified ? t('Sí') : t('No'),
+                  term: t('admin.email-verified'),
+                  description: details.emailVerified ? t('common.yes') : t('common.no'),
                 },
                 {
-                  term: t('Estado'),
+                  term: t('account.avatar.title'),
+                  description: details.hasAvatar
+                    ? t('admin.with-image')
+                    : t('admin.without-image'),
+                },
+                {
+                  term: t('admin.status'),
                   description:
                     t(
                       details.status === 'active'
-                        ? 'Activo'
+                        ? 'common.active'
                         : details.status === 'suspended'
-                          ? 'Suspendido'
-                          : 'Eliminado',
+                          ? 'common.suspended'
+                          : 'common.removed',
                     ),
                 },
-                { term: t('Idioma'), description: details.locale },
-                { term: t('Tema'), description: details.theme },
+                { term: t('account.language'), description: details.locale },
+                { term: t('account.theme'), description: details.theme },
                 {
-                  term: t('Contraseña'),
-                  description: details.hasPassword ? t('Configurada') : t('Sin contraseña'),
+                  term: t('admin.password'),
+                  description: details.hasPassword ? t('admin.configured') : t('admin.no-password'),
                 },
                 {
-                  term: t('Segundo factor'),
-                  description: details.mfaEnabled ? t('Configurado') : t('No configurado'),
+                  term: t('admin.second-factor'),
+                  description: details.mfaEnabled ? t('common.configured') : t('common.not-configured'),
                 },
-                { term: t('Alta'), description: details.createdAt },
-                { term: t('Última actualización'), description: details.updatedAt },
+                { term: t('admin.created'), description: details.createdAt },
+                { term: t('admin.last-update'), description: details.updatedAt },
                 {
-                  term: t('Desactivado'),
+                  term: t('admin.deactivated'),
                   description: details.deactivatedAt ?? '—',
                 },
                 {
-                  term: t('Organizaciones'),
+                  term: t('admin.organizations'),
                   description:
                     details.memberships
                       .map(
                         (membership) =>
-                          `${membership.organizationName} · ${t(membership.status === 'active' ? 'Activo' : membership.status === 'suspended' ? 'Suspendido' : 'Eliminado')} · ${t('alta')} ${membership.createdAt}${membership.joinedAt ? ` · ${t('ingreso')} ${membership.joinedAt}` : ''}`,
+                          `${membership.organizationName} · ${t(membership.status === 'active' ? 'common.active' : membership.status === 'suspended' ? 'common.suspended' : 'common.removed')} · ${t('admin.created-2')} ${membership.createdAt}${membership.joinedAt ? ` · ${t('admin.joined')} ${membership.joinedAt}` : ''}`,
                       )
                       .join(', ') || '—',
                 },
@@ -410,7 +416,7 @@ export function AdminUsers({
             />
             <Stack gap={2} direction="row">
               <Button size="sm" variant="secondary" onClick={() => changeStatus(details, 'active')}>
-                {t('Habilitar')}
+                {t('admin.enable')}
               </Button>
               <Button
                 size="sm"
@@ -418,10 +424,10 @@ export function AdminUsers({
                 disabled={details.id === currentIdentityId}
                 onClick={() => changeStatus(details, 'suspended')}
               >
-                {t('Deshabilitar')}
+                {t('admin.disable')}
               </Button>
               <Button size="sm" variant="tertiary" onClick={() => setMoving(details)}>
-                {t('Mover')}
+                {t('admin.move')}
               </Button>
               <Button
                 size="sm"
@@ -429,7 +435,7 @@ export function AdminUsers({
                 disabled={!details.mfaEnabled || details.id === currentIdentityId}
                 onClick={() => resetMfa(details)}
               >
-                {t('Restablecer segundo factor')}
+                {t('admin.reset-second-factor')}
               </Button>
               <Button
                 size="sm"
@@ -437,7 +443,7 @@ export function AdminUsers({
                 disabled={details.id === currentIdentityId}
                 onClick={() => remove(details)}
               >
-                {t('Eliminar')}
+                {t('common.delete')}
               </Button>
             </Stack>
           </Stack>
@@ -446,27 +452,27 @@ export function AdminUsers({
 
       <Dialog
         open={editing !== null}
-        title={`${t('Editar')} ${editing?.displayName ?? ''}`}
-        closeLabel={t('Cerrar')}
+        title={`${t('common.edit')} ${editing?.displayName ?? ''}`}
+        closeLabel={t('common.close')}
         onClose={() => setEditing(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setEditing(null)}>
-              {t('Cancelar')}
+              {t('common.cancel')}
             </Button>
-            <Button onClick={saveProfile}>{t('Guardar')}</Button>
+            <Button onClick={saveProfile}>{t('common.save')}</Button>
           </>
         }
       >
         <Stack gap={4}>
           <TextField
-            label={t('Nombre')}
+            label={t('org.name')}
             value={editName}
             maxLength={200}
             onChange={(event) => setEditName(event.currentTarget.value)}
           />
           <SelectField
-            label={t('Idioma')}
+            label={t('account.language')}
             value={editLocale}
             onChange={(event) => setEditLocale(event.currentTarget.value)}
           >
@@ -477,7 +483,7 @@ export function AdminUsers({
             ))}
           </SelectField>
           <Checkbox
-            label={t('Administrador de plataforma')}
+            label={t('admin.platform-administrator')}
             checked={editIsAdmin}
             disabled={editing?.id === currentIdentityId}
             onChange={(event) => setEditIsAdmin(event.currentTarget.checked)}
@@ -487,26 +493,26 @@ export function AdminUsers({
 
       <Dialog
         open={moving !== null}
-        title={`${t('Mover a')} ${moving?.displayName ?? ''}`}
-        closeLabel={t('Cerrar')}
+        title={`${t('admin.move-to')} ${moving?.displayName ?? ''}`}
+        closeLabel={t('common.close')}
         onClose={() => setMoving(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setMoving(null)}>
-              {t('Cancelar')}
+              {t('common.cancel')}
             </Button>
-            <Button loading={pending} loadingLabel={t('Moviendo')} onClick={move}>
-              {t('Mover')}
+            <Button loading={pending} loadingLabel={t('admin.moving')} onClick={move}>
+              {t('admin.move')}
             </Button>
           </>
         }
       >
         <SelectField
-          label={t('Organización destino')}
+          label={t('admin.target-organization')}
           value={target}
           onChange={(event) => setTarget(event.currentTarget.value)}
         >
-          <option value="">{t('Selecciona…')}</option>
+          <option value="">{t('admin.select')}</option>
           {organizations
             .filter(
               (organization) =>

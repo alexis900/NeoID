@@ -96,9 +96,9 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
     const retryAfter = retry ? Number.parseInt(retry, 10) : null;
     const message =
       response.status === 429
-        ? 'Demasiados intentos. Espera unos minutos.'
+        ? 'app.too-many-attempts-wait-a-few-minutes'
         : response.status >= 500
-          ? 'Error del servidor. Inténtalo más tarde.'
+          ? 'app.server-error-try-again-later'
           : `HTTP ${response.status}`;
     throw new ApiError(response.status, message, type, Number.isFinite(retryAfter) ? retryAfter : null);
   }
@@ -142,6 +142,7 @@ export const httpClient: ApiClient = {
       theme: String(user.theme),
       hasPassword: Boolean(user.has_password),
       mfaEnabled: Boolean(user.mfa_enabled),
+      hasAvatar: Boolean(user.has_avatar),
       isAdmin: Boolean(user.is_admin),
       createdAt: String(user.created_at),
       updatedAt: String(user.updated_at),
@@ -164,7 +165,7 @@ export const httpClient: ApiClient = {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     });
-    if (!response.ok) throw new Error('No se pudo cambiar el estado');
+    if (!response.ok) throw new Error('admin.could-not-change-the-status');
   },
   async getEmailSettings() {
     const body = await json<{
@@ -199,18 +200,18 @@ export const httpClient: ApiClient = {
         tls: settings.tls,
       }),
     });
-    if (!response.ok) throw new Error('No se pudo guardar el correo');
+    if (!response.ok) throw new Error('admin.could-not-save-email-settings');
   },
   async testEmail() {
     const response = await request('/v1/admin/email/test', { method: 'POST' });
-    if (!response.ok) throw new Error('No se pudo enviar la prueba');
+    if (!response.ok) throw new Error('admin.could-not-send-the-test');
   },
   async setUserAdmin(userId, isAdmin) {
     const response = await request(`/v1/admin/users/${userId}/admin`, {
       method: 'PUT',
       body: JSON.stringify({ is_admin: isAdmin }),
     });
-    if (!response.ok) throw new Error('No se pudo cambiar el rol');
+    if (!response.ok) throw new Error('app.could-not-change-the-role');
   },
   async createAdminUser(input) {
     const response = await request('/v1/admin/users', {
@@ -223,24 +224,24 @@ export const httpClient: ApiClient = {
         is_admin: input.isAdmin,
       }),
     });
-    if (!response.ok) throw new Error('No se pudo crear el usuario');
+    if (!response.ok) throw new Error('app.could-not-create-the-user');
   },
   async updateUserProfile(userId, displayName, locale) {
     const response = await request(`/v1/admin/users/${userId}`, {
       method: 'PUT',
       body: JSON.stringify({ display_name: displayName, locale }),
     });
-    if (!response.ok) throw new Error('No se pudo actualizar');
+    if (!response.ok) throw new Error('admin.could-not-update');
   },
   async removeUser(userId) {
     const response = await request(`/v1/admin/users/${userId}`, { method: 'DELETE' });
-    if (!response.ok) throw new Error('No se pudo eliminar');
+    if (!response.ok) throw new Error('admin.could-not-delete');
   },
   async resetUserMfa(userId) {
     const response = await request(`/v1/admin/users/${userId}/mfa`, {
       method: 'DELETE',
     });
-    if (!response.ok) throw new Error('No se pudo restablecer el segundo factor');
+    if (!response.ok) throw new Error('admin.could-not-reset-the-second-factor');
   },
   async moveUser(userId, fromOrganizationId, toOrganizationId) {
     const response = await request(`/v1/admin/users/${userId}/move`, {
@@ -250,14 +251,14 @@ export const httpClient: ApiClient = {
         to_organization_id: toOrganizationId,
       }),
     });
-    if (!response.ok) throw new Error('No se pudo mover');
+    if (!response.ok) throw new Error('admin.could-not-move');
   },
   async setTheme(theme) {
     const response = await request('/v1/auth/preferences', {
       method: 'PUT',
       body: JSON.stringify({ theme }),
     });
-    if (!response.ok) throw new Error('No se pudo guardar el tema');
+    if (!response.ok) throw new Error('app.could-not-save-the-theme');
   },
   async invitationInfo(token) {
     const body = await json<{ organization_name: string; email: string }>(
@@ -269,7 +270,7 @@ export const httpClient: ApiClient = {
     const response = await request(`/v1/invitations/${encodeURIComponent(token)}/accept`, {
       method: 'POST',
     });
-    if (!response.ok) throw new Error('No se pudo aceptar la invitación');
+    if (!response.ok) throw new Error('app.could-not-accept-the-invitation');
   },
   async changePassword(currentPassword, newPassword) {
     const response = await request('/v1/auth/password', {
@@ -279,28 +280,42 @@ export const httpClient: ApiClient = {
         new_password: newPassword,
       }),
     });
-    if (!response.ok) throw new Error('No se pudo cambiar la contraseña');
+    if (!response.ok) throw new Error('account.could-not-change-the-password');
   },
   async setLocale(locale) {
     const response = await request('/v1/auth/preferences', {
       method: 'PUT',
       body: JSON.stringify({ locale }),
     });
-    if (!response.ok) throw new Error('No se pudo guardar el idioma');
+    if (!response.ok) throw new Error('app.could-not-save-the-language');
   },
   async setTimezone(timezone) {
     const response = await request('/v1/auth/preferences', {
       method: 'PUT',
       body: JSON.stringify({ timezone }),
     });
-    if (!response.ok) throw new Error('No se pudo guardar la zona horaria');
+    if (!response.ok) throw new Error('app.could-not-save-the-time-zone');
   },
   async setSecurityNotifications(enabled) {
     const response = await request('/v1/auth/preferences', {
       method: 'PUT',
       body: JSON.stringify({ notify_security_email: enabled }),
     });
-    if (!response.ok) throw new Error('No se pudieron guardar los avisos');
+    if (!response.ok) throw new Error('app.could-not-save-the-notifications');
+  },
+  async uploadAvatar(file) {
+    const response = await request('/v1/auth/avatar', {
+      method: 'PUT',
+      headers: { 'Content-Type': file.type },
+      body: file,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const body = (await response.json()) as { url: string };
+    return { url: body.url };
+  },
+  async deleteAvatar() {
+    const response = await request('/v1/auth/avatar', { method: 'DELETE' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
   },
   async currentSession() {
     const response = await request('/v1/auth/session');
@@ -313,6 +328,7 @@ export const httpClient: ApiClient = {
       theme: AuthSession['theme'];
       locale: string;
       timezone: string;
+      avatar_url: string | null;
       notify_security_email: boolean;
       mfa_enabled: boolean;
       passkey_enabled: boolean;
@@ -329,6 +345,7 @@ export const httpClient: ApiClient = {
       theme: body.theme,
       locale: body.locale,
       timezone: body.timezone,
+      avatarUrl: body.avatar_url,
       notifySecurityEmail: body.notify_security_email,
       mfaEnabled: body.mfa_enabled,
       passkeyEnabled: body.passkey_enabled,
@@ -352,7 +369,7 @@ export const httpClient: ApiClient = {
         challenge?: string;
       };
       if (body.mfa_required && !body.challenge) {
-        throw new Error('Respuesta de autenticación incompleta');
+        throw new Error('app.incomplete-authentication-response');
       }
       return {
         mfaRequired: body.mfa_required,
@@ -361,19 +378,19 @@ export const httpClient: ApiClient = {
       } satisfies LoginResult;
     }
     if (response.status === 429) {
-      throw new Error('Demasiados intentos. Espera unos minutos.');
+      throw new Error('app.too-many-attempts-wait-a-few-minutes');
     }
     if (response.status >= 500) {
-      throw new Error('Error del servidor. Inténtalo más tarde.');
+      throw new Error('app.server-error-try-again-later');
     }
-    throw new Error('Credenciales incorrectas');
+    throw new Error('app.invalid-credentials');
   },
   async verifyMfa(challenge, code) {
     const response = await request('/v1/auth/mfa/verify', {
       method: 'POST',
       body: JSON.stringify({ challenge, code }),
     });
-    if (!response.ok) throw new Error('Código de verificación incorrecto');
+    if (!response.ok) throw new Error('app.invalid-verification-code');
   },
   async startPasskeyLogin(challenge) {
     const body = await json<{
@@ -517,14 +534,14 @@ export const httpClient: ApiClient = {
       method: 'DELETE',
       body: JSON.stringify({ password }),
     });
-    if (!response.ok) throw new Error('No se pudo desactivar la verificación');
+    if (!response.ok) throw new Error('app.could-not-disable-verification');
   },
   async stepUp(code) {
     const response = await request('/v1/auth/step-up', {
       method: 'POST',
       body: JSON.stringify({ code }),
     });
-    if (!response.ok) throw new Error('No se pudo verificar el código');
+    if (!response.ok) throw new Error('app.could-not-verify-the-code');
   },
   async regenerateRecoveryCodes() {
     const response = await request('/v1/auth/mfa/recovery-codes', { method: 'POST' });
@@ -545,7 +562,7 @@ export const httpClient: ApiClient = {
       method: 'POST',
       body: JSON.stringify({ token }),
     });
-    if (!response.ok) throw new Error('No se pudo verificar el correo');
+    if (!response.ok) throw new Error('app.could-not-verify-the-email');
   },
   async requestEmailVerification(email) {
     await request('/v1/auth/email/verification', {
@@ -564,7 +581,7 @@ export const httpClient: ApiClient = {
       method: 'POST',
       body: JSON.stringify({ token, password }),
     });
-    if (!response.ok) throw new Error('No se pudo cambiar la contraseña');
+    if (!response.ok) throw new Error('account.could-not-change-the-password');
   },
   async listOrganizations() {
     const body = await json<Array<{ id: string; slug: string; name: string }>>(
@@ -585,7 +602,7 @@ export const httpClient: ApiClient = {
       if ((await problemType(response)) === 'urn:neoid:step-up-required') {
         throw new StepUpRequiredError();
       }
-      throw new Error('No se pudo cambiar de organización');
+      throw new Error('app.could-not-switch-organization');
     }
   },
   async listMembers(organizationId) {
@@ -623,7 +640,7 @@ export const httpClient: ApiClient = {
     const response = await request(`/v1/organizations/${organizationId}/roles/${roleId}`, {
       method: 'DELETE',
     });
-    if (!response.ok) throw new Error('No se pudo eliminar el rol');
+    if (!response.ok) throw new Error('app.could-not-delete-the-role');
   },
   async membershipRoles(organizationId, membershipId) {
     return mapRoles(
@@ -637,14 +654,14 @@ export const httpClient: ApiClient = {
       `/v1/organizations/${organizationId}/members/${membershipId}/roles/${roleId}`,
       { method: 'PUT' },
     );
-    if (!response.ok) throw new Error('No se pudo asignar el rol');
+    if (!response.ok) throw new Error('app.could-not-assign-the-role');
   },
   async unassignRole(organizationId, membershipId, roleId) {
     const response = await request(
       `/v1/organizations/${organizationId}/members/${membershipId}/roles/${roleId}`,
       { method: 'DELETE' },
     );
-    if (!response.ok) throw new Error('No se pudo retirar el rol');
+    if (!response.ok) throw new Error('app.could-not-remove-the-role');
   },
   async listGroups(organizationId) {
     return mapGroups(
@@ -671,7 +688,7 @@ export const httpClient: ApiClient = {
     const response = await request(`/v1/organizations/${organizationId}/groups/${groupId}`, {
       method: 'DELETE',
     });
-    if (!response.ok) throw new Error('No se pudo eliminar el grupo');
+    if (!response.ok) throw new Error('app.could-not-delete-the-group');
   },
   async groupMembers(organizationId, groupId) {
     const body = await json<Array<Record<string, unknown>>>(
@@ -689,14 +706,14 @@ export const httpClient: ApiClient = {
       `/v1/organizations/${organizationId}/groups/${groupId}/members/${membershipId}`,
       { method: 'PUT' },
     );
-    if (!response.ok) throw new Error('No se pudo añadir el miembro');
+    if (!response.ok) throw new Error('app.could-not-add-the-member');
   },
   async removeGroupMember(organizationId, groupId, membershipId) {
     const response = await request(
       `/v1/organizations/${organizationId}/groups/${groupId}/members/${membershipId}`,
       { method: 'DELETE' },
     );
-    if (!response.ok) throw new Error('No se pudo quitar el miembro');
+    if (!response.ok) throw new Error('app.could-not-remove-the-member');
   },
   async groupRoles(organizationId, groupId) {
     return mapRoles(
@@ -710,14 +727,14 @@ export const httpClient: ApiClient = {
       `/v1/organizations/${organizationId}/groups/${groupId}/roles/${roleId}`,
       { method: 'PUT' },
     );
-    if (!response.ok) throw new Error('No se pudo asignar el rol al grupo');
+    if (!response.ok) throw new Error('app.could-not-assign-the-role-to-the');
   },
   async unassignGroupRole(organizationId, groupId, roleId) {
     const response = await request(
       `/v1/organizations/${organizationId}/groups/${groupId}/roles/${roleId}`,
       { method: 'DELETE' },
     );
-    if (!response.ok) throw new Error('No se pudo retirar el rol al grupo');
+    if (!response.ok) throw new Error('app.could-not-remove-the-role-from-the');
   },
   async listPermissions() {
     const body = await json<Array<Record<string, unknown>>>('/v1/permissions');
@@ -738,14 +755,14 @@ export const httpClient: ApiClient = {
       method: 'POST',
       body: JSON.stringify({ email }),
     });
-    if (!response.ok) throw new Error('No se pudo invitar');
+    if (!response.ok) throw new Error('app.could-not-invite');
   },
   async revoke(organizationId, invitationId) {
     const response = await request(
       `/v1/organizations/${organizationId}/invitations/${invitationId}`,
       { method: 'DELETE' },
     );
-    if (!response.ok) throw new Error('No se pudo revocar');
+    if (!response.ok) throw new Error('app.could-not-revoke');
   },
   async consentInfo(requestId) {
     const body = await json<{

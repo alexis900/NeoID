@@ -41,7 +41,7 @@ export function MfaSettings({
     try {
       setEnrollment(await client.enrollMfa(enrollPassword));
     } catch {
-      setError(t('No se pudo iniciar la activación. Inténtalo de nuevo.'));
+      setError(t('account.could-not-start-enrollment-try-again'));
     } finally {
       setPending(false);
     }
@@ -61,7 +61,7 @@ export function MfaSettings({
       setEnrollCode('');
       if (codes.length === 0 || codes.some((code) => code.trim() === '')) {
         setError(
-          t('La activación se completó, pero no se pudieron mostrar los códigos de recuperación.'),
+          t('common.enrollment-completed-but-the-recovery-codes-could'),
         );
       } else {
         setRecoveryCodes(codes);
@@ -72,9 +72,9 @@ export function MfaSettings({
         // The factor is already active; a status refresh failure must not hide
         // the one-time recovery codes.
       }
-      notify({ title: t('Verificación en dos pasos activada'), tone: 'success' });
+      notify({ title: t('account.two-step-verification-enabled'), tone: 'success' });
     } catch {
-      setError(t('Código no válido. Revisa el código de tu aplicación autenticadora.'));
+      setError(t('account.invalid-code-check-the-code-in-your'));
     } finally {
       setPending(false);
     }
@@ -96,9 +96,9 @@ export function MfaSettings({
         confirmedAt: null,
         recoveryRemaining: 0,
       });
-      notify({ title: t('Verificación en dos pasos desactivada'), tone: 'success' });
+      notify({ title: t('account.two-step-verification-disabled'), tone: 'success' });
     } catch {
-      setError(t('No se pudo desactivar. Revisa la contraseña y el código.'));
+      setError(t('account.could-not-disable-it-check-the-password'));
     } finally {
       setPending(false);
     }
@@ -113,7 +113,7 @@ export function MfaSettings({
       setRegenerateOpen(false);
       setRegenerateCode('');
       if (codes.length === 0 || codes.some((code) => code.trim() === '')) {
-        setError(t('La activación se completó, pero no se pudieron mostrar los códigos de recuperación.'));
+        setError(t('common.enrollment-completed-but-the-recovery-codes-could'));
       } else {
         setRecoveryCodes(codes);
       }
@@ -122,10 +122,10 @@ export function MfaSettings({
       } catch {
         // Keep the one-time codes visible even if the status refresh fails.
       }
-      notify({ title: t('Códigos regenerados'), tone: 'success' });
+      notify({ title: t('account.codes-regenerated'), tone: 'success' });
     } catch {
       setError(
-        t('No se pudieron regenerar los códigos. Revisa el código e inténtalo de nuevo.'),
+        t('account.could-not-regenerate-the-codes-check-the'),
       );
     } finally {
       setPending(false);
@@ -135,37 +135,37 @@ export function MfaSettings({
   return (
     <>
       <Stack gap={4}>
-        <h2>{t('Verificación en dos pasos')}</h2>
-        {status === undefined ? <LoadingState label={t('Cargando verificación')} /> : null}
+        <h2>{t('account.two-step-verification')}</h2>
+        {status === undefined ? <LoadingState label={t('account.loading-two-step-verification')} /> : null}
         {status === null ? (
-          <Alert tone="error" title={t('Error')}>
-            {t('No se pudo cargar la verificación en dos pasos.')}
+          <Alert tone="error" title={t('common.error')}>
+            {t('account.could-not-load-two-step-verification')}
           </Alert>
         ) : null}
         {error ? (
-          <Alert tone="error" title={t('Error')}>
+          <Alert tone="error" title={t('common.error')}>
             {error}
           </Alert>
         ) : null}
         {status?.enabled ? (
           <Stack gap={3}>
-            <Alert tone="success" title={t('Activa')}>
-              {t('Se pedirá un código al iniciar sesión y antes de operaciones sensibles.')}
+            <Alert tone="success" title={t('account.enabled')}>
+              {t('account.a-code-will-be-requested-at-sign')}
             </Alert>
             <p>
-              {t('Códigos de recuperación disponibles:')}{' '}
+              {t('account.available-recovery-codes')}{' '}
               <strong>{status.recoveryRemaining}</strong>
             </p>
             <TextField
-              label={t('Código de verificación')}
-              hint={t('Código actual o uno de tus códigos de recuperación.')}
+              label={t('account.verification-code')}
+              hint={t('account.current-code-or-one-of-your-recovery')}
               inputMode="numeric"
               autoComplete="one-time-code"
               value={verificationCode}
               onChange={(event) => setVerificationCode(event.currentTarget.value)}
             />
             <TextField
-              label={t('Contraseña actual')}
+              label={t('account.current-password')}
               type="password"
               value={disablePassword}
               onChange={(event) => setDisablePassword(event.currentTarget.value)}
@@ -178,40 +178,40 @@ export function MfaSettings({
                 setRegenerateOpen(true);
               }}
             >
-              {t('Regenerar códigos de recuperación')}
+              {t('account.regenerate-recovery-codes')}
             </Button>
             <Button
               variant="danger"
               loading={pending}
-              loadingLabel={t('Desactivando')}
+              loadingLabel={t('account.disabling')}
               onClick={disableMfa}
             >
-              {t('Desactivar verificación en dos pasos')}
+              {t('account.disable-two-step-verification')}
             </Button>
           </Stack>
         ) : status ? (
           <Stack gap={3}>
             <p>
-              {t('Añade un segundo factor con una aplicación autenticadora compatible con TOTP.')}
+              {t('account.add-a-second-factor-with-a-totp')}
             </p>
             <TextField
-              label={t('Contraseña actual')}
-              hint={t('La necesitas para confirmar la inscripción.')}
+              label={t('account.current-password')}
+              hint={t('mfa.enrollment-code-hint')}
               type="password"
               autoComplete="current-password"
               required
               value={enrollPassword}
               onChange={(event) => setEnrollPassword(event.currentTarget.value)}
             />
-            <Button loading={pending} loadingLabel={t('Preparando')} onClick={startEnrollment}>
-              {t('Activar verificación en dos pasos')}
+            <Button loading={pending} loadingLabel={t('account.preparing')} onClick={startEnrollment}>
+              {t('account.enable-two-step-verification')}
             </Button>
           </Stack>
         ) : null}
         {recoveryCodes ? (
           <RecoveryCodesPanel
             codes={recoveryCodes}
-            confirmLabel={t('He guardado los códigos')}
+            confirmLabel={t('common.i-have-saved-the-codes')}
             onConfirm={() => setRecoveryCodes(null)}
           />
         ) : null}
@@ -219,43 +219,43 @@ export function MfaSettings({
 
       <Dialog
         open={enrollment !== null}
-        title={t('Activar verificación en dos pasos')}
-        closeLabel={t('Cerrar')}
+        title={t('account.enable-two-step-verification')}
+        closeLabel={t('common.close')}
         onClose={() => setEnrollment(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setEnrollment(null)}>
-              {t('Cancelar')}
+              {t('common.cancel')}
             </Button>
-            <Button loading={pending} loadingLabel={t('Comprobando')} onClick={confirmEnrollment}>
-              {t('Confirmar código')}
+            <Button loading={pending} loadingLabel={t('account.checking')} onClick={confirmEnrollment}>
+              {t('account.confirm-code')}
             </Button>
           </>
         }
       >
         {enrollment ? (
           <Stack gap={4}>
-            <p>{t('Escanea el código QR con tu aplicación autenticadora.')}</p>
+            <p>{t('account.scan-the-qr-code-with-your-authenticator')}</p>
             {enrollment.qrDataUri ? (
               <img
                 src={enrollment.qrDataUri}
-                alt={t('Código QR de activación')}
+                alt={t('account.enrollment-qr-code')}
                 width={192}
                 height={192}
               />
             ) : null}
             <p>
-              {t('O introduce este secreto:')} <code>{enrollment.secret}</code>
+              {t('account.or-enter-this-secret')} <code>{enrollment.secret}</code>
             </p>
             <TextField
-              label={t('Código de verificación')}
+              label={t('account.verification-code')}
               inputMode="numeric"
               autoComplete="one-time-code"
               value={enrollCode}
               onChange={(event) => setEnrollCode(event.currentTarget.value)}
             />
             {error ? (
-              <Alert tone="error" title={t('Error')}>
+              <Alert tone="error" title={t('common.error')}>
                 {error}
               </Alert>
             ) : null}
@@ -265,32 +265,32 @@ export function MfaSettings({
 
       <Dialog
         open={regenerateOpen}
-        title={t('Regenerar códigos de recuperación')}
-        closeLabel={t('Cerrar')}
+        title={t('account.regenerate-recovery-codes')}
+        closeLabel={t('common.close')}
         onClose={() => setRegenerateOpen(false)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setRegenerateOpen(false)}>
-              {t('Cancelar')}
+              {t('common.cancel')}
             </Button>
-            <Button loading={pending} loadingLabel={t('Verificando')} onClick={regenerateRecoveryCodes}>
-              {t('Regenerar')}
+            <Button loading={pending} loadingLabel={t('account.verifying')} onClick={regenerateRecoveryCodes}>
+              {t('account.regenerate')}
             </Button>
           </>
         }
       >
         <Stack gap={3}>
-          <Alert tone="warning" title={t('Guárdalos ahora')}>
-            {t('Se invalidarán los códigos anteriores.')}
+          <Alert tone="warning" title={t('app.save-them-now')}>
+            {t('account.the-previous-codes-will-stop-working')}
           </Alert>
           {error ? (
-            <Alert tone="error" title={t('Error')}>
+            <Alert tone="error" title={t('common.error')}>
               {error}
             </Alert>
           ) : null}
           <TextField
-            label={t('Código de verificación')}
-            hint={t('Código actual o uno de tus códigos de recuperación.')}
+            label={t('account.verification-code')}
+            hint={t('account.current-code-or-one-of-your-recovery')}
             inputMode="numeric"
             autoComplete="one-time-code"
             value={regenerateCode}

@@ -39,7 +39,7 @@ export function MfaVerificationScreen({
       setCode('');
       onVerified();
     } catch {
-      setError(t('El código no es válido. Inténtalo de nuevo.'));
+      setError(t('account.the-code-is-invalid-try-again'));
     } finally {
       setPending(false);
     }
@@ -69,15 +69,15 @@ export function MfaVerificationScreen({
         markSrc={branding.logoUrl ?? undefined}
         productName={branding.productName}
       />
-      <h1>{t('Verifica tu identidad')}</h1>
+      <h1>{t('auth.verify-your-identity')}</h1>
       <p>
-        {t('La organización activa exige un segundo factor. Verifica con tu passkey o introduce el código de tu aplicación autenticadora.')}
+        {t('auth.the-active-organization-requires-a-second-factor')}
       </p>
       <Stack gap={4}>
         {showTotp ? (
           <TextField
-            label={t('Código de verificación')}
-            hint={t('Código de 6 dígitos o uno de tus códigos de recuperación.')}
+            label={t('account.verification-code')}
+            hint={t('auth.6-digit-code-or-one-of-your')}
             inputMode="numeric"
             autoComplete="one-time-code"
             required
@@ -86,29 +86,29 @@ export function MfaVerificationScreen({
           />
         ) : null}
         {error ? (
-          <Alert tone="error" title={t('Error')}>
+          <Alert tone="error" title={t('common.error')}>
             {error}
           </Alert>
         ) : null}
         <Button
           loading={pending}
-          loadingLabel={t('Verificando')}
+          loadingLabel={t('account.verifying')}
           onClick={showTotp ? submitTotp : submitPasskey}
         >
-          {showTotp ? t('Verificar') : t('Usar passkey')}
+          {showTotp ? t('auth.verify') : t('account.use-passkey')}
         </Button>
         {mfaEnabled && canPasskey && showTotp ? (
           <Button variant="secondary" onClick={() => setUseTotp(false)}>
-            {t('Usar passkey')}
+            {t('account.use-passkey')}
           </Button>
         ) : null}
         {mfaEnabled && canPasskey && !showTotp ? (
           <Button variant="secondary" onClick={() => setUseTotp(true)}>
-            {t('Usar código de verificación')}
+            {t('auth.use-verification-code')}
           </Button>
         ) : null}
         <Button variant="tertiary" onClick={onLogout}>
-          {t('Cerrar sesión')}
+          {t('auth.sign-out')}
         </Button>
       </Stack>
     </main>

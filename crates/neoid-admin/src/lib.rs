@@ -79,6 +79,8 @@ pub struct AdminUser {
     pub has_password: bool,
     /// Whether a confirmed second factor is active.
     pub mfa_enabled: bool,
+    /// Whether the identity has a profile image.
+    pub has_avatar: bool,
     /// Whether the identity is a platform administrator.
     pub is_admin: bool,
     /// Creation date.
@@ -389,6 +391,7 @@ impl AdminService {
                     ) AS mfa_enabled,
                     EXISTS (SELECT 1 FROM platform_admins a WHERE a.identity_id = i.id)
                       AS is_admin,
+                    i.avatar_token IS NOT NULL AS has_avatar,
                     COALESCE(
                       json_agg(
                         json_build_object(
@@ -433,6 +436,7 @@ impl AdminService {
                     theme: row.try_get("theme")?,
                     has_password: row.try_get("has_password")?,
                     mfa_enabled: row.try_get("mfa_enabled")?,
+                    has_avatar: row.try_get("has_avatar")?,
                     is_admin: row.try_get("is_admin")?,
                     created_at: row.try_get("created_at")?,
                     updated_at: row.try_get("updated_at")?,

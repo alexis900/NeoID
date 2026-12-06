@@ -36,6 +36,36 @@
         }
       }
     },
+    "/avatars/{token}": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Serves an avatar by its unguessable token.",
+        "description": "The response is cacheable and may be embedded from other origins, so any\napplication that receives the URL in the `picture` claim can show it.",
+        "operationId": "image",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "description": "Current avatar token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Image bytes",
+            "content": {
+              "image/png": {}
+            }
+          },
+          "404": {}
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "tags": [
@@ -569,6 +599,41 @@
           "403": {},
           "404": {},
           "409": {}
+        }
+      }
+    },
+    "/v1/auth/avatar": {
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Uploads the profile image of the current identity.",
+        "description": "Raw image body. Content-Type must be image/png, image/jpeg or image/webp.",
+        "operationId": "upload",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AvatarResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "413": {},
+          "415": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Removes the profile image of the current identity.",
+        "operationId": "remove",
+        "responses": {
+          "204": {},
+          "401": {}
         }
       }
     },
@@ -2254,6 +2319,7 @@
           "theme",
           "has_password",
           "mfa_enabled",
+          "has_avatar",
           "is_admin",
           "created_at",
           "updated_at",
@@ -2286,6 +2352,10 @@
           "email_verified": {
             "type": "boolean",
             "description": "Whether the primary email is verified."
+          },
+          "has_avatar": {
+            "type": "boolean",
+            "description": "Whether the identity has a profile image."
           },
           "has_password": {
             "type": "boolean",
@@ -2479,6 +2549,24 @@
           },
           "public_key": {
             "description": "WebAuthn `PublicKeyCredentialRequestOptions` JSON."
+          }
+        }
+      },
+      "AvatarResponse": {
+        "type": "object",
+        "description": "Result of a successful avatar upload.",
+        "required": [
+          "url",
+          "content_type"
+        ],
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "description": "Media type of the stored image."
+          },
+          "url": {
+            "type": "string",
+            "description": "Public URL that serves the image."
           }
         }
       },
@@ -3735,6 +3823,13 @@
             },
             "description": "Authentication methods used by this session."
           },
+          "avatar_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Public URL of the profile image, when one is set."
+          },
           "identity_id": {
             "type": "string",
             "format": "uuid",
@@ -4084,6 +4179,13 @@
               "type": "string"
             },
             "description": "Application permissions."
+          },
+          "picture": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Profile image URL."
           },
           "roles": {
             "type": [

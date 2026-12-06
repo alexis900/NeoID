@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { after, before, describe, it } from 'node:test';
 import React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToStaticMarkup as renderRaw } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 
@@ -26,6 +26,11 @@ let ConsentScreen;
 let OrganizationChoiceScreen;
 let ToastProvider;
 let mockClient;
+let I18nProvider;
+
+function renderToStaticMarkup(element) {
+  return renderRaw(React.createElement(I18nProvider, { locale: 'es' }, element));
+}
 
 before(async () => {
   server = await createServer({
@@ -48,6 +53,7 @@ before(async () => {
   ({ OrganizationChoiceScreen } = await server.ssrLoadModule('./src/auth/OrganizationChoiceScreen.tsx'));
   ({ ToastProvider } = await server.ssrLoadModule('@neoui/react'));
   ({ mockClient } = await server.ssrLoadModule('./src/api/mock.ts'));
+  ({ I18nProvider } = await server.ssrLoadModule('./src/i18n.tsx'));
 });
 
 after(async () => {

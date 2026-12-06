@@ -43,7 +43,7 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
       .catch(() => {
         if (active) {
           setPasskeys(null);
-          setError(t('No se pudieron cargar las passkeys.'));
+          setError(t('account.could-not-load-passkeys'));
         }
       });
     return () => {
@@ -53,7 +53,7 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
 
   async function register() {
     if (name.trim() === '' || password === '') {
-      setError(t('Escribe un nombre y tu contraseña actual.'));
+      setError(t('account.enter-a-name-and-your-current-password'));
       return;
     }
     setPending(true);
@@ -74,12 +74,12 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
       setName('');
       setPassword('');
       setStepUpRequired(false);
-      notify({ title: t('Passkey registrada'), tone: 'success' });
+      notify({ title: t('account.passkey-registered'), tone: 'success' });
     } catch (cause) {
       if (cause instanceof StepUpRequiredError) {
         setStepUpRequired(true);
         setError(
-          t('Tu sesión necesita un código de verificación. Introdúcelo y vuelve a intentarlo.'),
+          t('mfa.verification-code-required'),
         );
       } else {
         console.error('passkey registration failed', cause);
@@ -98,7 +98,7 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
       const credential = await getPasskey(start.publicKey);
       await client.finishPasskeyStepUp(start.challengeId, credential);
       setStepUpRequired(false);
-      notify({ title: t('Sesión elevada'), tone: 'success' });
+      notify({ title: t('account.session-elevated'), tone: 'success' });
     } catch (cause) {
       console.error('passkey step-up failed', cause);
       setError(t(passkeyErrorKey(cause, 'login')));
@@ -109,7 +109,7 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
 
   async function rename() {
     if (!renameTarget || renameName.trim() === '' || renamePassword === '') {
-      setError(t('Escribe un nombre y tu contraseña actual.'));
+      setError(t('account.enter-a-name-and-your-current-password'));
       return;
     }
     setPending(true);
@@ -128,15 +128,15 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
       setRenameTarget(null);
       setRenameName('');
       setRenamePassword('');
-      notify({ title: t('Passkey renombrada'), tone: 'success' });
+      notify({ title: t('account.passkey-renamed'), tone: 'success' });
     } catch (cause) {
       if (cause instanceof StepUpRequiredError) {
         setStepUpRequired(true);
         setError(
-          t('Tu sesión necesita un código de verificación. Introdúcelo y vuelve a intentarlo.'),
+          t('mfa.verification-code-required'),
         );
       } else {
-        setError(t('No se pudo renombrar la passkey.'));
+        setError(t('account.could-not-rename-the-passkey'));
       }
     } finally {
       setPending(false);
@@ -145,7 +145,7 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
 
   async function remove() {
     if (!deleteTarget || deletePassword === '') {
-      setError(t('Escribe tu contraseña actual.'));
+      setError(t('account.enter-your-current-password'));
       return;
     }
     setPending(true);
@@ -157,15 +157,15 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
       );
       setDeleteTarget(null);
       setDeletePassword('');
-      notify({ title: t('Passkey eliminada'), tone: 'success' });
+      notify({ title: t('account.passkey-removed'), tone: 'success' });
     } catch (cause) {
       if (cause instanceof StepUpRequiredError) {
         setStepUpRequired(true);
         setError(
-          t('Tu sesión necesita un código de verificación. Introdúcelo y vuelve a intentarlo.'),
+          t('mfa.verification-code-required'),
         );
       } else {
-        setError(t('No se pudo eliminar la passkey.'));
+        setError(t('account.could-not-remove-the-passkey'));
       }
     } finally {
       setPending(false);
@@ -175,35 +175,35 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
   return (
     <>
       <Stack gap={4}>
-        <h2>{t('Passkeys')}</h2>
+        <h2>{t('account.passkeys')}</h2>
         <p>
-          {t('Añade una passkey para iniciar sesión con la biometría o el desbloqueo de tu dispositivo.')}
+          {t('account.add-a-passkey-to-sign-in-with')}
         </p>
         {!webauthnAvailable() ? (
-          <Alert tone="info" title={t('Passkeys no disponibles')}>
-            {t('Tu navegador no admite passkeys.')}
+          <Alert tone="info" title={t('account.passkeys-unavailable')}>
+            {t('account.your-browser-does-not-support-passkeys')}
           </Alert>
         ) : null}
         {error ? (
-          <Alert tone="error" title={t('Error')}>
+          <Alert tone="error" title={t('common.error')}>
             {error}
           </Alert>
         ) : null}
-        {passkeys === undefined ? <LoadingState label={t('Cargando passkeys')} /> : null}
+        {passkeys === undefined ? <LoadingState label={t('account.loading-passkeys')} /> : null}
         {passkeys === null ? (
-          <Alert tone="error" title={t('Error')}>
-            {t('No se pudieron cargar las passkeys.')}
+          <Alert tone="error" title={t('common.error')}>
+            {t('account.could-not-load-passkeys')}
           </Alert>
         ) : null}
-        {passkeys?.length === 0 ? <p>{t('No tienes passkeys registradas.')}</p> : null}
+        {passkeys?.length === 0 ? <p>{t('account.you-have-no-registered-passkeys')}</p> : null}
         {passkeys?.map((passkey) => (
           <Stack key={passkey.id} gap={2}>
             <strong>{passkey.name}</strong>
             <p>
-              {t('Creada')}: {passkey.createdAt}
+              {t('account.created')}: {passkey.createdAt}
               {passkey.lastUsedAt
-                ? ` · ${t('Último uso')}: ${passkey.lastUsedAt}`
-                : ` · ${t('Último uso')}: ${t('Nunca')}`}
+                ? ` · ${t('account.last-used')}: ${passkey.lastUsedAt}`
+                : ` · ${t('account.last-used')}: ${t('account.never')}`}
             </p>
             <Stack gap={2}>
               <Button
@@ -215,7 +215,7 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
                   setError(null);
                 }}
               >
-                {t('Renombrar passkey')}
+                {t('account.rename-passkey')}
               </Button>
               <Button
                 variant="danger"
@@ -225,23 +225,23 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
                   setError(null);
                 }}
               >
-                {t('Eliminar passkey')}
+                {t('account.remove-passkey')}
               </Button>
             </Stack>
           </Stack>
         ))}
         {webauthnAvailable() ? (
           <Stack gap={3}>
-            <h3>{t('Añadir passkey')}</h3>
+            <h3>{t('account.add-passkey')}</h3>
             <TextField
-              label={t('Nombre de la passkey')}
-              hint={t('Por ejemplo, «Móvil» o «Portátil».')}
+              label={t('account.passkey-name')}
+              hint={t('account.for-example-phone-or-laptop')}
               value={name}
               onChange={(event) => setName(event.currentTarget.value)}
             />
             <TextField
-              label={t('Contraseña actual')}
-              hint={t('La necesitas para confirmar la inscripción.')}
+              label={t('account.current-password')}
+              hint={t('mfa.enrollment-code-hint')}
               type="password"
               autoComplete="current-password"
               value={password}
@@ -250,8 +250,8 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
             {stepUpRequired ? (
               <>
                 <TextField
-                  label={t('Código de verificación')}
-                  hint={t('Código actual de tu aplicación autenticadora.')}
+                  label={t('account.verification-code')}
+                  hint={t('mfa.current-code-hint')}
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   value={stepUpCode}
@@ -261,16 +261,16 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
                   <Button
                     variant="secondary"
                     loading={pending}
-                    loadingLabel={t('Verificando')}
+                    loadingLabel={t('account.verifying')}
                     onClick={elevateWithPasskey}
                   >
-                    {t('Usar passkey')}
+                    {t('account.use-passkey')}
                   </Button>
                 ) : null}
               </>
             ) : null}
-            <Button loading={pending} loadingLabel={t('Preparando')} onClick={register}>
-              {t('Añadir passkey')}
+            <Button loading={pending} loadingLabel={t('account.preparing')} onClick={register}>
+              {t('account.add-passkey')}
             </Button>
           </Stack>
         ) : null}
@@ -278,33 +278,33 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
 
       <Dialog
         open={renameTarget !== null}
-        title={t('Renombrar passkey')}
-        closeLabel={t('Cerrar')}
+        title={t('account.rename-passkey')}
+        closeLabel={t('common.close')}
         onClose={() => setRenameTarget(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setRenameTarget(null)}>
-              {t('Cancelar')}
+              {t('common.cancel')}
             </Button>
-            <Button loading={pending} loadingLabel={t('Guardando')} onClick={rename}>
-              {t('Guardar nombre')}
+            <Button loading={pending} loadingLabel={t('common.saving')} onClick={rename}>
+              {t('account.save-name')}
             </Button>
           </>
         }
       >
         <Stack gap={3}>
           {error ? (
-            <Alert tone="error" title={t('Error')}>
+            <Alert tone="error" title={t('common.error')}>
               {error}
             </Alert>
           ) : null}
           <TextField
-            label={t('Nombre de la passkey')}
+            label={t('account.passkey-name')}
             value={renameName}
             onChange={(event) => setRenameName(event.currentTarget.value)}
           />
           <TextField
-            label={t('Contraseña actual')}
+            label={t('account.current-password')}
             type="password"
             autoComplete="current-password"
             value={renamePassword}
@@ -315,36 +315,36 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
 
       <Dialog
         open={deleteTarget !== null}
-        title={t('Eliminar passkey')}
-        closeLabel={t('Cerrar')}
+        title={t('account.remove-passkey')}
+        closeLabel={t('common.close')}
         onClose={() => setDeleteTarget(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
-              {t('Cancelar')}
+              {t('common.cancel')}
             </Button>
             <Button
               variant="danger"
               loading={pending}
-              loadingLabel={t('Eliminando')}
+              loadingLabel={t('account.removing')}
               onClick={remove}
             >
-              {t('Eliminar passkey')}
+              {t('account.remove-passkey')}
             </Button>
           </>
         }
       >
         <Stack gap={3}>
-          <Alert tone="warning" title={t('Eliminar passkey')}>
-            {t('Esta passkey dejará de servir para iniciar sesión.')}
+          <Alert tone="warning" title={t('account.remove-passkey')}>
+            {t('account.this-passkey-will-stop-working-for-sign')}
           </Alert>
           {error ? (
-            <Alert tone="error" title={t('Error')}>
+            <Alert tone="error" title={t('common.error')}>
               {error}
             </Alert>
           ) : null}
           <TextField
-            label={t('Contraseña actual')}
+            label={t('account.current-password')}
             type="password"
             autoComplete="current-password"
             value={deletePassword}

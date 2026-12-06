@@ -338,6 +338,35 @@ fn default_mail_tls() -> bool {
     true
 }
 
+/// Profile image storage.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AvatarConfig {
+    /// Directory that holds the uploaded images.
+    #[serde(default = "default_avatar_directory")]
+    pub directory: std::path::PathBuf,
+    /// Maximum accepted upload size in bytes.
+    #[serde(default = "default_avatar_max_bytes")]
+    pub max_bytes: usize,
+}
+
+impl Default for AvatarConfig {
+    fn default() -> Self {
+        Self {
+            directory: default_avatar_directory(),
+            max_bytes: default_avatar_max_bytes(),
+        }
+    }
+}
+
+fn default_avatar_directory() -> std::path::PathBuf {
+    std::path::PathBuf::from("var/avatars")
+}
+
+fn default_avatar_max_bytes() -> usize {
+    2 * 1024 * 1024
+}
+
 fn default_oauth2_tenant() -> String {
     "consumers".to_owned()
 }
@@ -443,6 +472,9 @@ pub struct Config {
     /// Outbound email.
     #[serde(default)]
     pub email: EmailConfig,
+    /// Profile images.
+    #[serde(default)]
+    pub avatar: AvatarConfig,
 }
 
 /// Configuration failure. Never includes secret values.
@@ -636,6 +668,14 @@ impl Config {
         if let Some(value) = lookup("NEOID_EMAIL_OAUTH2_SCOPE") {
             self.email.oauth2.scope = value;
         }
+        if let Some(value) = lookup("NEOID_AVATAR_DIRECTORY") {
+            self.avatar.directory = std::path::PathBuf::from(value);
+        }
+        if let Some(value) = lookup("NEOID_AVATAR_MAX_BYTES") {
+            self.avatar.max_bytes = value.parse().map_err(|_| ConfigError::Environment {
+                variable: "NEOID_AVATAR_MAX_BYTES",
+            })?;
+        }
         if let Some(value) = lookup("NEOID_ADMIN_IDENTITIES") {
             let mut identities = Vec::new();
             for item in value
@@ -662,6 +702,7 @@ impl Config {
     }
 
     /// Applies the rules that depend on the environment.
+    #[allow(clippy::too_many_lines)]
     pub fn validate(&self) -> Result<(), ConfigError> {
         let production = self.environment.is_production();
 
@@ -718,6 +759,7 @@ impl Config {
         if self.email.mode == EmailMode::File && self.email.directory.is_empty() {
             return Err(invalid("email.directory", "must not be empty"));
         }
+        self.validate_avatar()?;
         if self.email.mode == EmailMode::Smtp
             && self.email.auth == EmailAuth::OAuth2
             && !self.email.oauth2.is_configured()
@@ -767,6 +809,19 @@ impl Config {
 
         self.validate_webauthn(production)?;
 
+        Ok(())
+    }
+
+    fn validate_avatar(&self) -> Result<(), ConfigError> {
+        if self.avatar.directory.as_os_str().is_empty() {
+            return Err(invalid("avatar.directory", "must not be empty"));
+        }
+        if !(1024..=2 * 1024 * 1024).contains(&self.avatar.max_bytes) {
+            return Err(invalid(
+                "avatar.max_bytes",
+                "must be between 1024 and 2097152 bytes",
+            ));
+        }
         Ok(())
     }
 
@@ -847,6 +902,8 @@ const ENVIRONMENT_VARIABLES: &[&str] = &[
     "NEOID_EMAIL_OAUTH2_TENANT",
     "NEOID_EMAIL_OAUTH2_CLIENT_SECRET",
     "NEOID_EMAIL_OAUTH2_SCOPE",
+    "NEOID_AVATAR_DIRECTORY",
+    "NEOID_AVATAR_MAX_BYTES",
 ];
 
 /// Reads every override from the process environment.
