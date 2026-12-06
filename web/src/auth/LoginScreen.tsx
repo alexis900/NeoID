@@ -43,6 +43,7 @@ export function LoginScreen({
   const [token, setToken] = useState(initialResetToken ?? '');
   const [challenge, setChallenge] = useState<string | null>(null);
   const [methods, setMethods] = useState<string[]>([]);
+  const [useTotp, setUseTotp] = useState(false);
   const [mfaCode, setMfaCode] = useState('');
   const [passkeyName, setPasskeyName] = useState('');
   const [enrollmentRequired, setEnrollmentRequired] = useState(
@@ -86,10 +87,17 @@ export function LoginScreen({
               t('Tu organización exige un segundo factor. Configúralo para continuar.'),
             );
           } else if (result.mfaRequired && result.challenge) {
+            const available = result.methods ?? ['totp'];
+            const canPasskey = available.includes('webauthn') && webauthnAvailable();
             setChallenge(result.challenge);
-            setMethods(result.methods ?? ['totp']);
+            setMethods(available);
+            setUseTotp(!canPasskey);
             setPassword('');
-            setNotice(t('Elige cómo completar la verificación.'));
+            setNotice(
+              available.includes('webauthn')
+                ? t('Usa tu passkey para completar la verificación.')
+                : t('Introduce el código de tu aplicación autenticadora.'),
+            );
           } else {
             onAuthenticated();
           }
@@ -198,6 +206,11 @@ export function LoginScreen({
       setPending(false);
     }
   }
+
+  const canPasskey =
+    challenge !== null && methods.includes('webauthn') && webauthnAvailable();
+  const canTotp = challenge !== null && methods.includes('totp');
+  const showTotpForm = canTotp && (useTotp || !canPasskey);
 
   const dark =
     typeof document !== 'undefined' &&
@@ -316,7 +329,7 @@ export function LoginScreen({
           )
         ) : challenge ? (
           <>
-            {methods.includes('totp') ? (
+            {showTotpForm ? (
               <TextField
                 label={t('Código de verificación')}
                 hint={t('Código de 6 dígitos o uno de tus códigos de recuperación.')}
@@ -365,8 +378,10 @@ export function LoginScreen({
           onClick={
             enrollmentRequired && !enrollment
               ? startEnrollment
-              : challenge && !methods.includes('totp')
-                ? usePasskey
+              : challenge
+                ? showTotpForm
+                  ? submit
+                  : usePasskey
                 : submit
           }
         >
@@ -375,16 +390,20 @@ export function LoginScreen({
               ? t('Verificar')
               : t('Configurar segundo factor')
             : challenge
-              ? methods.includes('totp')
+              ? showTotpForm
                 ? t('Verificar')
                 : t('Usar passkey')
               : mode === 'login'
                 ? t('Entrar')
                 : t('Continuar')}
         </Button>
-        {challenge && methods.includes('totp') && methods.includes('webauthn') && webauthnAvailable() ? (
-          <Button variant="secondary" loading={pending} onClick={usePasskey}>
-            {t('Usar passkey')}
+        {challenge && canPasskey && canTotp ? (
+          <Button
+            variant="secondary"
+            loading={pending}
+            onClick={() => setUseTotp(!showTotpForm)}
+          >
+            {showTotpForm ? t('Usar passkey') : t('Usar código de verificación')}
           </Button>
         ) : null}
         {challenge ? (
@@ -393,6 +412,7 @@ export function LoginScreen({
             onClick={() => {
               setChallenge(null);
               setMethods([]);
+              setUseTotp(false);
               setMfaCode('');
               setNotice(null);
               setError(null);

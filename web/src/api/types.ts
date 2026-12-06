@@ -95,6 +95,7 @@ export type AuthSession = {
   timezone: string;
   notifySecurityEmail: boolean;
   mfaEnabled: boolean;
+  passkeyEnabled: boolean;
   amr: string[];
   aal: number;
   stepUpFresh: boolean;
@@ -254,6 +255,8 @@ export interface ApiClient {
     name: string,
     credential: unknown,
   ): Promise<Passkey>;
+  startPasskeyStepUp(): Promise<PasskeyLoginStart>;
+  finishPasskeyStepUp(challengeId: string, credential: unknown): Promise<void>;
   listPasskeys(): Promise<Passkey[]>;
   renamePasskey(id: string, name: string, password: string): Promise<Passkey>;
   deletePasskey(id: string, password: string): Promise<void>;

@@ -46,6 +46,7 @@ export function Shell({
   timezone,
   notifySecurityEmail,
   mfaEnabled,
+  passkeyEnabled,
   stepUpFresh,
   onSessionChange,
 }: {
@@ -61,6 +62,7 @@ export function Shell({
   timezone: string;
   notifySecurityEmail: boolean;
   mfaEnabled: boolean;
+  passkeyEnabled: boolean;
   stepUpFresh: boolean;
   onSessionChange: () => void;
 }) {
@@ -83,6 +85,7 @@ export function Shell({
   const { run: runStepUp, dialog: stepUpDialog } = useStepUp(
     client,
     mfaEnabled,
+    passkeyEnabled,
     stepUpFresh,
   );
   const [organizations, setOrganizations] = useState<Organization[]>([]);
@@ -331,6 +334,9 @@ export function Shell({
             initialTheme={theme}
             initialTimezone={timezone}
             initialNotifySecurityEmail={notifySecurityEmail}
+            mfaEnabled={mfaEnabled}
+            passkeyEnabled={passkeyEnabled}
+            stepUpFresh={stepUpFresh}
             onTheme={onTheme}
             onLocale={onLocale}
           />

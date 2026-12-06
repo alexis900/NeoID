@@ -191,6 +191,8 @@ describe('tenant MFA verification', () => {
       React.createElement(MfaVerificationScreen, {
         client: mockClient,
         branding: { productName: 'NeoID', logoUrl: null },
+        mfaEnabled: true,
+        passkeyEnabled: false,
         onVerified() {},
         onLogout() {},
       }),

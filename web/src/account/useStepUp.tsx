@@ -1,18 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Dialog, Stack, TextField } from '@neoui/react';
 import { useI18n } from '../i18n.js';
+import { getPasskey, passkeyErrorKey, webauthnAvailable } from '../auth/webauthn.js';
 import type { ApiClient } from '../api/types.js';
 
 /**
  * Runs an administrative action behind a step-up prompt when the session is
- * not freshly elevated.
+ * not freshly elevated. Passkeys are offered first; TOTP remains the fallback.
  */
 export function useStepUp(
   client: ApiClient,
   mfaEnabled: boolean,
+  passkeyEnabled: boolean,
   initialFresh: boolean,
 ) {
   const { t } = useI18n();
+  const canPasskey = passkeyEnabled && webauthnAvailable();
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState('');
   const [pending, setPending] = useState(false);
@@ -36,7 +39,7 @@ export function useStepUp(
   }, []);
 
   function run(next: () => Promise<void>) {
-    if (!mfaEnabled || fresh) {
+    if ((!mfaEnabled && !passkeyEnabled) || fresh) {
       void next();
       return;
     }
@@ -46,19 +49,39 @@ export function useStepUp(
     setOpen(true);
   }
 
-  async function confirm() {
+  async function complete() {
+    freshUntil.current = Date.now() + 5 * 60 * 1000;
+    setFresh(true);
+    setOpen(false);
+    const pendingAction = action;
+    setAction(null);
+    await pendingAction?.();
+  }
+
+  async function confirmTotp() {
     setPending(true);
     setError(null);
     try {
       await client.stepUp(code.trim());
-      freshUntil.current = Date.now() + 5 * 60 * 1000;
-      setFresh(true);
-      setOpen(false);
-      const pendingAction = action;
-      setAction(null);
-      await pendingAction?.();
+      await complete();
     } catch {
       setError(t('El código no es válido. Inténtalo de nuevo.'));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function confirmPasskey() {
+    setPending(true);
+    setError(null);
+    try {
+      const start = await client.startPasskeyStepUp();
+      const credential = await getPasskey(start.publicKey);
+      await client.finishPasskeyStepUp(start.challengeId, credential);
+      await complete();
+    } catch (cause) {
+      console.error('passkey step-up failed', cause);
+      setError(t(passkeyErrorKey(cause, 'login')));
     } finally {
       setPending(false);
     }
@@ -75,9 +98,11 @@ export function useStepUp(
           <Button variant="secondary" onClick={() => setOpen(false)}>
             {t('Cancelar')}
           </Button>
-          <Button loading={pending} loadingLabel={t('Verificando')} onClick={confirm}>
-            {t('Verificar')}
-          </Button>
+          {mfaEnabled ? (
+            <Button loading={pending} loadingLabel={t('Verificando')} onClick={confirmTotp}>
+              {t('Verificar')}
+            </Button>
+          ) : null}
         </>
       }
     >
@@ -87,14 +112,26 @@ export function useStepUp(
             {error}
           </Alert>
         ) : null}
-        <TextField
-          label={t('Código de verificación')}
-          hint={t('Código actual o uno de tus códigos de recuperación.')}
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          value={code}
-          onChange={(event) => setCode(event.currentTarget.value)}
-        />
+        {canPasskey ? (
+          <Button
+            variant={mfaEnabled ? 'secondary' : 'primary'}
+            loading={pending}
+            loadingLabel={t('Verificando')}
+            onClick={confirmPasskey}
+          >
+            {t('Usar passkey')}
+          </Button>
+        ) : null}
+        {mfaEnabled ? (
+          <TextField
+            label={t('Código de verificación')}
+            hint={t('Código actual o uno de tus códigos de recuperación.')}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            value={code}
+            onChange={(event) => setCode(event.currentTarget.value)}
+          />
+        ) : null}
       </Stack>
     </Dialog>
   );

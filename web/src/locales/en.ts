@@ -434,4 +434,8 @@ export const en: Record<string, string> = {
   'Esta passkey ya está registrada en este dispositivo.': 'This passkey is already registered on this device.',
   'Este navegador o dispositivo no admite passkeys.': 'This browser or device does not support passkeys.',
   'Cancelaste la operación de passkey.': 'You cancelled the passkey operation.',
+  'Usa tu passkey para completar la verificación.': 'Use your passkey to complete verification.',
+  'Usar código de verificación': 'Use verification code',
+  'La organización activa exige un segundo factor. Verifica con tu passkey o introduce el código de tu aplicación autenticadora.': 'The active organization requires a second factor. Verify with your passkey or enter the code from your authenticator app.',
+  'Sesión elevada': 'Session elevated',
 };

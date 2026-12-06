@@ -11,9 +11,11 @@ import {
 import { useI18n } from '../i18n.js';
 import {
   createPasskey,
+  getPasskey,
   passkeyErrorKey,
   webauthnAvailable,
 } from '../auth/webauthn.js';
+import { StepUpRequiredError } from '../api/http.js';
 import type { ApiClient, Passkey } from '../api/types.js';
 
 /** Passkey registration, rename and removal for the current account. */
@@ -25,6 +27,8 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [pending, setPending] = useState(false);
+  const [stepUpRequired, setStepUpRequired] = useState(false);
+  const [stepUpCode, setStepUpCode] = useState('');
   const [renameTarget, setRenameTarget] = useState<Passkey | null>(null);
   const [renameName, setRenameName] = useState('');
   const [renamePassword, setRenamePassword] = useState('');
@@ -55,6 +59,10 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
     setPending(true);
     setError(null);
     try {
+      if (stepUpCode.trim() !== '') {
+        await client.stepUp(stepUpCode.trim());
+        setStepUpCode('');
+      }
       const start = await client.startPasskeyRegistration(password);
       const credential = await createPasskey(start.publicKey);
       const passkey = await client.finishPasskeyRegistration(
@@ -65,10 +73,35 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
       setPasskeys((current) => [...(current ?? []), passkey]);
       setName('');
       setPassword('');
+      setStepUpRequired(false);
       notify({ title: t('Passkey registrada'), tone: 'success' });
     } catch (cause) {
-      console.error('passkey registration failed', cause);
-      setError(t(passkeyErrorKey(cause, 'register')));
+      if (cause instanceof StepUpRequiredError) {
+        setStepUpRequired(true);
+        setError(
+          t('Tu sesión necesita un código de verificación. Introdúcelo y vuelve a intentarlo.'),
+        );
+      } else {
+        console.error('passkey registration failed', cause);
+        setError(t(passkeyErrorKey(cause, 'register')));
+      }
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function elevateWithPasskey() {
+    setPending(true);
+    setError(null);
+    try {
+      const start = await client.startPasskeyStepUp();
+      const credential = await getPasskey(start.publicKey);
+      await client.finishPasskeyStepUp(start.challengeId, credential);
+      setStepUpRequired(false);
+      notify({ title: t('Sesión elevada'), tone: 'success' });
+    } catch (cause) {
+      console.error('passkey step-up failed', cause);
+      setError(t(passkeyErrorKey(cause, 'login')));
     } finally {
       setPending(false);
     }
@@ -96,8 +129,15 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
       setRenameName('');
       setRenamePassword('');
       notify({ title: t('Passkey renombrada'), tone: 'success' });
-    } catch {
-      setError(t('No se pudo renombrar la passkey.'));
+    } catch (cause) {
+      if (cause instanceof StepUpRequiredError) {
+        setStepUpRequired(true);
+        setError(
+          t('Tu sesión necesita un código de verificación. Introdúcelo y vuelve a intentarlo.'),
+        );
+      } else {
+        setError(t('No se pudo renombrar la passkey.'));
+      }
     } finally {
       setPending(false);
     }
@@ -118,8 +158,15 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
       setDeleteTarget(null);
       setDeletePassword('');
       notify({ title: t('Passkey eliminada'), tone: 'success' });
-    } catch {
-      setError(t('No se pudo eliminar la passkey.'));
+    } catch (cause) {
+      if (cause instanceof StepUpRequiredError) {
+        setStepUpRequired(true);
+        setError(
+          t('Tu sesión necesita un código de verificación. Introdúcelo y vuelve a intentarlo.'),
+        );
+      } else {
+        setError(t('No se pudo eliminar la passkey.'));
+      }
     } finally {
       setPending(false);
     }
@@ -200,6 +247,28 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
               value={password}
               onChange={(event) => setPassword(event.currentTarget.value)}
             />
+            {stepUpRequired ? (
+              <>
+                <TextField
+                  label={t('Código de verificación')}
+                  hint={t('Código actual de tu aplicación autenticadora.')}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  value={stepUpCode}
+                  onChange={(event) => setStepUpCode(event.currentTarget.value)}
+                />
+                {passkeys && passkeys.length > 0 && webauthnAvailable() ? (
+                  <Button
+                    variant="secondary"
+                    loading={pending}
+                    loadingLabel={t('Verificando')}
+                    onClick={elevateWithPasskey}
+                  >
+                    {t('Usar passkey')}
+                  </Button>
+                ) : null}
+              </>
+            ) : null}
             <Button loading={pending} loadingLabel={t('Preparando')} onClick={register}>
               {t('Añadir passkey')}
             </Button>

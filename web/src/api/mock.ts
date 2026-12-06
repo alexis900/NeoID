@@ -107,6 +107,7 @@ export const mockClient: ApiClient = {
       timezone: 'Europe/Madrid',
       notifySecurityEmail: true,
       mfaEnabled: false,
+      passkeyEnabled: false,
       amr: ['pwd'],
       aal: 1,
       stepUpFresh: false,
@@ -157,6 +158,20 @@ export const mockClient: ApiClient = {
       createdAt: '2026-12-06 10:00',
       lastUsedAt: null,
     };
+  },
+  async startPasskeyStepUp() {
+    return {
+      challengeId: 'passkey-step-up-demo',
+      publicKey: {
+        challenge: 'ZGVtby1jaGFsbGVuZ2U',
+        rpId: 'localhost',
+        allowCredentials: [],
+        userVerification: 'required',
+      },
+    };
+  },
+  async finishPasskeyStepUp() {
+    return;
   },
   async listPasskeys() {
     return [];

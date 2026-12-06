@@ -315,6 +315,7 @@ export const httpClient: ApiClient = {
       timezone: string;
       notify_security_email: boolean;
       mfa_enabled: boolean;
+      passkey_enabled: boolean;
       amr: string[];
       aal: number;
       step_up_fresh: boolean;
@@ -330,6 +331,7 @@ export const httpClient: ApiClient = {
       timezone: body.timezone,
       notifySecurityEmail: body.notify_security_email,
       mfaEnabled: body.mfa_enabled,
+      passkeyEnabled: body.passkey_enabled,
       amr: body.amr,
       aal: body.aal,
       stepUpFresh: body.step_up_fresh,
@@ -414,6 +416,31 @@ export const httpClient: ApiClient = {
       }),
     );
   },
+  async startPasskeyStepUp() {
+    const body = await json<{
+      challenge_id: string;
+      public_key: PasskeyLoginStart['publicKey'];
+    }>('/v1/auth/webauthn/step-up/start', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    return {
+      challengeId: body.challenge_id,
+      publicKey: body.public_key,
+    } satisfies PasskeyLoginStart;
+  },
+  async finishPasskeyStepUp(challengeId, credential) {
+    const response = await request('/v1/auth/webauthn/step-up/finish', {
+      method: 'POST',
+      body: JSON.stringify({ challenge_id: challengeId, credential }),
+    });
+    if (!response.ok) {
+      if ((await problemType(response)) === 'urn:neoid:step-up-required') {
+        throw new StepUpRequiredError();
+      }
+      throw new Error('No se pudo elevar la sesión con passkey');
+    }
+  },
   async listPasskeys() {
     const body = await json<Array<Record<string, unknown>>>('/v1/auth/webauthn/passkeys');
     return body.map(mapPasskey);
@@ -437,7 +464,12 @@ export const httpClient: ApiClient = {
         body: JSON.stringify({ password }),
       },
     );
-    if (!response.ok) throw new Error('No se pudo eliminar la passkey');
+    if (!response.ok) {
+      if ((await problemType(response)) === 'urn:neoid:step-up-required') {
+        throw new StepUpRequiredError();
+      }
+      throw new Error('No se pudo eliminar la passkey');
+    }
   },
   async mfaStatus() {
     const body = await json<{
