@@ -429,4 +429,9 @@ export const en: Record<string, string> = {
   'Escribe un nombre y tu contraseña actual.': 'Enter a name and your current password.',
   'Eliminando': 'Removing',
   'Esta passkey dejará de servir para iniciar sesión.': 'This passkey will stop working for sign-in.',
+  'El dispositivo canceló o no permitió la passkey. Comprueba que tiene bloqueo de pantalla y vuelve a intentarlo.': 'The device cancelled or did not allow the passkey. Check that it has a screen lock and try again.',
+  'El origen no coincide con el dominio de la passkey. Abre la consola en https://neoid.home.arpa/app/.': 'The origin does not match the passkey domain. Open the console at https://neoid.home.arpa/app/.',
+  'Esta passkey ya está registrada en este dispositivo.': 'This passkey is already registered on this device.',
+  'Este navegador o dispositivo no admite passkeys.': 'This browser or device does not support passkeys.',
+  'Cancelaste la operación de passkey.': 'You cancelled the passkey operation.',
 };

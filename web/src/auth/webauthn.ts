@@ -20,6 +20,35 @@ function bufferToBase64Url(buffer: ArrayBuffer): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+/** Translates a WebAuthn failure into a user-facing source string. */
+export function passkeyErrorKey(
+  error: unknown,
+  action: 'register' | 'login',
+): string {
+  if (typeof DOMException !== 'undefined' && error instanceof DOMException) {
+    switch (error.name) {
+      case 'NotAllowedError':
+        return 'El dispositivo canceló o no permitió la passkey. Comprueba que tiene bloqueo de pantalla y vuelve a intentarlo.';
+      case 'SecurityError':
+        return 'El origen no coincide con el dominio de la passkey. Abre la consola en https://neoid.home.arpa/app/.';
+      case 'InvalidStateError':
+        return 'Esta passkey ya está registrada en este dispositivo.';
+      case 'NotSupportedError':
+        return 'Este navegador o dispositivo no admite passkeys.';
+      case 'AbortError':
+        return 'Cancelaste la operación de passkey.';
+      default:
+        break;
+    }
+  }
+  if (error instanceof Error && error.message.includes('cancelled')) {
+    return 'Cancelaste la operación de passkey.';
+  }
+  return action === 'register'
+    ? 'No se pudo registrar la passkey. Inténtalo de nuevo.'
+    : 'No se pudo verificar con passkey. Inténtalo de nuevo.';
+}
+
 /** Whether the current browser exposes the WebAuthn credential APIs. */
 export function webauthnAvailable(): boolean {
   return (

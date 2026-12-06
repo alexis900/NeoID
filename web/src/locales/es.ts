@@ -397,4 +397,9 @@ export const es: Record<string, string> = {
   "Escribe un nombre y tu contraseña actual.": "Escribe un nombre y tu contraseña actual.",
   "Eliminando": "Eliminando",
   "Esta passkey dejará de servir para iniciar sesión.": "Esta passkey dejará de servir para iniciar sesión.",
+  "El dispositivo canceló o no permitió la passkey. Comprueba que tiene bloqueo de pantalla y vuelve a intentarlo.": "El dispositivo canceló o no permitió la passkey. Comprueba que tiene bloqueo de pantalla y vuelve a intentarlo.",
+  "El origen no coincide con el dominio de la passkey. Abre la consola en https://neoid.home.arpa/app/.": "El origen no coincide con el dominio de la passkey. Abre la consola en https://neoid.home.arpa/app/.",
+  "Esta passkey ya está registrada en este dispositivo.": "Esta passkey ya está registrada en este dispositivo.",
+  "Este navegador o dispositivo no admite passkeys.": "Este navegador o dispositivo no admite passkeys.",
+  "Cancelaste la operación de passkey.": "Cancelaste la operación de passkey.",
 };

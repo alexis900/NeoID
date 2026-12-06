@@ -9,7 +9,11 @@ import {
   useToast,
 } from '@neoui/react';
 import { useI18n } from '../i18n.js';
-import { createPasskey, webauthnAvailable } from '../auth/webauthn.js';
+import {
+  createPasskey,
+  passkeyErrorKey,
+  webauthnAvailable,
+} from '../auth/webauthn.js';
 import type { ApiClient, Passkey } from '../api/types.js';
 
 /** Passkey registration, rename and removal for the current account. */
@@ -62,8 +66,9 @@ export function PasskeySettings({ client }: { client: ApiClient }) {
       setName('');
       setPassword('');
       notify({ title: t('Passkey registrada'), tone: 'success' });
-    } catch {
-      setError(t('No se pudo registrar la passkey. Inténtalo de nuevo.'));
+    } catch (cause) {
+      console.error('passkey registration failed', cause);
+      setError(t(passkeyErrorKey(cause, 'register')));
     } finally {
       setPending(false);
     }

@@ -11,7 +11,12 @@ import {
 import { Brand } from '../Brand.js';
 import { useI18n } from '../i18n.js';
 import { RecoveryCodesPanel } from '../RecoveryCodes.js';
-import { createPasskey, getPasskey, webauthnAvailable } from './webauthn.js';
+import {
+  createPasskey,
+  getPasskey,
+  passkeyErrorKey,
+  webauthnAvailable,
+} from './webauthn.js';
 import type { ApiClient, Branding, MfaEnrollment } from '../api/types.js';
 
 export function LoginScreen({
@@ -140,8 +145,9 @@ export function LoginScreen({
       const credential = await getPasskey(start.publicKey);
       await client.finishPasskeyLogin(start.challengeId, credential);
       onAuthenticated();
-    } catch {
-      setError(t('No se pudo verificar con passkey. Inténtalo de nuevo.'));
+    } catch (cause) {
+      console.error('passkey login failed', cause);
+      setError(t(passkeyErrorKey(cause, 'login')));
     } finally {
       setPending(false);
     }
@@ -167,8 +173,9 @@ export function LoginScreen({
         credential,
       );
       onAuthenticated();
-    } catch {
-      setError(t('No se pudo registrar la passkey. Inténtalo de nuevo.'));
+    } catch (cause) {
+      console.error('passkey registration failed', cause);
+      setError(t(passkeyErrorKey(cause, 'register')));
     } finally {
       setPending(false);
     }
