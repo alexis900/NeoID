@@ -8,3 +8,5 @@ test
 *.md
 !Cargo.toml
 !Cargo.lock
+
+!CHANGELOG.md
