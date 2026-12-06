@@ -167,7 +167,7 @@ pub async fn register_start(
         })?;
     Ok(Json(RegistrationStartResponse {
         challenge_id: start.challenge_id,
-        public_key: serde_json::to_value(start.options)
+        public_key: serde_json::to_value(start.options.public_key)
             .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?,
     }))
 }
@@ -301,7 +301,7 @@ pub async fn authenticate_start(
         .map_err(auth_error)?;
     Ok(Json(AuthenticationStartResponse {
         challenge_id: start.challenge_id,
-        public_key: serde_json::to_value(start.options)
+        public_key: serde_json::to_value(start.options.public_key)
             .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?,
     }))
 }

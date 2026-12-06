@@ -593,3 +593,27 @@ pub fn parse_authentication_credential(
 ) -> Result<PublicKeyCredential, WebauthnError> {
     serde_json::from_value(value).map_err(WebauthnError::Serialization)
 }
+
+#[cfg(test)]
+mod tests {
+    use webauthn_rs::prelude::WebauthnBuilder;
+
+    use url::Url;
+    use uuid::Uuid;
+
+    #[test]
+    fn registration_start_exposes_the_inner_options() {
+        let origin = Url::parse("https://id.example.com").expect("origin");
+        let webauthn = WebauthnBuilder::new("id.example.com", &origin)
+            .expect("builder")
+            .build()
+            .expect("webauthn");
+        let (options, _) = webauthn
+            .start_passkey_registration(Uuid::now_v7(), "user@example.com", "User", None)
+            .expect("challenge");
+        let value = serde_json::to_value(options.public_key).expect("json");
+        assert!(value.get("challenge").is_some());
+        assert!(value.get("user").is_some());
+        assert!(value.get("publicKey").is_none());
+    }
+}
