@@ -89,7 +89,7 @@ Para habilitarla:
    NEOID_WEBAUTHN_RP_ORIGIN=https://10-0-1-10.sslip.io
    NEOID_WEBAUTHN_RP_NAME=NeoID
    ```
-3. Aplica la migración `0028` y reinicia el servicio.
+3. Aplica la migración `0029` y reinicia el servicio.
 4. Registra una passkey desde **Mi cuenta → Passkeys** y comprueba el login.
 
 El `RP ID` queda ligado a las credenciales: cambiarlo invalida las passkeys

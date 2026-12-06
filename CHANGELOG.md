@@ -9,7 +9,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ### Added
 
 - Passkeys WebAuthn como segundo factor del login con `webauthn-rs 0.6.2`: registro, listado, renombrado y borrado desde la cuenta; `LoginResponse.methods` indica `totp` y `webauthn`; la sesión resultante es `pwd + webauthn` con `aal=2`. Ver ADR-0019.
-- Migración `0028_webauthn.sql` con `webauthn_credentials` y `webauthn_challenges` (estado de ceremonia en servidor, 5 min, consumo único, 5 intentos) y purga en `cleanup`.
+- Migración `0029_webauthn.sql` con `webauthn_credentials` y `webauthn_challenges` (estado de ceremonia en servidor, 5 min, consumo único, 5 intentos) y purga en `cleanup`.
 - Configuración `NEOID_WEBAUTHN_RP_ID`, `NEOID_WEBAUTHN_RP_ORIGIN` y `NEOID_WEBAUTHN_RP_NAME`; sin RP ID y origen, WebAuthn queda deshabilitado y se rechazan IP como RP ID.
 - Endpoints `POST /v1/auth/webauthn/register/start|finish`, `POST /v1/auth/webauthn/authenticate/start|finish`, `GET /v1/auth/webauthn/passkeys` y `PUT|DELETE /v1/auth/webauthn/passkeys/{id}`.
 - Auditoría `auth.webauthn.enrolled|updated|removed|verified|failed`; el reset administrativo y el break-glass eliminan también las passkeys.
