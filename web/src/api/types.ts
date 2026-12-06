@@ -106,6 +106,54 @@ export type LoginResult = {
   mfaRequired: boolean;
   mfaEnrollmentRequired?: boolean;
   challenge?: string;
+  /** Available second factors: `totp` and/or `webauthn`. */
+  methods?: string[];
+};
+
+export type Passkey = {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+};
+
+export type CreationChallenge = {
+  challenge: string;
+  rp: { id?: string; name: string };
+  user: { id: string; name: string; displayName: string };
+  pubKeyCredParams: Array<{ type: 'public-key'; alg: number }>;
+  timeout?: number;
+  excludeCredentials?: Array<{
+    id: string;
+    type: 'public-key';
+    transports?: string[];
+  }>;
+  authenticatorSelection?: Record<string, unknown>;
+  attestation?: string;
+  extensions?: Record<string, unknown>;
+};
+
+export type RequestChallenge = {
+  challenge: string;
+  timeout?: number;
+  rpId?: string;
+  allowCredentials?: Array<{
+    id: string;
+    type: 'public-key';
+    transports?: string[];
+  }>;
+  userVerification?: string;
+  extensions?: Record<string, unknown>;
+};
+
+export type PasskeyRegistrationStart = {
+  challengeId: string;
+  publicKey: CreationChallenge;
+};
+
+export type PasskeyLoginStart = {
+  challengeId: string;
+  publicKey: RequestChallenge;
 };
 
 export type MfaStatus = {
@@ -198,6 +246,17 @@ export interface ApiClient {
   currentSession(): Promise<AuthSession | null>;
   login(email: string, password: string): Promise<LoginResult>;
   verifyMfa(challenge: string, code: string): Promise<void>;
+  startPasskeyLogin(challenge: string): Promise<PasskeyLoginStart>;
+  finishPasskeyLogin(challengeId: string, credential: unknown): Promise<void>;
+  startPasskeyRegistration(password: string): Promise<PasskeyRegistrationStart>;
+  finishPasskeyRegistration(
+    challengeId: string,
+    name: string,
+    credential: unknown,
+  ): Promise<Passkey>;
+  listPasskeys(): Promise<Passkey[]>;
+  renamePasskey(id: string, name: string, password: string): Promise<Passkey>;
+  deletePasskey(id: string, password: string): Promise<void>;
   mfaStatus(): Promise<MfaStatus>;
   enrollMfa(password: string): Promise<MfaEnrollment>;
   confirmMfaEnrollment(factorId: string, code: string, password: string): Promise<string[]>;

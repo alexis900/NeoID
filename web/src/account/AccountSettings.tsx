@@ -11,6 +11,7 @@ import {
 } from '@neoui/react';
 import { LOCALES as UI_LOCALES, useI18n } from '../i18n.js';
 import { MfaSettings } from './MfaSettings.js';
+import { PasskeySettings } from './PasskeySettings.js';
 import type { ApiClient, Changelog, MfaStatus } from '../api/types.js';
 
 export function AccountSettings({
@@ -198,6 +199,7 @@ export function AccountSettings({
       </Stack>
 
       <MfaSettings client={client} status={mfa} onStatusChange={setMfa} />
+      <PasskeySettings client={client} />
       <ReleaseNotes
         title={`${t('Novedades de la versión')} ${changelog?.version ?? ''}`.trim()}
         markdown={changelog?.markdown ?? t('No hay notas de versión disponibles.')}
