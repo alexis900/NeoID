@@ -28,25 +28,25 @@ export function passkeyErrorKey(
   if (typeof DOMException !== 'undefined' && error instanceof DOMException) {
     switch (error.name) {
       case 'NotAllowedError':
-        return 'El dispositivo canceló o no permitió la passkey. Comprueba que tiene bloqueo de pantalla y vuelve a intentarlo.';
+        return 'auth.the-device-cancelled-or-did-not-allow';
       case 'SecurityError':
-        return 'El origen no coincide con el dominio de la passkey. Abre la consola en https://neoid.home.arpa/app/.';
+        return 'auth.the-origin-does-not-match-the-passkey';
       case 'InvalidStateError':
-        return 'Esta passkey ya está registrada en este dispositivo.';
+        return 'auth.this-passkey-is-already-registered-on-this';
       case 'NotSupportedError':
-        return 'Este navegador o dispositivo no admite passkeys.';
+        return 'auth.this-browser-or-device-does-not-support';
       case 'AbortError':
-        return 'Cancelaste la operación de passkey.';
+        return 'auth.you-cancelled-the-passkey-operation';
       default:
         break;
     }
   }
   if (error instanceof Error && error.message.includes('cancelled')) {
-    return 'Cancelaste la operación de passkey.';
+    return 'auth.you-cancelled-the-passkey-operation';
   }
   return action === 'register'
-    ? 'No se pudo registrar la passkey. Inténtalo de nuevo.'
-    : 'No se pudo verificar con passkey. Inténtalo de nuevo.';
+    ? 'auth.could-not-register-the-passkey-try-again'
+    : 'auth.could-not-verify-with-a-passkey-try';
 }
 
 /** Whether the current browser exposes the WebAuthn credential APIs. */

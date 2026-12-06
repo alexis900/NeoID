@@ -21,7 +21,7 @@ export function InvitationAccept({
     client
       .invitationInfo(token)
       .then((result) => active && setInfo(result))
-      .catch(() => active && setError(t('La invitación no es válida o ha caducado.')));
+      .catch(() => active && setError(t('auth.the-invitation-is-invalid-or-expired')));
     return () => {
       active = false;
     };
@@ -31,11 +31,11 @@ export function InvitationAccept({
     setPending(true);
     try {
       await client.acceptInvitation(token);
-      notify({ title: t('Invitación aceptada'), tone: 'success' });
+      notify({ title: t('auth.invitation-accepted'), tone: 'success' });
       window.history.replaceState({}, '', window.location.pathname);
       window.location.reload();
     } catch {
-      notify({ title: t('No se pudo aceptar la invitación'), tone: 'error' });
+      notify({ title: t('app.could-not-accept-the-invitation'), tone: 'error' });
     } finally {
       setPending(false);
     }
@@ -44,20 +44,20 @@ export function InvitationAccept({
   return (
     <main id="neo-main" className="neo-auth">
       <Brand />
-      <h1>{t('Aceptar invitación')}</h1>
-      {error ? <Alert tone="error" title={t('Error')}>{error}</Alert> : null}
+      <h1>{t('auth.accept-invitation')}</h1>
+      {error ? <Alert tone="error" title={t('common.error')}>{error}</Alert> : null}
       {info ? (
         <Stack gap={4}>
           <p>
-            {t('Te han invitado a')} <strong>{info.organizationName}</strong>{' '}
-            {t('con el correo')} <strong>{info.email}</strong>.
+            {t('auth.you-have-been-invited-to')} <strong>{info.organizationName}</strong>{' '}
+            {t('auth.with-the-email')} <strong>{info.email}</strong>.
           </p>
-          <Button loading={pending} loadingLabel={t('Aceptando')} onClick={accept}>
-            {t('Aceptar invitación')}
+          <Button loading={pending} loadingLabel={t('auth.accepting')} onClick={accept}>
+            {t('auth.accept-invitation')}
           </Button>
         </Stack>
       ) : error ? null : (
-        <LoadingState label={t('Cargando invitación')} />
+        <LoadingState label={t('auth.loading-invitation')} />
       )}
     </main>
   );

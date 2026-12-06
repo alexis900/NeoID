@@ -77,7 +77,7 @@ export function ApplicationsSection({
       .listApplications(organizationId)
       .then((applicationList) => active && setApplications(applicationList))
       .catch(
-        () => active && setError(t('No se pudieron cargar las aplicaciones')),
+        () => active && setError(t('org.could-not-load-applications')),
       );
     // Groups and roles are only needed to create applications with a
     // restrictive policy; a member without those permissions can still read
@@ -123,11 +123,11 @@ export function ApplicationsSection({
       });
       setApplications(await client.listApplications(organizationId));
       setCreating(false);
-      notify({ title: t('Aplicación creada'), tone: 'success' });
+      notify({ title: t('org.application-created'), tone: 'success' });
       setDetail(created);
       await openClients(created);
     } catch {
-      setError(t('No se pudo crear la aplicación'));
+      setError(t('org.could-not-create-the-application'));
     } finally {
       setPending(false);
     }
@@ -139,7 +139,7 @@ export function ApplicationsSection({
     try {
       setClients(await client.listClients(organizationId, application.id));
     } catch {
-      setError(t('No se pudieron cargar los clientes'));
+      setError(t('org.could-not-load-clients'));
     }
   }
 
@@ -163,33 +163,33 @@ export function ApplicationsSection({
       setRedirectUris('');
       setPostLogoutUris('');
       setScopes('');
-      notify({ title: t('Cliente creado'), tone: 'success' });
+      notify({ title: t('org.client-created'), tone: 'success' });
     } catch {
-      setError(t('No se pudo crear el cliente'));
+      setError(t('org.could-not-create-the-client'));
     } finally {
       setPending(false);
     }
   }
 
   const columns: TableColumn<Application>[] = [
-    { key: 'name', header: t('Nombre') },
-    { key: 'slug', header: t('Slug') },
-    { key: 'accessPolicy', header: t('Política de acceso') },
+    { key: 'name', header: t('org.name') },
+    { key: 'slug', header: t('org.slug') },
+    { key: 'accessPolicy', header: t('org.access-policy') },
     {
       key: 'permissions',
-      header: t('Permisos'),
+      header: t('org.permissions'),
       render: (application) => application.permissions.length,
     },
     {
       key: 'actions',
-      header: t('Acciones'),
+      header: t('org.actions'),
       render: (application) => (
         <Button
           size="sm"
           variant="tertiary"
           onClick={() => void openClients(application)}
         >
-          {t('Clientes')}
+          {t('org.clients')}
         </Button>
       ),
     },
@@ -198,86 +198,86 @@ export function ApplicationsSection({
   return (
     <Stack gap={6}>
       <PageHeader
-        title={t('Aplicaciones')}
+        title={t('layout.applications')}
         description={t(
-          'Clientes OAuth, redirect URIs, scopes y políticas de acceso.',
+          'org.oauth-clients-redirect-uris-scopes-and-access',
         )}
         actions={
-          canManage ? <Button onClick={startNew}>{t('Nueva aplicación')}</Button> : undefined
+          canManage ? <Button onClick={startNew}>{t('org.new-application')}</Button> : undefined
         }
       />
       {error ? (
-        <Alert tone="error" title={t('Error')}>
+        <Alert tone="error" title={t('common.error')}>
           {error}
         </Alert>
       ) : null}
       {applications === null ? (
-        <LoadingState label={t('Cargando aplicaciones')} />
+        <LoadingState label={t('org.loading-applications')} />
       ) : applications.length === 0 ? (
         <EmptyState
-          title={t('Sin aplicaciones')}
-          description={t('Registra la primera aplicación de esta organización.')}
+          title={t('org.no-applications')}
+          description={t('org.register-the-first-application-of-this-organization')}
         />
       ) : (
         <Table
           rows={applications}
           columns={columns}
           getRowId={(application) => application.id}
-          caption={t('Aplicaciones')}
+          caption={t('layout.applications')}
         />
       )}
 
       <Dialog
         open={creating}
-        title={t('Nueva aplicación')}
-        closeLabel={t('Cerrar')}
+        title={t('org.new-application')}
+        closeLabel={t('common.close')}
         size="lg"
         onClose={() => setCreating(false)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setCreating(false)}>
-              {t('Cancelar')}
+              {t('common.cancel')}
             </Button>
-            <Button loading={pending} loadingLabel={t('Guardando')} onClick={save}>
-              {t('Guardar')}
+            <Button loading={pending} loadingLabel={t('common.saving')} onClick={save}>
+              {t('common.save')}
             </Button>
           </>
         }
       >
         <Stack gap={4}>
           <TextField
-            label={t('Slug')}
+            label={t('org.slug')}
             value={slug}
             required
             onChange={(event) => setSlug(event.currentTarget.value)}
-            hint={t('Minúsculas y números, sin guiones. No se puede cambiar.')}
+            hint={t('org.lowercase-letters-and-numbers-no-hyphens-it')}
           />
           <TextField
-            label={t('Nombre')}
+            label={t('org.name')}
             value={name}
             required
             onChange={(event) => setName(event.currentTarget.value)}
           />
           <TextField
-            label={t('Descripción')}
+            label={t('org.description')}
             value={description}
             onChange={(event) => setDescription(event.currentTarget.value)}
           />
           <SelectField
-            label={t('Política de acceso')}
+            label={t('org.access-policy')}
             value={policy}
             onChange={(event) => setPolicy(event.currentTarget.value)}
           >
-            <option value="open">{t('Abierta a miembros')}</option>
-            <option value="members">{t('Solo miembros')}</option>
-            <option value="groups">{t('Grupos concretos')}</option>
-            <option value="roles">{t('Roles concretos')}</option>
+            <option value="open">{t('org.open-to-members')}</option>
+            <option value="members">{t('org.members-only')}</option>
+            <option value="groups">{t('org.specific-groups')}</option>
+            <option value="roles">{t('org.specific-roles')}</option>
           </SelectField>
           <TextField
-            label={t('Permisos')}
+            label={t('org.permissions')}
             value={permissionsText}
             onChange={(event) => setPermissionsText(event.currentTarget.value)}
-            hint={t('Separados por comas. Deben usar el prefijo de la aplicación.')}
+            hint={t('org.comma-separated-they-must-use-the-application')}
           />
           {policy === 'groups'
             ? groups.map((group) => (
@@ -318,19 +318,19 @@ export function ApplicationsSection({
 
       <Dialog
         open={detail !== null}
-        title={detail?.name ?? t('Aplicación')}
-        closeLabel={t('Cerrar')}
+        title={detail?.name ?? t('org.application')}
+        closeLabel={t('common.close')}
         size="lg"
         onClose={() => setDetail(null)}
       >
         <Stack gap={4}>
           <Stack gap={2}>
-            <strong>{t('Permisos')}</strong>
-            <span>{detail?.permissions.join(', ') || t('Sin permisos')}</span>
+            <strong>{t('org.permissions')}</strong>
+            <span>{detail?.permissions.join(', ') || t('org.no-permissions')}</span>
           </Stack>
           <Stack gap={2}>
-            <strong>{t('Clientes OAuth')}</strong>
-            {clients.length === 0 ? <p>{t('Sin clientes.')}</p> : null}
+            <strong>{t('org.oauth-clients')}</strong>
+            {clients.length === 0 ? <p>{t('org.no-clients')}</p> : null}
             {clients.map((item) => (
               <span key={item.id}>
                 {item.clientId} · {item.clientType} ·{' '}
@@ -343,12 +343,12 @@ export function ApplicationsSection({
                 variant="secondary"
                 onClick={() => setCreatingClient(true)}
               >
-                {t('Nuevo cliente')}
+                {t('org.new-client')}
               </Button>
             ) : null}
           </Stack>
           {secret ? (
-            <Alert tone="warning" title={t('Guarda el secreto del cliente')}>
+            <Alert tone="warning" title={t('org.save-the-client-secret')}>
               {secret}
             </Alert>
           ) : null}
@@ -357,59 +357,59 @@ export function ApplicationsSection({
 
       <Dialog
         open={creatingClient}
-        title={t('Nuevo cliente OAuth')}
-        closeLabel={t('Cerrar')}
+        title={t('org.new-oauth-client')}
+        closeLabel={t('common.close')}
         size="lg"
         onClose={() => setCreatingClient(false)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setCreatingClient(false)}>
-              {t('Cancelar')}
+              {t('common.cancel')}
             </Button>
-            <Button loading={pending} loadingLabel={t('Guardando')} onClick={saveClient}>
-              {t('Guardar')}
+            <Button loading={pending} loadingLabel={t('common.saving')} onClick={saveClient}>
+              {t('common.save')}
             </Button>
           </>
         }
       >
         <Stack gap={4}>
           <TextField
-            label={t('Client ID')}
+            label={t('org.client-id')}
             value={clientId}
             required
             onChange={(event) => setClientId(event.currentTarget.value)}
           />
           <SelectField
-            label={t('Tipo de cliente')}
+            label={t('org.client-type')}
             value={clientType}
             onChange={(event) =>
               setClientType(event.currentTarget.value as 'public' | 'confidential')
             }
           >
-            <option value="public">{t('Público (PKCE)')}</option>
-            <option value="confidential">{t('Confidencial')}</option>
+            <option value="public">{t('org.public-pkce')}</option>
+            <option value="confidential">{t('org.confidential')}</option>
           </SelectField>
           <TextField
-            label={t('Redirect URIs')}
+            label={t('org.redirect-uris')}
             value={redirectUris}
             required
             onChange={(event) => setRedirectUris(event.currentTarget.value)}
-            hint={t('Separadas por comas. Coincidencia exacta.')}
+            hint={t('org.comma-separated-exact-match')}
           />
           <TextField
-            label={t('Post-logout URIs')}
+            label={t('org.post-logout-uris')}
             value={postLogoutUris}
             onChange={(event) => setPostLogoutUris(event.currentTarget.value)}
           />
           <TextField
-            label={t('Scopes permitidos')}
+            label={t('org.allowed-scopes')}
             value={scopes}
             required
             onChange={(event) => setScopes(event.currentTarget.value)}
             hint="openid profile email offline_access neoid.permissions …"
           />
           <Checkbox
-            label={t('Exigir PKCE')}
+            label={t('org.require-pkce')}
             checked={requirePkce}
             onChange={(event) => setRequirePkce(event.currentTarget.checked)}
           />

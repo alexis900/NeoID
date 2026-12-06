@@ -195,7 +195,7 @@ export function Gate({
     );
   }
 
-  if (session === undefined) return <LoadingState label={t('Comprobando sesión')} />;
+  if (session === undefined) return <LoadingState label={t('auth.checking-session')} />;
 
   if (session === null) {
     return (
@@ -248,7 +248,7 @@ export function Gate({
   if (consentId) {
     return <ConsentScreen client={client} requestId={consentId} />;
   }
-  if (continueUrl) return <LoadingState label={t('Continuando')} />;
+  if (continueUrl) return <LoadingState label={t('auth.continuing')} />;
 
   return (
     <Shell

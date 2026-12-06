@@ -65,7 +65,7 @@ export function useStepUp(
       await client.stepUp(code.trim());
       await complete();
     } catch {
-      setError(t('El código no es válido. Inténtalo de nuevo.'));
+      setError(t('account.the-code-is-invalid-try-again'));
     } finally {
       setPending(false);
     }
@@ -90,17 +90,17 @@ export function useStepUp(
   const dialog = (
     <Dialog
       open={open}
-      title={t('Confirma tu identidad')}
-      closeLabel={t('Cerrar')}
+      title={t('account.confirm-your-identity')}
+      closeLabel={t('common.close')}
       onClose={() => setOpen(false)}
       footer={
         <>
           <Button variant="secondary" onClick={() => setOpen(false)}>
-            {t('Cancelar')}
+            {t('common.cancel')}
           </Button>
           {mfaEnabled ? (
-            <Button loading={pending} loadingLabel={t('Verificando')} onClick={confirmTotp}>
-              {t('Verificar')}
+            <Button loading={pending} loadingLabel={t('account.verifying')} onClick={confirmTotp}>
+              {t('auth.verify')}
             </Button>
           ) : null}
         </>
@@ -108,7 +108,7 @@ export function useStepUp(
     >
       <Stack gap={3}>
         {error ? (
-          <Alert tone="error" title={t('Error')}>
+          <Alert tone="error" title={t('common.error')}>
             {error}
           </Alert>
         ) : null}
@@ -116,16 +116,16 @@ export function useStepUp(
           <Button
             variant={mfaEnabled ? 'secondary' : 'primary'}
             loading={pending}
-            loadingLabel={t('Verificando')}
+            loadingLabel={t('account.verifying')}
             onClick={confirmPasskey}
           >
-            {t('Usar passkey')}
+            {t('account.use-passkey')}
           </Button>
         ) : null}
         {mfaEnabled ? (
           <TextField
-            label={t('Código de verificación')}
-            hint={t('Código actual o uno de tus códigos de recuperación.')}
+            label={t('account.verification-code')}
+            hint={t('account.current-code-or-one-of-your-recovery')}
             inputMode="numeric"
             autoComplete="one-time-code"
             value={code}

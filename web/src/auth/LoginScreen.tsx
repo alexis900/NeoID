@@ -84,7 +84,7 @@ export function LoginScreen({
           if (result.mfaEnrollmentRequired) {
             setEnrollmentRequired(true);
             setNotice(
-              t('Tu organización exige un segundo factor. Configúralo para continuar.'),
+              t('auth.your-organization-requires-a-second-factor-set'),
             );
           } else if (result.mfaRequired && result.challenge) {
             const available = result.methods ?? ['totp'];
@@ -95,8 +95,8 @@ export function LoginScreen({
             setPassword('');
             setNotice(
               available.includes('webauthn')
-                ? t('Usa tu passkey para completar la verificación.')
-                : t('Introduce el código de tu aplicación autenticadora.'),
+                ? t('auth.use-your-passkey-to-complete-verification')
+                : t('auth.enter-the-code-from-your-authenticator-app'),
             );
           } else {
             onAuthenticated();
@@ -104,10 +104,10 @@ export function LoginScreen({
         }
       } else if (token.trim() === '') {
         await client.requestPasswordReset(email.trim());
-        setNotice(t('Si la cuenta existe, recibirás un enlace de recuperación.'));
+        setNotice(t('auth.if-the-account-exists-you-will-receive'));
       } else {
         await client.confirmPasswordReset(token.trim(), password);
-        setNotice(t('Contraseña actualizada. Ya puedes iniciar sesión.'));
+        setNotice(t('auth.password-updated-you-can-sign-in-now'));
         setToken('');
         setMode('login');
       }
@@ -118,13 +118,13 @@ export function LoginScreen({
           setEnrollment(null);
           setCodesMissing(true);
         } else {
-          setError(t('Código no válido. Revisa el código de tu aplicación autenticadora.'));
+          setError(t('account.invalid-code-check-the-code-in-your'));
         }
       } else {
         setError(
           challenge
-            ? t('El código no es válido o ha caducado.')
-            : t('No se pudo completar la operación. Revisa los datos e inténtalo de nuevo.'),
+            ? t('auth.the-code-is-invalid-or-has-expired')
+            : t('auth.the-operation-could-not-be-completed-check'),
         );
       }
     } finally {
@@ -138,7 +138,7 @@ export function LoginScreen({
     try {
       setEnrollment(await client.enrollMfa(password));
     } catch {
-      setError(t('No se pudo iniciar la inscripción. Inténtalo de nuevo.'));
+      setError(t('auth.could-not-start-enrollment-try-again'));
     } finally {
       setPending(false);
     }
@@ -163,11 +163,11 @@ export function LoginScreen({
 
   async function registerPasskeyForEnrollment() {
     if (passkeyName.trim() === '') {
-      setError(t('Escribe un nombre para la passkey.'));
+      setError(t('auth.enter-a-name-for-the-passkey'));
       return;
     }
     if (password === '') {
-      setError(t('Escribe tu contraseña actual.'));
+      setError(t('account.enter-your-current-password'));
       return;
     }
     setPending(true);
@@ -193,15 +193,15 @@ export function LoginScreen({
     setError(null);
     setNotice(null);
     if (email.trim() === '') {
-      setError(t('Escribe tu correo electrónico.'));
+      setError(t('auth.enter-your-email-address'));
       return;
     }
     setPending(true);
     try {
       await client.requestEmailVerification(email.trim());
-      setNotice(t('Si la cuenta existe y no está verificada, recibirás un correo.'));
+      setNotice(t('auth.if-the-account-exists-and-is-not'));
     } catch {
-      setError(t('No se pudo solicitar la verificación.'));
+      setError(t('auth.could-not-request-verification'));
     } finally {
       setPending(false);
     }
@@ -220,7 +220,7 @@ export function LoginScreen({
     <main id="neo-main" className="neo-auth">
       <div className="neo-auth__theme">
         <IconButton
-          label={dark ? t('Cambiar a modo claro') : t('Cambiar a modo oscuro')}
+          label={dark ? t('auth.switch-to-light-mode') : t('auth.switch-to-dark-mode')}
           variant="tertiary"
           onClick={() => {
             const next =
@@ -236,15 +236,15 @@ export function LoginScreen({
         markSrc={branding.logoUrl ?? undefined}
         productName={branding.productName}
       />
-      <h1>{mode === 'login' ? t('Iniciar sesión') : t('Recuperar cuenta')}</h1>
-      <p>{t('Accede a la consola de NeoID con tu cuenta.')}</p>
-      {error ? <Alert tone="error" title={t('Error')}>{error}</Alert> : null}
-      {notice ? <Alert tone="success" title={t('Hecho')}>{notice}</Alert> : null}
+      <h1>{mode === 'login' ? t('auth.sign-in') : t('auth.recover-account')}</h1>
+      <p>{t('auth.sign-in-to-the-neoid-console-with')}</p>
+      {error ? <Alert tone="error" title={t('common.error')}>{error}</Alert> : null}
+      {notice ? <Alert tone="success" title={t('auth.done')}>{notice}</Alert> : null}
       <Stack gap={4}>
         {recoveryCodes ? (
           <RecoveryCodesPanel
             codes={recoveryCodes}
-            confirmLabel={t('He guardado los códigos')}
+            confirmLabel={t('common.i-have-saved-the-codes')}
             onConfirm={() => {
               setRecoveryCodes(null);
               onAuthenticated();
@@ -252,36 +252,36 @@ export function LoginScreen({
           />
         ) : codesMissing ? (
           <>
-            <Alert tone="warning" title={t('Segundo factor obligatorio')}>
-              {t('La activación se completó, pero no se pudieron mostrar los códigos de recuperación.')}
+            <Alert tone="warning" title={t('auth.second-factor-required')}>
+              {t('common.enrollment-completed-but-the-recovery-codes-could')}
             </Alert>
             <p>
-              {t('No se volverán a mostrar. Si pierdes el dispositivo, un administrador debe restablecer tu segundo factor.')}
+              {t('auth.they-will-not-be-shown-again-if')}
             </p>
-            <Button onClick={onAuthenticated}>{t('Continuar sin códigos')}</Button>
+            <Button onClick={onAuthenticated}>{t('auth.continue-without-codes')}</Button>
           </>
         ) : (
           <>
         {enrollmentRequired ? (
           enrollment ? (
             <>
-              <Alert tone="info" title={t('Segundo factor obligatorio')}>
-                {t('Escanea el código QR con tu aplicación autenticadora.')}
+              <Alert tone="info" title={t('auth.second-factor-required')}>
+                {t('account.scan-the-qr-code-with-your-authenticator')}
               </Alert>
               {enrollment.qrDataUri ? (
                 <img
                   src={enrollment.qrDataUri}
-                  alt={t('Código QR para configurar el segundo factor')}
+                  alt={t('auth.qr-code-to-set-up-the-second')}
                   width={192}
                   height={192}
                 />
               ) : null}
               <p>
-                {t('O introduce este secreto:')} <code>{enrollment.secret}</code>
+                {t('account.or-enter-this-secret')} <code>{enrollment.secret}</code>
               </p>
               <TextField
-                label={t('Código de verificación')}
-                hint={t('Código de 6 dígitos.')}
+                label={t('account.verification-code')}
+                hint={t('auth.6-digit-code')}
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 required
@@ -291,12 +291,12 @@ export function LoginScreen({
             </>
           ) : (
             <>
-              <Alert tone="info" title={t('Segundo factor obligatorio')}>
-                {t('Tu organización exige un segundo factor. Configúralo para continuar.')}
+              <Alert tone="info" title={t('auth.second-factor-required')}>
+                {t('auth.your-organization-requires-a-second-factor-set')}
               </Alert>
               <TextField
-                label={t('Contraseña actual')}
-                hint={t('La necesitas para confirmar la inscripción.')}
+                label={t('account.current-password')}
+                hint={t('mfa.enrollment-code-hint')}
                 type="password"
                 autoComplete="current-password"
                 required
@@ -306,23 +306,23 @@ export function LoginScreen({
               {webauthnAvailable() ? (
                 <>
                   <TextField
-                    label={t('Nombre de la passkey')}
-                    hint={t('Por ejemplo, «Móvil» o «Portátil».')}
+                    label={t('account.passkey-name')}
+                    hint={t('account.for-example-phone-or-laptop')}
                     value={passkeyName}
                     onChange={(event) => setPasskeyName(event.currentTarget.value)}
                   />
                   <Button
                     variant="secondary"
                     loading={pending}
-                    loadingLabel={t('Preparando')}
+                    loadingLabel={t('account.preparing')}
                     onClick={registerPasskeyForEnrollment}
                   >
-                    {t('Configurar passkey')}
+                    {t('auth.set-up-passkey')}
                   </Button>
                 </>
               ) : (
-                <Alert tone="info" title={t('Passkeys no disponibles')}>
-                  {t('Tu navegador no admite passkeys.')}
+                <Alert tone="info" title={t('account.passkeys-unavailable')}>
+                  {t('account.your-browser-does-not-support-passkeys')}
                 </Alert>
               )}
             </>
@@ -331,8 +331,8 @@ export function LoginScreen({
           <>
             {showTotpForm ? (
               <TextField
-                label={t('Código de verificación')}
-                hint={t('Código de 6 dígitos o uno de tus códigos de recuperación.')}
+                label={t('account.verification-code')}
+                hint={t('auth.6-digit-code-or-one-of-your')}
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 required
@@ -341,15 +341,15 @@ export function LoginScreen({
               />
             ) : null}
             {methods.includes('webauthn') && !webauthnAvailable() ? (
-              <Alert tone="info" title={t('Passkeys no disponibles')}>
-                {t('Tu navegador no admite passkeys.')}
+              <Alert tone="info" title={t('account.passkeys-unavailable')}>
+                {t('account.your-browser-does-not-support-passkeys')}
               </Alert>
             ) : null}
           </>
         ) : (
           <>
             <TextField
-              label={t('Correo electrónico')}
+              label={t('admin.email-2')}
               type="email"
               required
               value={email}
@@ -357,14 +357,14 @@ export function LoginScreen({
             />
             {mode === 'reset' ? (
               <TextField
-                label={t('Token de recuperación')}
-                hint={t('Déjalo vacío para solicitar uno nuevo.')}
+                label={t('auth.recovery-token')}
+                hint={t('auth.leave-it-empty-to-request-a-new')}
                 value={token}
                 onChange={(event) => setToken(event.currentTarget.value)}
               />
             ) : null}
             <TextField
-              label={t('Contraseña')}
+              label={t('admin.password')}
               type="password"
               required={mode === 'login' || token.trim() !== ''}
               value={password}
@@ -374,7 +374,7 @@ export function LoginScreen({
         )}
         <Button
           loading={pending}
-          loadingLabel={t('Enviando')}
+          loadingLabel={t('admin.sending')}
           onClick={
             enrollmentRequired && !enrollment
               ? startEnrollment
@@ -387,15 +387,15 @@ export function LoginScreen({
         >
           {enrollmentRequired
             ? enrollment
-              ? t('Verificar')
-              : t('Configurar segundo factor')
+              ? t('auth.verify')
+              : t('auth.set-up-second-factor')
             : challenge
               ? showTotpForm
-                ? t('Verificar')
-                : t('Usar passkey')
+                ? t('auth.verify')
+                : t('account.use-passkey')
               : mode === 'login'
-                ? t('Entrar')
-                : t('Continuar')}
+                ? t('auth.sign-in-2')
+                : t('common.continue')}
         </Button>
         {challenge && canPasskey && canTotp ? (
           <Button
@@ -403,7 +403,7 @@ export function LoginScreen({
             loading={pending}
             onClick={() => setUseTotp(!showTotpForm)}
           >
-            {showTotpForm ? t('Usar passkey') : t('Usar código de verificación')}
+            {showTotpForm ? t('account.use-passkey') : t('auth.use-verification-code')}
           </Button>
         ) : null}
         {challenge ? (
@@ -418,7 +418,7 @@ export function LoginScreen({
               setError(null);
             }}
           >
-            {t('Volver al inicio de sesión')}
+            {t('auth.back-to-sign-in')}
           </Button>
         ) : enrollmentRequired ? (
           <Button
@@ -428,16 +428,16 @@ export function LoginScreen({
               onAuthenticated();
             }}
           >
-            {t('Cerrar sesión')}
+            {t('auth.sign-out')}
           </Button>
         ) : (
           <Button variant="tertiary" onClick={() => setMode(mode === 'login' ? 'reset' : 'login')}>
-            {mode === 'login' ? t('He olvidado mi contraseña') : t('Volver al inicio de sesión')}
+            {mode === 'login' ? t('auth.forgot-my-password') : t('auth.back-to-sign-in')}
           </Button>
         )}
         {mode === 'login' && !challenge && !enrollmentRequired ? (
           <Button variant="tertiary" onClick={resendVerification}>
-            {t('Reenviar verificación de correo')}
+            {t('auth.resend-email-verification')}
           </Button>
         ) : null}
           </>

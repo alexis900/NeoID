@@ -55,7 +55,7 @@ export function GroupsSection({
         setGroups(groupList);
         setRoles(roleList);
       })
-      .catch(() => active && setError(t('No se pudieron cargar los grupos')));
+      .catch(() => active && setError(t('org.could-not-load-groups')));
     return () => {
       active = false;
     };
@@ -86,9 +86,9 @@ export function GroupsSection({
       }
       setGroups(await client.listGroups(organizationId));
       setEditing(null);
-      notify({ title: t('Grupo guardado'), tone: 'success' });
+      notify({ title: t('org.group-saved'), tone: 'success' });
     } catch {
-      setError(t('No se pudo guardar el grupo'));
+      setError(t('org.could-not-save-the-group'));
     } finally {
       setPending(false);
     }
@@ -99,9 +99,9 @@ export function GroupsSection({
       await client.deleteGroup(organizationId, group.id);
       setGroups(await client.listGroups(organizationId));
       setDetail(null);
-      notify({ title: t('Grupo eliminado'), tone: 'success' });
+      notify({ title: t('org.group-deleted'), tone: 'success' });
     } catch {
-      notify({ title: t('No se pudo eliminar el grupo'), tone: 'error' });
+      notify({ title: t('app.could-not-delete-the-group'), tone: 'error' });
     }
   }
 
@@ -116,7 +116,7 @@ export function GroupsSection({
       setGroupMembers(memberList);
       setGroupRoles(roleList);
     } catch {
-      setError(t('No se pudo cargar el grupo'));
+      setError(t('org.could-not-load-the-group'));
     }
   }
 
@@ -128,7 +128,7 @@ export function GroupsSection({
       setSelectedMember('');
       setGroups(await client.listGroups(organizationId));
     } catch {
-      setError(t('No se pudo añadir el miembro'));
+      setError(t('app.could-not-add-the-member'));
     }
   }
 
@@ -139,7 +139,7 @@ export function GroupsSection({
       setGroupMembers(await client.groupMembers(organizationId, detail.id));
       setGroups(await client.listGroups(organizationId));
     } catch {
-      setError(t('No se pudo quitar el miembro'));
+      setError(t('app.could-not-remove-the-member'));
     }
   }
 
@@ -153,30 +153,30 @@ export function GroupsSection({
       }
       setGroupRoles(await client.groupRoles(organizationId, detail.id));
     } catch {
-      setError(t('No se pudo actualizar el rol del grupo'));
+      setError(t('org.could-not-update-the-group-role'));
     }
   }
 
   const columns: TableColumn<Group>[] = [
-    { key: 'name', header: t('Nombre') },
-    { key: 'slug', header: t('Slug') },
-    { key: 'memberCount', header: t('Miembros') },
+    { key: 'name', header: t('org.name') },
+    { key: 'slug', header: t('org.slug') },
+    { key: 'memberCount', header: t('org.members') },
     {
       key: 'actions',
-      header: t('Acciones'),
+      header: t('org.actions'),
       render: (group) => (
         <Stack gap={2} direction="row">
           <Button size="sm" variant="tertiary" onClick={() => void openDetail(group)}>
-            {t('Detalles')}
+            {t('org.details')}
           </Button>
           {canManage ? (
             <Button size="sm" variant="tertiary" onClick={() => startEdit(group)}>
-              {t('Editar')}
+              {t('common.edit')}
             </Button>
           ) : null}
           {canManage ? (
             <Button size="sm" variant="danger" onClick={() => void remove(group)}>
-              {t('Eliminar')}
+              {t('common.delete')}
             </Button>
           ) : null}
         </Stack>
@@ -191,61 +191,61 @@ export function GroupsSection({
   return (
     <Stack gap={6}>
       <PageHeader
-        title={t('Grupos')}
-        description={t('Agrupa miembros y concédeles roles de forma conjunta.')}
-        actions={canManage ? <Button onClick={startNew}>{t('Nuevo grupo')}</Button> : undefined}
+        title={t('layout.groups')}
+        description={t('org.group-members-and-grant-them-roles-together')}
+        actions={canManage ? <Button onClick={startNew}>{t('org.new-group')}</Button> : undefined}
       />
       {error ? (
-        <Alert tone="error" title={t('Error')}>
+        <Alert tone="error" title={t('common.error')}>
           {error}
         </Alert>
       ) : null}
       {groups === null ? (
-        <LoadingState label={t('Cargando grupos')} />
+        <LoadingState label={t('org.loading-groups')} />
       ) : groups.length === 0 ? (
         <EmptyState
-          title={t('Sin grupos')}
-          description={t('Crea el primer grupo de la organización.')}
+          title={t('org.no-groups')}
+          description={t('org.create-the-first-group-of-the-organization')}
         />
       ) : (
         <Table
           rows={groups}
           columns={columns}
           getRowId={(group) => group.id}
-          caption={t('Grupos')}
+          caption={t('layout.groups')}
         />
       )}
 
       <Dialog
         open={editing !== null}
-        title={editing === 'new' ? t('Nuevo grupo') : t('Editar grupo')}
-        closeLabel={t('Cerrar')}
+        title={editing === 'new' ? t('org.new-group') : t('org.edit-group')}
+        closeLabel={t('common.close')}
         onClose={() => setEditing(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setEditing(null)}>
-              {t('Cancelar')}
+              {t('common.cancel')}
             </Button>
-            <Button loading={pending} loadingLabel={t('Guardando')} onClick={save}>
-              {t('Guardar')}
+            <Button loading={pending} loadingLabel={t('common.saving')} onClick={save}>
+              {t('common.save')}
             </Button>
           </>
         }
       >
         <Stack gap={4}>
           <TextField
-            label={t('Slug')}
+            label={t('org.slug')}
             value={slug}
             disabled={editing !== 'new'}
             onChange={(event) => setSlug(event.currentTarget.value)}
           />
           <TextField
-            label={t('Nombre')}
+            label={t('org.name')}
             value={name}
             onChange={(event) => setName(event.currentTarget.value)}
           />
           <TextField
-            label={t('Descripción')}
+            label={t('org.description')}
             value={description}
             onChange={(event) => setDescription(event.currentTarget.value)}
           />
@@ -254,14 +254,14 @@ export function GroupsSection({
 
       <Dialog
         open={detail !== null}
-        title={detail?.name ?? t('Grupo')}
-        closeLabel={t('Cerrar')}
+        title={detail?.name ?? t('org.group')}
+        closeLabel={t('common.close')}
         size="lg"
         onClose={() => setDetail(null)}
       >
         <Stack gap={4}>
-          <h3>{t('Miembros del grupo')}</h3>
-          {groupMembers.length === 0 ? <p>{t('Sin miembros.')}</p> : null}
+          <h3>{t('org.group-members')}</h3>
+          {groupMembers.length === 0 ? <p>{t('org.no-members-2')}</p> : null}
           {groupMembers.map((member) => (
             <Stack key={member.membershipId} gap={2} direction="row">
               <span>
@@ -269,7 +269,7 @@ export function GroupsSection({
               </span>
               {canManage ? (
                 <Button size="sm" variant="tertiary" onClick={() => void removeMember(member)}>
-                  {t('Quitar')}
+                  {t('org.remove')}
                 </Button>
               ) : null}
             </Stack>
@@ -277,11 +277,11 @@ export function GroupsSection({
           {canManage && availableMembers.length > 0 ? (
             <Stack gap={2} direction="row">
               <SelectField
-                label={t('Añadir miembro')}
+                label={t('org.add-member')}
                 value={selectedMember}
                 onChange={(event) => setSelectedMember(event.currentTarget.value)}
               >
-                <option value="">{t('Selecciona…')}</option>
+                <option value="">{t('admin.select')}</option>
                 {availableMembers.map((member) => (
                   <option key={member.membershipId} value={member.membershipId}>
                     {member.displayName}
@@ -289,12 +289,12 @@ export function GroupsSection({
                 ))}
               </SelectField>
               <Button variant="secondary" onClick={addMember}>
-                {t('Añadir')}
+                {t('org.add')}
               </Button>
             </Stack>
           ) : null}
 
-          <h3>{t('Roles del grupo')}</h3>
+          <h3>{t('org.group-roles')}</h3>
           {roles.map((role) => (
             <Checkbox
               key={role.id}

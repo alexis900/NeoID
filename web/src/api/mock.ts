@@ -88,6 +88,12 @@ export const mockClient: ApiClient = {
   async setSecurityNotifications() {
     return;
   },
+  async uploadAvatar() {
+    return { url: '/avatars/demo' };
+  },
+  async deleteAvatar() {
+    return;
+  },
   async changePassword() {
     return;
   },
@@ -105,6 +111,7 @@ export const mockClient: ApiClient = {
       theme: 'light' as const,
       locale: 'es',
       timezone: 'Europe/Madrid',
+      avatarUrl: null,
       notifySecurityEmail: true,
       mfaEnabled: false,
       passkeyEnabled: false,
@@ -316,7 +323,7 @@ export const mockClient: ApiClient = {
     return ['org.settings.read', 'org.member.read', 'org.group.read', 'org.role.read'];
   },
   async invite(organizationId, email) {
-    if (!EMAIL.test(email)) throw new Error('El correo no es válido');
+    if (!EMAIL.test(email)) throw new Error('app.the-email-is-not-valid');
     const list = invitations[organizationId] ?? [];
     list.push({ id: `inv-${list.length + 1}`, email });
     invitations[organizationId] = list;

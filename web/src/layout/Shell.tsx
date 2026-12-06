@@ -109,7 +109,7 @@ export function Shell({
           result.find((item) => item.id === activeOrganizationId) ?? result[0] ?? null,
         );
       })
-      .catch(() => active && setError(t('No se pudieron cargar las organizaciones')));
+      .catch(() => active && setError(t('auth.could-not-load-organizations')));
     return () => {
       active = false;
     };
@@ -125,7 +125,7 @@ export function Shell({
         // session so the gate renders the right screen.
         onSessionChange();
       } catch {
-        notify({ title: t('No se pudo cambiar de organización'), tone: 'error' });
+        notify({ title: t('app.could-not-switch-organization'), tone: 'error' });
       }
     });
   }
@@ -145,7 +145,7 @@ export function Shell({
         setMembers(memberList);
         setInvitations(invitationList);
       })
-      .catch(() => active && setError(t('No se pudieron cargar los miembros')));
+      .catch(() => active && setError(t('layout.could-not-load-members')));
     client
       .myPermissions(organization.id)
       .then((permissionList) => active && setPermissions(permissionList))
@@ -160,9 +160,9 @@ export function Shell({
     try {
       await client.revoke(organization.id, invitation.id);
       setInvitations(await client.listInvitations(organization.id));
-      notify({ title: t('Invitación revocada'), tone: 'success' });
+      notify({ title: t('layout.invitation-revoked'), tone: 'success' });
     } catch {
-      notify({ title: t('No se pudo revocar'), tone: 'error' });
+      notify({ title: t('app.could-not-revoke'), tone: 'error' });
     }
   }
 
@@ -179,11 +179,11 @@ export function Shell({
       setInvitations(invitationList);
       setInviteOpen(false);
       setEmail('');
-      notify({ title: t('Invitación enviada'), tone: 'success' });
+      notify({ title: t('layout.invitation-sent'), tone: 'success' });
     } catch (cause) {
       notify({
-        title: t('No se pudo invitar'),
-        description: cause instanceof Error ? t(cause.message) : t('Inténtalo de nuevo'),
+        title: t('app.could-not-invite'),
+        description: cause instanceof Error ? t(cause.message) : t('common.try-again'),
         tone: 'error',
       });
     } finally {
@@ -197,16 +197,16 @@ export function Shell({
 
   return (
     <>
-      <SkipLink>{t('Saltar al contenido')}</SkipLink>
+      <SkipLink>{t('layout.skip-to-content')}</SkipLink>
       <AppShell
-        openNavigationLabel={t('Abrir navegación')}
-        closeNavigationLabel={t('Cerrar navegación')}
+        openNavigationLabel={t('layout.open-navigation')}
+        closeNavigationLabel={t('layout.close-navigation')}
         header={
           <Header
             breadcrumb={<span>{branding.productName}</span>}
             actions={
               <IconButton
-                label={dark ? t('Cambiar a modo claro') : t('Cambiar a modo oscuro')}
+                label={dark ? t('auth.switch-to-light-mode') : t('auth.switch-to-dark-mode')}
                 variant="tertiary"
                 size="sm"
                 onClick={() => {
@@ -223,7 +223,7 @@ export function Shell({
               </IconButton>
             }
             user={
-              <Menu label="AL" triggerLabel={t('Cuenta de usuario')} align="end">
+              <Menu label="AL" triggerLabel={t('layout.user-account')} align="end">
                 <MenuItem
                   onSelect={() => {
                     const next =
@@ -235,86 +235,86 @@ export function Shell({
                     client.setTheme(next).catch(() => {});
                   }}
                 >
-                  {t('Cambiar tema')}
+                  {t('layout.change-theme')}
                 </MenuItem>
-                <MenuItem onSelect={() => setView('account')}>{t('Mi cuenta')}</MenuItem>
+                <MenuItem onSelect={() => setView('account')}>{t('account.title')}</MenuItem>
                 {isAdmin ? (
-                  <MenuItem onSelect={() => setView('users')}>{t('Usuarios')}</MenuItem>
+                  <MenuItem onSelect={() => setView('users')}>{t('admin.users.title')}</MenuItem>
                 ) : null}
                 {isAdmin ? (
-                  <MenuItem onSelect={() => setView('settings')}>{t('Configuración')}</MenuItem>
+                  <MenuItem onSelect={() => setView('settings')}>{t('admin.settings')}</MenuItem>
                 ) : null}
                 <MenuItem
                   onSelect={() => {
                     client.logout().finally(() => window.location.reload());
                   }}
                 >
-                  {t('Cerrar sesión')}
+                  {t('auth.sign-out')}
                 </MenuItem>
               </Menu>
             }
           />
         }
         sidebar={
-          <Sidebar label={t('Navegación principal')}>
+          <Sidebar label={t('layout.main-navigation')}>
             {isAdmin ? (
-              <SidebarGroup label={t('Administración')} collapsible defaultOpen={groupsOpenByDefault}>
+              <SidebarGroup label={t('layout.administration')} collapsible defaultOpen={groupsOpenByDefault}>
                 <SidebarItem
                   active={view === 'users'}
                   icon={<UsersIcon size={18} />}
                   onClick={() => setView('users')}
                 >
-                  {t('Usuarios')}
+                  {t('admin.users.title')}
                 </SidebarItem>
                 <SidebarItem
                   active={view === 'settings'}
                   icon={<SettingsIcon size={18} />}
                   onClick={() => setView('settings')}
                 >
-                  {t('Configuración')}
+                  {t('admin.settings')}
                 </SidebarItem>
               </SidebarGroup>
             ) : null}
-            <SidebarGroup label={t('Cuenta')} collapsible defaultOpen={groupsOpenByDefault}>
+            <SidebarGroup label={t('layout.account')} collapsible defaultOpen={groupsOpenByDefault}>
               <SidebarItem
                 active={view === 'account'}
                 icon={<SettingsIcon size={18} />}
                 onClick={() => setView('account')}
               >
-                {t('Mi cuenta')}
+                {t('account.title')}
               </SidebarItem>
             </SidebarGroup>
-            <SidebarGroup label={t('Organización')} collapsible defaultOpen={groupsOpenByDefault}>
+            <SidebarGroup label={t('layout.organization')} collapsible defaultOpen={groupsOpenByDefault}>
               <SidebarItem
                 active={view === 'members'}
                 icon={<UsersIcon size={18} />}
                 onClick={() => setView('members')}
               >
-                {t('Miembros')}
+                {t('org.members')}
               </SidebarItem>
               <SidebarItem
                 active={view === 'groups'}
                 icon={<LayersIcon size={18} />}
                 onClick={() => setView('groups')}
               >
-                {t('Grupos')}
+                {t('layout.groups')}
               </SidebarItem>
               <SidebarItem
                 active={view === 'roles'}
                 icon={<ShieldIcon size={18} />}
                 onClick={() => setView('roles')}
               >
-                {t('Roles')}
+                {t('layout.roles')}
               </SidebarItem>
               <SidebarItem
                 active={view === 'applications'}
                 icon={<ShieldIcon size={18} />}
                 onClick={() => setView('applications')}
               >
-                {t('Aplicaciones')}
+                {t('layout.applications')}
               </SidebarItem>
             </SidebarGroup>
-            <SidebarGroup label={t('Organizaciones')} collapsible defaultOpen={groupsOpenByDefault}>
+            <SidebarGroup label={t('admin.organizations')} collapsible defaultOpen={groupsOpenByDefault}>
               {organizations.map((item) => (
                 <SidebarItem
                   key={item.id}
@@ -376,17 +376,17 @@ export function Shell({
         ) : (
           <Stack gap={6}>
             <PageHeader
-              title={organization?.name ?? t('Organización')}
-              description={t('Miembros e invitaciones de la organización activa.')}
+              title={organization?.name ?? t('layout.organization')}
+              description={t('layout.members-and-invitations-of-the-active-organization')}
               actions={
                 <Button onClick={() => setInviteOpen(true)} disabled={!organization}>
-                  {t('Invitar miembro')}
+                  {t('layout.invite-member')}
                 </Button>
               }
             />
             <MembersSection members={members} error={error} loading={members === null && !error} />
             <Stack gap={3}>
-              <h2>{t('Invitaciones pendientes')}</h2>
+              <h2>{t('layout.pending-invitations')}</h2>
               <InvitationsSection invitations={invitations} onRevoke={revokeInvitation} />
             </Stack>
           </Stack>
@@ -395,27 +395,27 @@ export function Shell({
 
       <Dialog
         open={inviteOpen}
-        title={t('Invitar miembro')}
-        closeLabel={t('Cerrar')}
+        title={t('layout.invite-member')}
+        closeLabel={t('common.close')}
         onClose={() => setInviteOpen(false)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setInviteOpen(false)}>
-              {t('Cancelar')}
+              {t('common.cancel')}
             </Button>
-            <Button loading={pending} loadingLabel={t('Enviando')} onClick={submitInvitation}>
-              {t('Enviar invitación')}
+            <Button loading={pending} loadingLabel={t('admin.sending')} onClick={submitInvitation}>
+              {t('layout.send-invitation')}
             </Button>
           </>
         }
       >
         <TextField
-          label={t('Correo electrónico')}
+          label={t('admin.email-2')}
           type="email"
           required
           value={email}
           onChange={(event) => setEmail(event.currentTarget.value)}
-          hint={t('Recibirá un enlace para unirse a la organización.')}
+          hint={t('layout.they-will-receive-a-link-to-join')}
         />
       </Dialog>
       {stepUpDialog}
