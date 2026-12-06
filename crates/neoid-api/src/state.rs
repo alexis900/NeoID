@@ -299,6 +299,30 @@ impl AppState {
         self
     }
 
+    /// Enables passkeys when the relying party is configured.
+    ///
+    /// The configuration is validated before the server starts; a missing
+    /// relying party keeps WebAuthn disabled instead of failing the process.
+    pub fn with_webauthn(
+        mut self,
+        config: &neoid_core::WebauthnConfig,
+    ) -> Result<Self, neoid_authn::WebauthnError> {
+        if !config.is_enabled() {
+            return Ok(self);
+        }
+        let origin = config
+            .origin()
+            .ok_or(neoid_authn::WebauthnError::Disabled)?;
+        let service = neoid_authn::WebauthnService::new(
+            self.pool.clone(),
+            config.id(),
+            &origin,
+            config.name(),
+        )?;
+        self.auth = self.auth.clone().with_webauthn(service);
+        Ok(self)
+    }
+
     /// Convenience for tests and single-generation setups.
     #[must_use]
     pub fn with_master_key(self, master_key: &str, issuer: impl Into<String>) -> Self {

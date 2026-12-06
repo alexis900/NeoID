@@ -447,29 +447,7 @@ impl MfaService {
         identity_id: Uuid,
         ip: Option<&str>,
     ) -> Result<String, MfaError> {
-        let token = neoid_identity::token::PlainToken::generate()?;
-        let hash = neoid_identity::token::hash(token.expose());
-        sqlx::query(
-            "UPDATE mfa_challenges SET consumed_at = now()
-              WHERE identity_id = $1 AND consumed_at IS NULL",
-        )
-        .bind(identity_id)
-        .execute(&mut *connection)
-        .await?;
-        sqlx::query(
-            "INSERT INTO mfa_challenges
-                (id, identity_id, token_hash, ip, expires_at)
-             VALUES ($1, $2, $3, CAST($4 AS inet),
-                     now() + make_interval(secs => $5))",
-        )
-        .bind(Uuid::now_v7())
-        .bind(identity_id)
-        .bind(hash.as_slice())
-        .bind(ip)
-        .bind(CHALLENGE_TTL_SECONDS)
-        .execute(&mut *connection)
-        .await?;
-        Ok(token.expose().to_owned())
+        create_challenge_row_in(connection, identity_id, ip).await
     }
 
     /// Returns the identity bound to a login challenge.
@@ -831,6 +809,41 @@ impl MfaService {
             .await?;
         Ok(())
     }
+}
+
+/// Creates the single-use login challenge row.
+///
+/// Shared by the TOTP service and by passkey-only deployments, where no TOTP
+/// factor service is configured but the WebAuthn ceremony still needs a login
+/// challenge to consume.
+pub(crate) async fn create_challenge_row_in(
+    connection: &mut PgConnection,
+    identity_id: Uuid,
+    ip: Option<&str>,
+) -> Result<String, MfaError> {
+    let token = neoid_identity::token::PlainToken::generate()?;
+    let hash = neoid_identity::token::hash(token.expose());
+    sqlx::query(
+        "UPDATE mfa_challenges SET consumed_at = now()
+          WHERE identity_id = $1 AND consumed_at IS NULL",
+    )
+    .bind(identity_id)
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query(
+        "INSERT INTO mfa_challenges
+            (id, identity_id, token_hash, ip, expires_at)
+         VALUES ($1, $2, $3, CAST($4 AS inet),
+                 now() + make_interval(secs => $5))",
+    )
+    .bind(Uuid::now_v7())
+    .bind(identity_id)
+    .bind(hash.as_slice())
+    .bind(ip)
+    .bind(CHALLENGE_TTL_SECONDS)
+    .execute(&mut *connection)
+    .await?;
+    Ok(token.expose().to_owned())
 }
 
 fn derive_key(master_key: &str, crypto_version: i16) -> Result<[u8; 32], CryptoError> {

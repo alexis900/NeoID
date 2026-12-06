@@ -193,7 +193,9 @@ async fn serve() -> Result<()> {
         .with_key_ring(ring.clone(), "NeoID")
         .with_oidc_configured(config.issuer.as_ref(), ring)
         .await
-        .context("cannot initialize the OIDC signing key")?;
+        .context("cannot initialize the OIDC signing key")?
+        .with_webauthn(&config.webauthn)
+        .context("cannot initialize WebAuthn")?;
 
     state
         .admin()
@@ -581,6 +583,7 @@ async fn email_oauth2() -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 async fn cleanup() -> Result<()> {
     telemetry::init();
     let config = load_config()?;
@@ -608,6 +611,17 @@ async fn cleanup() -> Result<()> {
         "DELETE FROM mfa_challenges
           WHERE expires_at < now() - interval '1 day'
              OR (consumed_at IS NOT NULL AND consumed_at < now() - interval '1 day')",
+    )
+    .await?;
+    let webauthn_challenges = purge(
+        &pool,
+        "expired WebAuthn challenges",
+        "DELETE FROM webauthn_challenges
+          WHERE expires_at < now() - interval '1 day'
+             OR (consumed_at IS NOT NULL AND consumed_at < now() - interval '1 day')
+             OR (mfa_challenge_id IS NOT NULL AND NOT EXISTS (
+                 SELECT 1 FROM mfa_challenges c WHERE c.id = webauthn_challenges.mfa_challenge_id
+             ))",
     )
     .await?;
     let invitations = purge(
@@ -670,6 +684,7 @@ async fn cleanup() -> Result<()> {
         email_tokens,
         sessions,
         challenges,
+        webauthn_challenges,
         invitations,
         throttle,
         authorization_requests,

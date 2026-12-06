@@ -1062,6 +1062,212 @@
         }
       }
     },
+    "/v1/auth/webauthn/authenticate/finish": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Completes a login challenge with a passkey assertion.",
+        "operationId": "authenticate_finish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishAuthenticationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "409": {},
+          "429": {}
+        }
+      }
+    },
+    "/v1/auth/webauthn/authenticate/start": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Starts a passkey assertion for a password login challenge.",
+        "operationId": "authenticate_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartAuthenticationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationStartResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "409": {},
+          "429": {}
+        }
+      }
+    },
+    "/v1/auth/webauthn/passkeys": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Lists the passkeys of the current identity.",
+        "operationId": "list_passkeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PasskeyResponse"
+                  }
+                }
+              }
+            }
+          },
+          "401": {}
+        }
+      }
+    },
+    "/v1/auth/webauthn/passkeys/{passkey_id}": {
+      "put": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Renames a passkey after verifying the password and step-up.",
+        "operationId": "rename_passkey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenamePasskeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "404": {},
+          "422": {}
+        }
+      },
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Deletes a passkey after verifying the password and step-up.",
+        "operationId": "delete_passkey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeletePasskeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "403": {},
+          "404": {}
+        }
+      }
+    },
+    "/v1/auth/webauthn/register/finish": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Completes passkey enrollment and rotates the session token.",
+        "operationId": "register_finish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishRegistrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "409": {},
+          "422": {}
+        }
+      }
+    },
+    "/v1/auth/webauthn/register/start": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Starts passkey enrollment for the current identity.",
+        "operationId": "register_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartRegistrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistrationStartResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "403": {},
+          "409": {}
+        }
+      }
+    },
     "/v1/branding": {
       "get": {
         "tags": [
@@ -2210,6 +2416,24 @@
           }
         }
       },
+      "AuthenticationStartResponse": {
+        "type": "object",
+        "description": "Login authentication start response.",
+        "required": [
+          "challenge_id",
+          "public_key"
+        ],
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identifier required to finish the ceremony."
+          },
+          "public_key": {
+            "description": "WebAuthn `PublicKeyCredentialRequestOptions` JSON."
+          }
+        }
+      },
       "BrandingResponse": {
         "type": "object",
         "description": "Public branding response.",
@@ -2527,6 +2751,19 @@
           }
         }
       },
+      "DeletePasskeyRequest": {
+        "type": "object",
+        "description": "Delete payload.",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "Current account password."
+          }
+        }
+      },
       "DisableMfaRequest": {
         "type": "object",
         "description": "MFA disable payload.",
@@ -2683,6 +2920,49 @@
           }
         }
       },
+      "FinishAuthenticationRequest": {
+        "type": "object",
+        "description": "Login authentication finish payload.",
+        "required": [
+          "challenge_id",
+          "credential"
+        ],
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identifier returned by the start endpoint."
+          },
+          "credential": {
+            "type": "object",
+            "description": "`PublicKeyCredential` assertion produced by the browser."
+          }
+        }
+      },
+      "FinishRegistrationRequest": {
+        "type": "object",
+        "description": "Registration finish payload.",
+        "required": [
+          "challenge_id",
+          "name",
+          "credential"
+        ],
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identifier returned by the start endpoint."
+          },
+          "credential": {
+            "type": "object",
+            "description": "`RegisterPublicKeyCredential` produced by the browser."
+          },
+          "name": {
+            "type": "string",
+            "description": "Label shown in the account screen."
+          }
+        }
+      },
       "GroupMemberResponse": {
         "type": "object",
         "description": "Group member returned by the API.",
@@ -2828,7 +3108,14 @@
               "string",
               "null"
             ],
-            "description": "Single-use challenge for `/v1/auth/mfa/verify`."
+            "description": "Single-use challenge for `/v1/auth/mfa/verify` or the passkey endpoints."
+          },
+          "methods": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Available second factors: `totp` and/or `webauthn`."
           },
           "mfa_enrollment_required": {
             "type": "boolean",
@@ -3067,6 +3354,37 @@
           }
         }
       },
+      "PasskeyResponse": {
+        "type": "object",
+        "description": "One registered passkey.",
+        "required": [
+          "id",
+          "name",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "description": "Registration time formatted for display."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Credential row identifier."
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Last successful authentication, if any."
+          },
+          "name": {
+            "type": "string",
+            "description": "User-provided label."
+          }
+        }
+      },
       "PermissionResponse": {
         "type": "object",
         "description": "Catalog entry returned by the API.",
@@ -3194,6 +3512,42 @@
               "type": "string"
             },
             "description": "Plaintext codes; they are never returned again."
+          }
+        }
+      },
+      "RegistrationStartResponse": {
+        "type": "object",
+        "description": "Registration start response.",
+        "required": [
+          "challenge_id",
+          "public_key"
+        ],
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identifier required to finish the ceremony."
+          },
+          "public_key": {
+            "description": "WebAuthn `PublicKeyCredentialCreationOptions` JSON."
+          }
+        }
+      },
+      "RenamePasskeyRequest": {
+        "type": "object",
+        "description": "Rename payload.",
+        "required": [
+          "name",
+          "password"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "New label."
+          },
+          "password": {
+            "type": "string",
+            "description": "Current account password."
           }
         }
       },
@@ -3404,6 +3758,32 @@
               "null"
             ],
             "description": "Client user agent."
+          }
+        }
+      },
+      "StartAuthenticationRequest": {
+        "type": "object",
+        "description": "Login authentication start payload.",
+        "required": [
+          "challenge"
+        ],
+        "properties": {
+          "challenge": {
+            "type": "string",
+            "description": "Login challenge returned by `/v1/auth/login`."
+          }
+        }
+      },
+      "StartRegistrationRequest": {
+        "type": "object",
+        "description": "Registration start payload.",
+        "required": [
+          "password"
+        ],
+        "properties": {
+          "password": {
+            "type": "string",
+            "description": "Current account password, required to prove the session owner."
           }
         }
       },

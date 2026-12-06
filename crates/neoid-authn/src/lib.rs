@@ -5,6 +5,7 @@ pub mod password;
 pub mod service;
 pub mod session;
 pub mod throttle;
+pub mod webauthn;
 
 pub use mfa::{
     Enrollment, MfaError, MfaService, MfaStatus, reencrypt_totp_secrets,
@@ -20,3 +21,7 @@ pub use session::{
     SessionToken,
 };
 pub use throttle::{DbThrottle, Throttle, ThrottleConfig};
+pub use webauthn::{
+    AuthenticationStart, RegistrationStart, VerifiedWebauthn, WebauthnError, WebauthnService,
+    parse_authentication_credential, parse_registration_credential,
+};

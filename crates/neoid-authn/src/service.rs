@@ -8,12 +8,14 @@ use neoid_core::crypto::MasterKeyRing;
 use neoid_identity::email::EmailAddress;
 use neoid_identity::mailer::{DiscardingMailer, Mailer, MailerError};
 use neoid_identity::token::{self, PlainToken};
+use neoid_identity::{PasskeySummary, WebauthnCredentialService};
 use neoid_organizations::{
     EffectivePolicy, MembershipError, MembershipService, MembershipStatus, OrganizationError,
     OrganizationService, OrganizationStatus,
 };
 use sqlx::{PgConnection, PgPool, Row as _};
 use uuid::Uuid;
+use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential};
 
 use crate::mfa::{Enrollment, MfaError, MfaService, MfaStatus};
 use crate::password::{self, PasswordPolicy};
@@ -21,6 +23,7 @@ use crate::session::{
     SessionConfig, SessionContext, SessionError, SessionLimits, SessionService, SessionToken,
 };
 use crate::throttle::{DbThrottle, ThrottleConfig};
+use crate::webauthn::{AuthenticationStart, RegistrationStart, WebauthnError, WebauthnService};
 
 const RESET_TTL_SECONDS: f64 = 30.0 * 60.0;
 
@@ -36,10 +39,12 @@ pub enum Login {
     },
     /// The password was correct but a second factor is required.
     MfaRequired {
-        /// Single-use challenge for `verify_mfa`.
+        /// Single-use challenge for `verify_mfa` or the passkey endpoints.
         challenge: String,
         /// Identity waiting for the second factor.
         identity_id: Uuid,
+        /// Available methods: `totp` and/or `webauthn`.
+        methods: Vec<String>,
     },
     /// The organization requires MFA and the identity has no factor yet.
     MfaEnrollmentRequired {
@@ -118,6 +123,8 @@ pub async fn admin_mfa_requirement(
               WHERE identity_id = $1
                 AND confirmed_at IS NOT NULL
                 AND disabled_at IS NULL
+         ) OR EXISTS (
+             SELECT 1 FROM webauthn_credentials WHERE identity_id = $1
          )",
     )
     .bind(identity_id)
@@ -159,6 +166,9 @@ pub enum AuthnError {
     /// Second-factor verification failed.
     #[error(transparent)]
     Mfa(#[from] MfaError),
+    /// WebAuthn ceremony failed.
+    #[error(transparent)]
+    Webauthn(#[from] WebauthnError),
     /// A recent step-up is required.
     #[error("step-up required")]
     StepUpRequired,
@@ -180,6 +190,12 @@ pub enum AuthnError {
     /// The audit event could not be written.
     #[error(transparent)]
     Audit(#[from] neoid_audit::AuditError),
+}
+
+impl From<neoid_identity::IdentityError> for AuthnError {
+    fn from(error: neoid_identity::IdentityError) -> Self {
+        Self::Webauthn(WebauthnError::Identity(error))
+    }
 }
 
 impl From<SessionError> for AuthnError {
@@ -207,6 +223,8 @@ pub struct AuthnService {
     mailer: Arc<dyn Mailer>,
     dummy_hash: String,
     mfa: Option<MfaService>,
+    credentials: WebauthnCredentialService,
+    webauthn: Option<WebauthnService>,
 }
 
 impl AuthnService {
@@ -223,6 +241,7 @@ impl AuthnService {
         let organizations = OrganizationService::new(pool.clone());
         let audit = AuditService::new(pool.clone());
         let sessions = SessionService::new(pool.clone(), sessions);
+        let credentials = WebauthnCredentialService::new(pool.clone());
         Self {
             pool: pool.clone(),
             sessions,
@@ -257,6 +276,8 @@ impl AuthnService {
             mailer,
             dummy_hash,
             mfa: None,
+            credentials,
+            webauthn: None,
         }
     }
 
@@ -402,6 +423,35 @@ impl AuthnService {
     pub fn with_mfa(mut self, mfa: MfaService) -> Self {
         self.mfa = Some(mfa);
         self
+    }
+
+    /// Attaches the WebAuthn service.
+    #[must_use]
+    pub fn with_webauthn(mut self, webauthn: WebauthnService) -> Self {
+        self.webauthn = Some(webauthn);
+        self
+    }
+
+    /// Whether WebAuthn is enabled for this instance.
+    #[must_use]
+    pub fn webauthn_enabled(&self) -> bool {
+        self.webauthn.is_some()
+    }
+
+    /// Whether the identity has any usable second factor.
+    ///
+    /// Passkeys only count when WebAuthn is configured: a credential store left
+    /// behind after disabling the feature must not satisfy `mfa_required`.
+    pub async fn has_second_factor(&self, identity_id: Uuid) -> Result<bool, AuthnError> {
+        if let Some(mfa) = &self.mfa
+            && mfa.has_active_factor(identity_id).await?
+        {
+            return Ok(true);
+        }
+        if self.webauthn.is_some() && self.credentials.has_credentials(identity_id).await? {
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Authenticates an email and password.
@@ -564,14 +614,33 @@ impl AuthnService {
             .await?;
         }
 
+        let mut methods = Vec::new();
         if let Some(mfa) = &self.mfa
             && mfa
                 .has_active_factor_in(&mut transaction, identity_id)
                 .await?
         {
-            let challenge = mfa
-                .create_challenge_in(&mut transaction, identity_id, ip)
-                .await?;
+            methods.push("totp".to_owned());
+        }
+        if let Some(webauthn) = &self.webauthn
+            && webauthn
+                .has_credentials_in(&mut transaction, identity_id)
+                .await?
+        {
+            methods.push("webauthn".to_owned());
+        }
+        if !methods.is_empty() {
+            let challenge = match &self.mfa {
+                Some(mfa) => {
+                    mfa.create_challenge_in(&mut transaction, identity_id, ip)
+                        .await?
+                }
+                None => {
+                    // A passkey-only deployment still needs the single-use
+                    // login challenge that the passkey ceremony consumes.
+                    crate::mfa::create_challenge_row_in(&mut transaction, identity_id, ip).await?
+                }
+            };
             self.throttle
                 .record_success_in(&mut transaction, account)
                 .await?;
@@ -579,10 +648,11 @@ impl AuthnService {
             return Ok(Login::MfaRequired {
                 challenge,
                 identity_id,
+                methods,
             });
         }
         if policy.mfa_required {
-            if self.mfa.is_none() {
+            if self.mfa.is_none() && self.webauthn.is_none() {
                 transaction.rollback().await?;
                 return Err(AuthnError::MfaNotConfigured);
             }
@@ -775,6 +845,278 @@ impl AuthnService {
         transaction.commit().await?;
         self.notify_new_login(verified.identity_id, ip).await;
         Ok(token)
+    }
+
+    /// Starts a passkey assertion bound to a password login challenge.
+    pub async fn start_webauthn_login(
+        &self,
+        challenge: &str,
+        ip: Option<&str>,
+    ) -> Result<AuthenticationStart, AuthnError> {
+        let webauthn = self.webauthn.as_ref().ok_or(WebauthnError::Disabled)?;
+        Ok(webauthn.start_login_authentication(challenge, ip).await?)
+    }
+
+    /// Completes a login challenge with a passkey assertion.
+    #[allow(clippy::too_many_lines)]
+    pub async fn verify_webauthn(
+        &self,
+        challenge_id: Uuid,
+        credential: &PublicKeyCredential,
+        ip: Option<&str>,
+    ) -> Result<SessionToken, AuthnError> {
+        let webauthn = self.webauthn.as_ref().ok_or(WebauthnError::Disabled)?;
+        let identity_id = webauthn.challenge_identity(challenge_id).await?;
+        // Resolve limits before taking the connection that holds the identity
+        // lock, so the whole flow uses one connection.
+        let limits = self.session_limits(identity_id).await?;
+
+        let mut transaction = self.pool.begin().await?;
+        webauthn
+            .lock_login_throttle_in(&mut transaction, identity_id, ip)
+            .await?;
+        webauthn
+            .check_login_throttle_in(&mut transaction, identity_id, ip)
+            .await?;
+        let locked: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM identities WHERE id = $1 FOR SHARE")
+                .bind(identity_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        if locked.is_none() {
+            transaction.rollback().await?;
+            return Err(AuthnError::Inactive);
+        }
+
+        let verified = match webauthn
+            .consume_authentication_in(&mut transaction, challenge_id, credential)
+            .await
+        {
+            Ok(verified) => verified,
+            Err(error @ WebauthnError::Database(_)) => {
+                transaction.rollback().await?;
+                self.audit_denied(None, "auth.webauthn.failed", Some("login"), None)
+                    .await;
+                return Err(error.into());
+            }
+            Err(error) => {
+                webauthn
+                    .record_login_failure_in(&mut transaction, identity_id, ip)
+                    .await?;
+                transaction.commit().await?;
+                self.audit_denied(None, "auth.webauthn.failed", Some("login"), None)
+                    .await;
+                return Err(error.into());
+            }
+        };
+        let status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM identities WHERE id = $1")
+                .bind(verified.identity_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        if status.as_deref() != Some("active") {
+            transaction.rollback().await?;
+            return Err(AuthnError::Inactive);
+        }
+        let token = SessionService::create_authenticated_in(
+            &mut transaction,
+            verified.identity_id,
+            ip,
+            None,
+            &["pwd", "webauthn"],
+            2,
+            limits,
+            false,
+        )
+        .await?;
+        webauthn
+            .record_login_success_in(&mut transaction, verified.identity_id)
+            .await?;
+        let resource = verified.credential_row_id.to_string();
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(verified.identity_id),
+                None,
+                "auth.webauthn.verified",
+                Some(&resource),
+                None,
+                &serde_json::json!({}),
+            )
+            .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(verified.identity_id),
+                None,
+                "auth.login.succeeded",
+                None,
+                None,
+                &serde_json::json!({}),
+            )
+            .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(verified.identity_id),
+                None,
+                "session.created",
+                None,
+                None,
+                &serde_json::json!({}),
+            )
+            .await?;
+        transaction.commit().await?;
+        self.notify_new_login(verified.identity_id, ip).await;
+        Ok(token)
+    }
+
+    /// Starts passkey enrollment for an authenticated identity.
+    pub async fn start_webauthn_registration(
+        &self,
+        identity_id: Uuid,
+        account: &str,
+    ) -> Result<RegistrationStart, AuthnError> {
+        let webauthn = self.webauthn.as_ref().ok_or(WebauthnError::Disabled)?;
+        Ok(webauthn.start_registration(identity_id, account).await?)
+    }
+
+    /// Completes passkey enrollment, upgrades the session and audits atomically.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn finish_webauthn_registration(
+        &self,
+        identity_id: Uuid,
+        challenge_id: Uuid,
+        credential: &RegisterPublicKeyCredential,
+        name: &str,
+        token: &str,
+        request_id: Option<&str>,
+    ) -> Result<(PasskeySummary, SessionToken), AuthnError> {
+        let webauthn = self.webauthn.as_ref().ok_or(WebauthnError::Disabled)?;
+        let mut transaction = self.pool.begin().await?;
+        let passkey = webauthn
+            .consume_registration_in(
+                &mut transaction,
+                identity_id,
+                challenge_id,
+                credential,
+                name,
+            )
+            .await?;
+        let next = self
+            .sessions
+            .rotate_after_factor_in(&mut transaction, identity_id, token, "webauthn")
+            .await?;
+        let resource = passkey.id.to_string();
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(identity_id),
+                None,
+                "auth.webauthn.enrolled",
+                Some(&resource),
+                request_id,
+                &serde_json::json!({}),
+            )
+            .await?;
+        transaction.commit().await?;
+        self.send_security_notice(
+            identity_id,
+            "Passkey registrada en NeoID",
+            "Se ha registrado una passkey para tu cuenta. Si no has sido tú, elimínala y \
+             cambia tu contraseña.\n"
+                .to_owned(),
+        )
+        .await;
+        Ok((passkey, next))
+    }
+
+    /// Lists the passkeys of an identity.
+    pub async fn list_passkeys(
+        &self,
+        identity_id: Uuid,
+    ) -> Result<Vec<PasskeySummary>, AuthnError> {
+        Ok(self.credentials.list(identity_id).await?)
+    }
+
+    /// Renames a passkey after a fresh password check.
+    pub async fn rename_passkey(
+        &self,
+        session: &SessionContext,
+        id: Uuid,
+        name: &str,
+        password: &str,
+        ip: Option<&str>,
+        request_id: Option<&str>,
+    ) -> Result<PasskeySummary, AuthnError> {
+        self.verify_password(session.identity_id, password, ip)
+            .await?;
+        self.require_step_up(session).await?;
+        let mut transaction = self.pool.begin().await?;
+        let updated = self
+            .credentials
+            .rename_in(&mut transaction, session.identity_id, id, name)
+            .await?
+            .ok_or(AuthnError::NotFound)?;
+        let resource = id.to_string();
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(session.identity_id),
+                None,
+                "auth.webauthn.updated",
+                Some(&resource),
+                request_id,
+                &serde_json::json!({}),
+            )
+            .await?;
+        transaction.commit().await?;
+        Ok(updated)
+    }
+
+    /// Deletes a passkey after a fresh password check.
+    pub async fn delete_passkey(
+        &self,
+        session: &SessionContext,
+        id: Uuid,
+        password: &str,
+        ip: Option<&str>,
+        request_id: Option<&str>,
+    ) -> Result<(), AuthnError> {
+        self.verify_password(session.identity_id, password, ip)
+            .await?;
+        self.require_step_up(session).await?;
+        let mut transaction = self.pool.begin().await?;
+        let deleted = self
+            .credentials
+            .delete_in(&mut transaction, session.identity_id, id)
+            .await?;
+        if !deleted {
+            return Err(AuthnError::NotFound);
+        }
+        if let Some(webauthn) = &self.webauthn {
+            webauthn
+                .invalidate_identity_in(&mut transaction, session.identity_id)
+                .await?;
+        }
+        let remaining = self
+            .credentials
+            .count_in(&mut transaction, session.identity_id)
+            .await?;
+        let resource = id.to_string();
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(session.identity_id),
+                None,
+                "auth.webauthn.removed",
+                Some(&resource),
+                request_id,
+                &serde_json::json!({ "remaining": remaining }),
+            )
+            .await?;
+        transaction.commit().await?;
+        Ok(())
     }
 
     /// Elevates a session after a fresh TOTP or recovery code.
@@ -1350,12 +1692,19 @@ impl AuthnService {
                   WHERE identity_id = $1
                     AND confirmed_at IS NOT NULL
                     AND disabled_at IS NULL
+             ) OR EXISTS (
+                 SELECT 1 FROM webauthn_credentials WHERE identity_id = $1
              )",
         )
         .bind(identity_id)
         .fetch_one(&mut *transaction)
         .await?;
         mfa.disable_in(&mut transaction, identity_id).await?;
+        let passkeys = self
+            .credentials
+            .delete_all_in(&mut transaction, identity_id)
+            .await?;
+        crate::webauthn::delete_challenges_in(&mut transaction, identity_id).await?;
         let revoked = self
             .sessions
             .revoke_all_in(&mut transaction, identity_id, "admin mfa reset")
@@ -1372,6 +1721,7 @@ impl AuthnService {
                 &serde_json::json!({
                     "user_id": identity_id,
                     "mfa_was_enabled": was_enabled,
+                    "passkeys_removed": passkeys,
                     "revoked_sessions": revoked,
                 }),
             )
@@ -1420,10 +1770,7 @@ impl AuthnService {
         if !organization.policy.mfa_required {
             return Ok(MfaRequirement::None);
         }
-        let has_factor = match &self.mfa {
-            Some(mfa) => mfa.has_active_factor(identity_id).await?,
-            None => false,
-        };
+        let has_factor = self.has_second_factor(identity_id).await?;
         Ok(if !has_factor {
             MfaRequirement::Enrollment
         } else if aal < 2 {
@@ -1867,6 +2214,7 @@ pub async fn reset_mfa_for_operator(
 ) -> Result<u64, AuthnError> {
     let mfa = MfaService::new(pool.clone(), ring);
     let sessions = SessionService::new(pool.clone(), SessionConfig::default());
+    let credentials = WebauthnCredentialService::new(pool.clone());
     let audit = AuditService::new(pool.clone());
     let mut transaction = pool.begin().await?;
     let identity =
@@ -1883,12 +2231,18 @@ pub async fn reset_mfa_for_operator(
               WHERE identity_id = $1
                 AND confirmed_at IS NOT NULL
                 AND disabled_at IS NULL
+         ) OR EXISTS (
+             SELECT 1 FROM webauthn_credentials WHERE identity_id = $1
          )",
     )
     .bind(identity_id)
     .fetch_one(&mut *transaction)
     .await?;
     mfa.disable_in(&mut transaction, identity_id).await?;
+    let passkeys = credentials
+        .delete_all_in(&mut transaction, identity_id)
+        .await?;
+    crate::webauthn::delete_challenges_in(&mut transaction, identity_id).await?;
     let revoked = sessions
         .revoke_all_in(&mut transaction, identity_id, "cli admin mfa reset")
         .await?;
@@ -1911,6 +2265,7 @@ pub async fn reset_mfa_for_operator(
                 "result": "completed",
                 "user_id": identity_id,
                 "mfa_was_enabled": was_enabled,
+                "passkeys_removed": passkeys,
                 "revoked_sessions": revoked,
             }),
         )

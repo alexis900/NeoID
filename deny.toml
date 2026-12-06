@@ -9,6 +9,7 @@ version = 2
 yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "Marvin affects RSA PKCS#1 v1.5 decryption. NeoID only generates RSA keys and signs/verifies RS256 tokens; it never decrypts RSA ciphertext. Revisit if that changes." },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is only pulled by the openidconnect dev-dependency used by OIDC conformance tests; it is not linked into the server, API or web artifacts. Revisit when the test client updates oauth2." },
 ]
 
 [licenses]

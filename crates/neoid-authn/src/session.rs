@@ -339,6 +339,45 @@ impl SessionService {
         Ok(next)
     }
 
+    /// Marks a session as elevated by a freshly enrolled factor and rotates its
+    /// token in one compare-and-swap.
+    ///
+    /// Used by TOTP and WebAuthn enrollment when the active tenant required a
+    /// new factor: the restricted session becomes `aal = 2` and its old token
+    /// stops working, so a stolen cookie cannot keep the enrollment limitation.
+    pub async fn rotate_after_factor_in(
+        &self,
+        connection: &mut PgConnection,
+        identity_id: Uuid,
+        token: &str,
+        method: &str,
+    ) -> Result<SessionToken, SessionError> {
+        let hash = token::hash(token);
+        let next = SessionToken::generate()?;
+        let next_hash = token::hash(next.expose());
+        let updated = sqlx::query(
+            "UPDATE sessions
+                SET mfa_enrollment_required = false,
+                    aal = GREATEST(aal, 2),
+                    step_up_at = now(),
+                    last_authenticated_at = now(),
+                    token_hash = $3,
+                    amr = CASE WHEN $4 = ANY(amr)
+                               THEN amr ELSE array_append(amr, $4) END
+              WHERE identity_id = $1 AND token_hash = $2 AND revoked_at IS NULL",
+        )
+        .bind(identity_id)
+        .bind(hash.as_slice())
+        .bind(next_hash.as_slice())
+        .bind(method)
+        .execute(&mut *connection)
+        .await?;
+        if updated.rows_affected() != 1 {
+            return Err(SessionError::Invalid);
+        }
+        Ok(next)
+    }
+
     /// Revokes one session by token.
     pub async fn revoke(&self, token: &str, reason: &str) -> Result<bool, SessionError> {
         let hash = token::hash(token);

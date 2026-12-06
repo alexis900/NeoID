@@ -67,6 +67,7 @@ ureq = { version = "2.12", default-features = false, features = ["tls", "json"] 
 utoipa = { version = "6", features = ["macros", "uuid"] }
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["v7", "serde"] }
+webauthn-rs = { version = "0.6.2", default-features = false, features = ["danger-allow-state-serialisation"] }
 zeroize = "1"
 
 [workspace.lints.rust]

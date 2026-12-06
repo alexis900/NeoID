@@ -20,6 +20,7 @@ pub mod routes;
 pub mod settings;
 pub mod state;
 pub mod tenant;
+pub mod webauthn;
 
 pub use error::{ApiError, ApiResult};
 pub use problem::ProblemDetails;
