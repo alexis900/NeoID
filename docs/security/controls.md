@@ -89,6 +89,8 @@ Parámetros exigibles en la implementación. Un cambio aquí requiere ADR y revi
 | User verification | `required` en registro y autenticación; se comprueba `user_verified()` en el resultado |
 | Challenge | Estado serializado en `webauthn_challenges`, solo en servidor; 5 min, un solo uso y máximo 5 intentos |
 | Segundo factor | La autenticación consume el mismo `mfa_challenges` que TOTP; sesión con `amr = pwd + webauthn` y `aal = 2` |
+| Login | La passkey es la opción principal cuando existe; el OTP queda como alternativa |
+| Step-up | `webauthn_challenges.kind = step_up`, 5 min, un solo uso, 5 intentos y throttle compartido con TOTP; eleva y rota el token |
 | Alta y gestión | Requieren contraseña actual; si existe TOTP, también step-up fresco |
 | Reset administrativo / break-glass | Eliminan también las passkeys y sus challenges |
 | Auditoría | `auth.webauthn.enrolled`, `auth.webauthn.updated`, `auth.webauthn.removed`, `auth.webauthn.verified`, `auth.webauthn.failed` |

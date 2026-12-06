@@ -62,8 +62,9 @@ issuer, el DNS y los certificados se migran en un cambio posterior.
   de administradores y para el gate de sesión.
 - Alta, renombrado y borrado exigen contraseña actual y step-up cuando existe
   TOTP. El reset administrativo y el break-glass eliminan también las passkeys.
-- El step-up sigue siendo TOTP; un usuario solo con passkeys puede reautenticarse
-  volviendo a iniciar sesión. Añadir step-up con passkey es trabajo posterior.
+- El step-up admite TOTP o passkey. `require_step_up` exige una elevación fresca
+  cuando la identidad tiene cualquiera de los dos factores, y la sesión expone
+  `passkey_enabled` para que la consola elija el método disponible.
 - `cleanup` purga challenges WebAuthn caducados o consumidos.
 
 ## Despliegue

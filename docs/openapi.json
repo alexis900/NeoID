@@ -1268,6 +1268,54 @@
         }
       }
     },
+    "/v1/auth/webauthn/step-up/finish": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Completes a passkey step-up and rotates the session cookie.",
+        "operationId": "step_up_finish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishStepUpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "409": {},
+          "429": {}
+        }
+      }
+    },
+    "/v1/auth/webauthn/step-up/start": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Starts a passkey step-up for the current session.",
+        "operationId": "step_up_start",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationStartResponse"
+                }
+              }
+            }
+          },
+          "401": {},
+          "409": {},
+          "429": {}
+        }
+      }
+    },
     "/v1/branding": {
       "get": {
         "tags": [
@@ -2963,6 +3011,25 @@
           }
         }
       },
+      "FinishStepUpRequest": {
+        "type": "object",
+        "description": "Step-up finish payload.",
+        "required": [
+          "challenge_id",
+          "credential"
+        ],
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Identifier returned by the step-up start endpoint."
+          },
+          "credential": {
+            "type": "object",
+            "description": "`PublicKeyCredential` assertion produced by the browser."
+          }
+        }
+      },
       "GroupMemberResponse": {
         "type": "object",
         "description": "Group member returned by the API.",
@@ -3648,6 +3715,7 @@
           "timezone",
           "notify_security_email",
           "mfa_enabled",
+          "passkey_enabled",
           "amr",
           "aal",
           "step_up_fresh",
@@ -3682,7 +3750,7 @@
           },
           "mfa_enabled": {
             "type": "boolean",
-            "description": "Whether a second factor is active."
+            "description": "Whether a TOTP second factor is active."
           },
           "mfa_enrollment_required": {
             "type": "boolean",
@@ -3703,6 +3771,10 @@
             ],
             "format": "uuid",
             "description": "Active organization, if any."
+          },
+          "passkey_enabled": {
+            "type": "boolean",
+            "description": "Whether at least one passkey is registered and WebAuthn is enabled."
           },
           "step_up_fresh": {
             "type": "boolean",

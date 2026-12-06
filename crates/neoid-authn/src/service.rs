@@ -971,6 +971,95 @@ impl AuthnService {
         Ok(token)
     }
 
+    /// Starts a passkey step-up ceremony for an authenticated session.
+    pub async fn start_webauthn_step_up(
+        &self,
+        session: &SessionContext,
+        ip: Option<&str>,
+    ) -> Result<AuthenticationStart, AuthnError> {
+        let webauthn = self.webauthn.as_ref().ok_or(WebauthnError::Disabled)?;
+        Ok(webauthn.start_step_up(session.identity_id, ip).await?)
+    }
+
+    /// Completes a passkey step-up and rotates the session token.
+    pub async fn verify_webauthn_step_up(
+        &self,
+        token: &str,
+        challenge_id: Uuid,
+        credential: &PublicKeyCredential,
+        ip: Option<&str>,
+    ) -> Result<SessionToken, AuthnError> {
+        let webauthn = self.webauthn.as_ref().ok_or(WebauthnError::Disabled)?;
+        let session = self.sessions.validate(token).await?;
+        if webauthn.step_up_challenge_identity(challenge_id).await? != session.identity_id {
+            return Err(WebauthnError::CorruptCredential.into());
+        }
+
+        let mut transaction = self.pool.begin().await?;
+        webauthn
+            .lock_step_up_throttle_in(&mut transaction, session.identity_id, ip)
+            .await?;
+        webauthn
+            .check_step_up_throttle_in(&mut transaction, session.identity_id, ip)
+            .await?;
+        let verified = match webauthn
+            .consume_step_up_in(
+                &mut transaction,
+                challenge_id,
+                session.identity_id,
+                credential,
+            )
+            .await
+        {
+            Ok(verified) => verified,
+            Err(error @ WebauthnError::Database(_)) => {
+                transaction.rollback().await?;
+                self.audit_denied(
+                    Some(session.identity_id),
+                    "auth.webauthn.failed",
+                    Some("step_up"),
+                    None,
+                )
+                .await;
+                return Err(error.into());
+            }
+            Err(error) => {
+                webauthn
+                    .record_step_up_failure_in(&mut transaction, session.identity_id, ip)
+                    .await?;
+                transaction.commit().await?;
+                self.audit_denied(
+                    Some(session.identity_id),
+                    "auth.webauthn.failed",
+                    Some("step_up"),
+                    None,
+                )
+                .await;
+                return Err(error.into());
+            }
+        };
+        let rotated = self
+            .sessions
+            .elevate_and_rotate_in(&mut transaction, token, "webauthn")
+            .await?;
+        webauthn
+            .record_step_up_success_in(&mut transaction, verified.identity_id)
+            .await?;
+        self.audit
+            .record_allowed_with_metadata_in(
+                &mut transaction,
+                Some(verified.identity_id),
+                None,
+                "auth.webauthn.verified",
+                Some("step_up"),
+                None,
+                &serde_json::json!({}),
+            )
+            .await?;
+        transaction.commit().await?;
+        Ok(rotated)
+    }
+
     /// Starts passkey enrollment for an authenticated identity.
     pub async fn start_webauthn_registration(
         &self,
@@ -1164,12 +1253,10 @@ impl AuthnService {
         Ok(rotated)
     }
 
-    /// Rejects a sensitive operation without a recent step-up when MFA is on.
+    /// Rejects a sensitive operation without a recent step-up when the
+    /// identity has a second factor (TOTP or passkey).
     pub async fn require_step_up(&self, session: &SessionContext) -> Result<(), AuthnError> {
-        let Some(mfa) = &self.mfa else {
-            return Ok(());
-        };
-        if !mfa.has_active_factor(session.identity_id).await? {
+        if !self.has_second_factor(session.identity_id).await? {
             return Ok(());
         }
         if session.step_up_fresh {

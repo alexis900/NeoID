@@ -42,7 +42,7 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `auth.webauthn.enrolled` | allowed | identidad | — | passkey | high |
 | `auth.webauthn.updated` | allowed | identidad | — | passkey | high |
 | `auth.webauthn.removed` | allowed | identidad | — | passkey; metadata `remaining` | high |
-| `auth.webauthn.verified` | allowed | identidad | — | passkey | high |
+| `auth.webauthn.verified` | allowed | identidad | — | passkey o `step_up` | high |
 | `auth.webauthn.failed` | denied | identidad (si existe) | — | login/step-up | high |
 | `auth.password.changed` | allowed | identidad | — | identidad | high |
 | `auth.password.reauth.failed` | denied | identidad | — | `mfa` | medium |

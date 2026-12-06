@@ -390,6 +390,14 @@ fn auth_routes() -> Router<AppState> {
             "/v1/auth/webauthn/authenticate/finish",
             post(crate::webauthn::authenticate_finish),
         )
+        .route(
+            "/v1/auth/webauthn/step-up/start",
+            post(crate::webauthn::step_up_start),
+        )
+        .route(
+            "/v1/auth/webauthn/step-up/finish",
+            post(crate::webauthn::step_up_finish),
+        )
 }
 
 fn admin_email_oauth2_routes() -> Router<AppState> {

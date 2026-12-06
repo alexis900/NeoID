@@ -58,9 +58,9 @@ transacción; solo los hashes llegan a la base de datos.
 
 ### `webauthn_challenges`
 
-`id`, `identity_id`, `kind` (`registration`, `authentication`), `mfa_challenge_id`, `state` (jsonb), `ip`, `attempts`, `created_at`, `expires_at`, `consumed_at`.
+`id`, `identity_id`, `kind` (`registration`, `authentication`, `step_up`), `mfa_challenge_id`, `state` (jsonb), `ip`, `attempts`, `created_at`, `expires_at`, `consumed_at`.
 
-- `authentication` exige `mfa_challenge_id`; `registration` lo prohíbe.
+- `authentication` exige `mfa_challenge_id`; `registration` y `step_up` lo prohíben.
 - Vida de 5 minutos, consumo único y máximo de 5 intentos.
 - El estado solo vive en servidor; nunca se acepta desde el cliente.
 

@@ -149,8 +149,10 @@ pub struct SessionResponse {
     pub timezone: String,
     /// Whether security notices are sent by email.
     pub notify_security_email: bool,
-    /// Whether a second factor is active.
+    /// Whether a TOTP second factor is active.
     pub mfa_enabled: bool,
+    /// Whether at least one passkey is registered and WebAuthn is enabled.
+    pub passkey_enabled: bool,
     /// Authentication methods used by this session.
     pub amr: Vec<String>,
     /// Authentication assurance level.
@@ -313,6 +315,12 @@ pub async fn current(
         .mfa_status(session.identity_id)
         .await
         .is_ok_and(|status| status.enabled);
+    let passkey_enabled = state.auth().webauthn_enabled()
+        && state
+            .auth()
+            .list_passkeys(session.identity_id)
+            .await
+            .is_ok_and(|passkeys| !passkeys.is_empty());
     Ok(Json(SessionResponse {
         identity_id: session.identity_id,
         organization_id: session.organization_id,
@@ -322,6 +330,7 @@ pub async fn current(
         timezone,
         notify_security_email,
         mfa_enabled,
+        passkey_enabled,
         amr: session.amr,
         aal: session.aal,
         step_up_fresh: session.step_up_fresh,

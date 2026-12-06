@@ -103,6 +103,7 @@ pub struct WebauthnService {
     pool: PgPool,
     credentials: WebauthnCredentialService,
     login_throttle: Arc<DbThrottle>,
+    step_up_throttle: Arc<DbThrottle>,
 }
 
 impl WebauthnService {
@@ -130,6 +131,13 @@ impl WebauthnService {
                     ..ThrottleConfig::default()
                 },
                 "mfa-login",
+            )),
+            // Shares the TOTP step-up counters: both methods protect the same
+            // account and must not be alternated to bypass the lock.
+            step_up_throttle: Arc::new(DbThrottle::new(
+                pool.clone(),
+                ThrottleConfig::default(),
+                "mfa-step-up",
             )),
             pool,
         })
@@ -325,6 +333,46 @@ impl WebauthnService {
         })
     }
 
+    /// Starts a step-up assertion for an authenticated identity.
+    pub async fn start_step_up(
+        &self,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<AuthenticationStart, WebauthnError> {
+        let passkeys = self.credentials.passkeys(identity_id).await?;
+        if passkeys.is_empty() {
+            return Err(WebauthnError::NotEnabled);
+        }
+        let passkeys = passkeys
+            .iter()
+            .map(passkey_from_stored)
+            .collect::<Result<Vec<_>, _>>()?;
+        let (options, state) = self.webauthn.start_passkey_authentication(&passkeys)?;
+        let state = serde_json::to_value(&state)?;
+        let challenge_id = Uuid::now_v7();
+        let mut transaction = self.pool.begin().await?;
+        self.expire_live_in(&mut transaction, identity_id, "step_up")
+            .await?;
+        sqlx::query(
+            "INSERT INTO webauthn_challenges
+                (id, identity_id, kind, state, ip, expires_at)
+             VALUES ($1, $2, 'step_up', $3, CAST($4 AS inet),
+                     now() + make_interval(secs => $5))",
+        )
+        .bind(challenge_id)
+        .bind(identity_id)
+        .bind(state)
+        .bind(ip)
+        .bind(WEBAUTHN_CHALLENGE_TTL_SECONDS)
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        Ok(AuthenticationStart {
+            challenge_id,
+            options,
+        })
+    }
+
     /// Returns the identity waiting for a passkey assertion.
     pub(crate) async fn challenge_identity(
         &self,
@@ -334,6 +382,24 @@ impl WebauthnService {
             "SELECT identity_id FROM webauthn_challenges
               WHERE id = $1
                 AND kind = 'authentication'
+                AND consumed_at IS NULL
+                AND expires_at > now()",
+        )
+        .bind(challenge_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(WebauthnError::InvalidChallenge)
+    }
+
+    /// Returns the identity waiting for a step-up assertion.
+    pub(crate) async fn step_up_challenge_identity(
+        &self,
+        challenge_id: Uuid,
+    ) -> Result<Uuid, WebauthnError> {
+        sqlx::query_scalar(
+            "SELECT identity_id FROM webauthn_challenges
+              WHERE id = $1
+                AND kind = 'step_up'
                 AND consumed_at IS NULL
                 AND expires_at > now()",
         )
@@ -385,50 +451,17 @@ impl WebauthnService {
             return Err(WebauthnError::InvalidChallenge);
         }
 
-        let state: PasskeyAuthentication = serde_json::from_value(row.try_get("state")?)?;
-        let result = match self
-            .webauthn
-            .finish_passkey_authentication(credential, &state)
+        let stored = match self
+            .verify_assertion_in(connection, identity_id, row.try_get("state")?, credential)
+            .await
         {
-            Ok(result) => result,
+            Ok(stored) => stored,
             Err(error) => {
                 self.record_attempt_failure_in(connection, challenge_id)
                     .await?;
-                return Err(error.into());
+                return Err(error);
             }
         };
-        if !result.user_verified() {
-            self.record_attempt_failure_in(connection, challenge_id)
-                .await?;
-            return Err(WebauthnError::UserVerificationRequired);
-        }
-
-        let Some(stored) = self
-            .credentials
-            .find_by_credential_id_in(connection, result.cred_id())
-            .await?
-        else {
-            self.record_attempt_failure_in(connection, challenge_id)
-                .await?;
-            return Err(WebauthnError::InvalidCredential);
-        };
-        if stored.identity_id != identity_id {
-            self.record_attempt_failure_in(connection, challenge_id)
-                .await?;
-            return Err(WebauthnError::CorruptCredential);
-        }
-
-        let mut passkey: Passkey =
-            serde_json::from_value(stored.passkey).map_err(|_| WebauthnError::CorruptCredential)?;
-        if passkey.update_credential(&result) == Some(true) {
-            let updated = serde_json::to_value(&passkey)?;
-            self.credentials
-                .update_passkey_in(connection, stored.id, identity_id, &updated)
-                .await?;
-        }
-        self.credentials
-            .mark_used_in(connection, stored.id, identity_id)
-            .await?;
 
         sqlx::query("UPDATE webauthn_challenges SET consumed_at = now() WHERE id = $1")
             .bind(challenge_id)
@@ -448,6 +481,93 @@ impl WebauthnService {
             identity_id,
             credential_row_id: stored.id,
         })
+    }
+
+    /// Completes a step-up assertion inside the caller's transaction.
+    pub(crate) async fn consume_step_up_in(
+        &self,
+        connection: &mut PgConnection,
+        challenge_id: Uuid,
+        identity_id: Uuid,
+        credential: &PublicKeyCredential,
+    ) -> Result<VerifiedWebauthn, WebauthnError> {
+        let row = sqlx::query(
+            "SELECT id, identity_id, state
+               FROM webauthn_challenges
+              WHERE id = $1
+                AND kind = 'step_up'
+                AND consumed_at IS NULL
+                AND expires_at > now()
+              FOR UPDATE",
+        )
+        .bind(challenge_id)
+        .fetch_optional(&mut *connection)
+        .await?
+        .ok_or(WebauthnError::InvalidChallenge)?;
+        if row.try_get::<Uuid, _>("identity_id")? != identity_id {
+            self.record_attempt_failure_in(connection, challenge_id)
+                .await?;
+            return Err(WebauthnError::CorruptCredential);
+        }
+
+        let stored = match self
+            .verify_assertion_in(connection, identity_id, row.try_get("state")?, credential)
+            .await
+        {
+            Ok(stored) => stored,
+            Err(error) => {
+                self.record_attempt_failure_in(connection, challenge_id)
+                    .await?;
+                return Err(error);
+            }
+        };
+        sqlx::query("UPDATE webauthn_challenges SET consumed_at = now() WHERE id = $1")
+            .bind(challenge_id)
+            .execute(&mut *connection)
+            .await?;
+        Ok(VerifiedWebauthn {
+            identity_id,
+            credential_row_id: stored.id,
+        })
+    }
+
+    async fn verify_assertion_in(
+        &self,
+        connection: &mut PgConnection,
+        identity_id: Uuid,
+        state: serde_json::Value,
+        credential: &PublicKeyCredential,
+    ) -> Result<StoredWebauthnCredential, WebauthnError> {
+        let state: PasskeyAuthentication = serde_json::from_value(state)?;
+        let result = self
+            .webauthn
+            .finish_passkey_authentication(credential, &state)?;
+        if !result.user_verified() {
+            return Err(WebauthnError::UserVerificationRequired);
+        }
+        let Some(stored) = self
+            .credentials
+            .find_by_credential_id_in(connection, result.cred_id())
+            .await?
+        else {
+            return Err(WebauthnError::InvalidCredential);
+        };
+        if stored.identity_id != identity_id {
+            return Err(WebauthnError::CorruptCredential);
+        }
+
+        let mut passkey: Passkey = serde_json::from_value(stored.passkey.clone())
+            .map_err(|_| WebauthnError::CorruptCredential)?;
+        if passkey.update_credential(&result) == Some(true) {
+            let updated = serde_json::to_value(&passkey)?;
+            self.credentials
+                .update_passkey_in(connection, stored.id, identity_id, &updated)
+                .await?;
+        }
+        self.credentials
+            .mark_used_in(connection, stored.id, identity_id)
+            .await?;
+        Ok(stored)
     }
 
     /// Invalidates live challenges of an identity inside a caller's transaction.
@@ -520,6 +640,66 @@ impl WebauthnService {
         let account = format!("login-mfa:{identity_id}");
         self.login_throttle
             .record_failure_in(connection, &account, ip.unwrap_or("unknown"))
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn lock_step_up_throttle_in(
+        &self,
+        connection: &mut PgConnection,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<(), WebauthnError> {
+        let account = identity_id.to_string();
+        self.step_up_throttle
+            .lock_account_in(connection, &account)
+            .await?;
+        self.step_up_throttle
+            .lock_ip_in(connection, ip.unwrap_or("unknown"))
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn check_step_up_throttle_in(
+        &self,
+        connection: &mut PgConnection,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<(), WebauthnError> {
+        let account = identity_id.to_string();
+        match self
+            .step_up_throttle
+            .check_in(connection, &account, ip.unwrap_or("unknown"))
+            .await?
+        {
+            Some(retry_after) => Err(WebauthnError::Locked(retry_after)),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) async fn record_step_up_success_in(
+        &self,
+        connection: &mut PgConnection,
+        identity_id: Uuid,
+    ) -> Result<(), WebauthnError> {
+        self.step_up_throttle
+            .record_success_in(connection, &identity_id.to_string())
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn record_step_up_failure_in(
+        &self,
+        connection: &mut PgConnection,
+        identity_id: Uuid,
+        ip: Option<&str>,
+    ) -> Result<(), WebauthnError> {
+        self.step_up_throttle
+            .record_failure_in(
+                connection,
+                &identity_id.to_string(),
+                ip.unwrap_or("unknown"),
+            )
             .await?;
         Ok(())
     }

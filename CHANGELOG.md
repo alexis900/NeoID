@@ -8,7 +8,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Added
 
-- Passkeys WebAuthn como segundo factor del login con `webauthn-rs 0.6.2`: registro, listado, renombrado y borrado desde la cuenta; `LoginResponse.methods` indica `totp` y `webauthn`; la sesión resultante es `pwd + webauthn` con `aal=2`. Ver ADR-0019.
+- Passkeys WebAuthn como segundo factor del login con `webauthn-rs 0.6.2`: registro, listado, renombrado y borrado desde la cuenta; `LoginResponse.methods` indica `totp` y `webauthn`; la sesión resultante es `pwd + webauthn` con `aal=2`. La passkey es la opción principal del login y el OTP queda como alternativa. Ver ADR-0019.
+- Step-up con passkey para operaciones sensibles (`/v1/auth/webauthn/step-up/start|finish`); `require_step_up` exige elevación si la identidad tiene TOTP o passkey. Migración `0030_webauthn_step_up.sql`.
+- La sesión expone `passkey_enabled` para que la consola ofrezca step-up con passkey sin depender de TOTP.
 - Migración `0029_webauthn.sql` con `webauthn_credentials` y `webauthn_challenges` (estado de ceremonia en servidor, 5 min, consumo único, 5 intentos) y purga en `cleanup`.
 - Configuración `NEOID_WEBAUTHN_RP_ID`, `NEOID_WEBAUTHN_RP_ORIGIN` y `NEOID_WEBAUTHN_RP_NAME`; sin RP ID y origen, WebAuthn queda deshabilitado y se rechazan IP como RP ID.
 - Endpoints `POST /v1/auth/webauthn/register/start|finish`, `POST /v1/auth/webauthn/authenticate/start|finish`, `GET /v1/auth/webauthn/passkeys` y `PUT|DELETE /v1/auth/webauthn/passkeys/{id}`.

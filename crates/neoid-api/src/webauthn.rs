@@ -92,6 +92,16 @@ pub struct FinishAuthenticationRequest {
     pub credential: serde_json::Value,
 }
 
+/// Step-up finish payload.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+pub struct FinishStepUpRequest {
+    /// Identifier returned by the step-up start endpoint.
+    pub challenge_id: Uuid,
+    /// `PublicKeyCredential` assertion produced by the browser.
+    #[schema(value_type = Object)]
+    pub credential: serde_json::Value,
+}
+
 /// Rename payload.
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 pub struct RenamePasskeyRequest {
@@ -304,6 +314,55 @@ pub async fn authenticate_start(
         public_key: serde_json::to_value(start.options.public_key)
             .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?,
     }))
+}
+
+/// Starts a passkey step-up for the current session.
+#[utoipa::path(post, path = "/v1/auth/webauthn/step-up/start", tag = "auth",
+    responses((status = 200, body = AuthenticationStartResponse), (status = 401), (status = 409), (status = 429)))]
+pub async fn step_up_start(
+    State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    session: CurrentSession,
+) -> ApiResult<Json<AuthenticationStartResponse>> {
+    let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
+    let start = state
+        .auth()
+        .start_webauthn_step_up(&session, Some(&ip))
+        .await
+        .map_err(auth_error)?;
+    Ok(Json(AuthenticationStartResponse {
+        challenge_id: start.challenge_id,
+        public_key: serde_json::to_value(start.options.public_key)
+            .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?,
+    }))
+}
+
+/// Completes a passkey step-up and rotates the session cookie.
+#[utoipa::path(post, path = "/v1/auth/webauthn/step-up/finish", tag = "auth",
+    request_body = FinishStepUpRequest,
+    responses((status = 204), (status = 401), (status = 409), (status = 429)))]
+pub async fn step_up_finish(
+    State(state): State<AppState>,
+    connect: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    _session: CurrentSession,
+    Json(request): Json<FinishStepUpRequest>,
+) -> ApiResult<Response> {
+    let token = session_token(&headers, state.cookie_secure()).ok_or(ApiError::Unauthorized)?;
+    let credential = neoid_authn::parse_authentication_credential(request.credential)
+        .map_err(|_| ApiError::Validation("invalid webauthn credential".to_owned()))?;
+    let ip = client_ip(connect.0.ip(), &headers, state.trusted_proxies());
+    let rotated = state
+        .auth()
+        .verify_webauthn_step_up(&token, request.challenge_id, &credential, Some(&ip))
+        .await
+        .map_err(auth_error)?;
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    response
+        .headers_mut()
+        .insert(header::SET_COOKIE, session_cookie(&state, rotated.expose()));
+    Ok(response)
 }
 
 /// Completes a login challenge with a passkey assertion.

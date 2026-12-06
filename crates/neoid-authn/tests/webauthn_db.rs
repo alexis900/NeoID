@@ -220,6 +220,99 @@ async fn authentication_requires_a_registered_passkey() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+async fn passkey_step_up_requires_a_registered_passkey() {
+    let fixture = fixture().await;
+    let sessions = neoid_authn::SessionService::new(fixture.pool.clone(), SessionConfig::default());
+    let token = sessions
+        .create(fixture.identity_id, None, None)
+        .await
+        .expect("session");
+    let session = fixture
+        .auth
+        .session(token.expose())
+        .await
+        .expect("session context");
+
+    let error = fixture
+        .auth
+        .start_webauthn_step_up(&session, None)
+        .await
+        .expect_err("no passkeys");
+    assert!(
+        matches!(error, AuthnError::Webauthn(WebauthnError::NotEnabled)),
+        "{error}"
+    );
+    let error = fixture
+        .auth
+        .verify_webauthn_step_up(token.expose(), Uuid::now_v7(), &bogus_assertion(), None)
+        .await
+        .expect_err("unknown challenge");
+    assert!(
+        matches!(
+            error,
+            AuthnError::Webauthn(
+                WebauthnError::InvalidChallenge | WebauthnError::CorruptCredential
+            )
+        ),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn a_passkey_is_a_second_factor_for_step_up() {
+    let fixture = fixture().await;
+    let repository = neoid_identity::WebauthnCredentialService::new(fixture.pool.clone());
+    let mut transaction = fixture.pool.begin().await.expect("transaction");
+    repository
+        .insert_in(
+            &mut transaction,
+            fixture.identity_id,
+            Uuid::now_v7().as_bytes(),
+            &serde_json::json!({ "placeholder": true }),
+            "Portátil",
+        )
+        .await
+        .expect("insert");
+    transaction.commit().await.expect("commit");
+
+    let sessions = neoid_authn::SessionService::new(fixture.pool.clone(), SessionConfig::default());
+    let token = sessions
+        .create(fixture.identity_id, None, None)
+        .await
+        .expect("session");
+    let stale = fixture
+        .auth
+        .session(token.expose())
+        .await
+        .expect("session context");
+    assert!(
+        matches!(
+            fixture.auth.require_step_up(&stale).await,
+            Err(AuthnError::StepUpRequired)
+        ),
+        "a passkey-only identity must require a fresh step-up"
+    );
+
+    sqlx::query("UPDATE sessions SET step_up_at = now(), aal = 2 WHERE token_hash = $1")
+        .bind(neoid_identity::token::hash(token.expose()).as_slice())
+        .execute(&fixture.pool)
+        .await
+        .expect("elevate");
+    let fresh = fixture
+        .auth
+        .session(token.expose())
+        .await
+        .expect("session context");
+    fixture
+        .auth
+        .require_step_up(&fresh)
+        .await
+        .expect("fresh step-up");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn credential_store_lifecycle_and_policy() {
     let fixture = fixture().await;
     let repository = neoid_identity::WebauthnCredentialService::new(fixture.pool.clone());
@@ -296,11 +389,6 @@ async fn deleting_a_passkey_requires_password_and_is_audited() {
         .create(fixture.identity_id, None, None)
         .await
         .expect("session");
-    let session = fixture
-        .auth
-        .session(token.expose())
-        .await
-        .expect("session context");
 
     let repository = neoid_identity::WebauthnCredentialService::new(fixture.pool.clone());
     let mut transaction = fixture.pool.begin().await.expect("transaction");
@@ -315,6 +403,17 @@ async fn deleting_a_passkey_requires_password_and_is_audited() {
         .await
         .expect("insert");
     transaction.commit().await.expect("commit");
+
+    sqlx::query("UPDATE sessions SET step_up_at = now(), aal = 2 WHERE token_hash = $1")
+        .bind(neoid_identity::token::hash(token.expose()).as_slice())
+        .execute(&fixture.pool)
+        .await
+        .expect("elevate");
+    let session = fixture
+        .auth
+        .session(token.expose())
+        .await
+        .expect("session context");
 
     let error = fixture
         .auth
