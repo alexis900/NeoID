@@ -29,6 +29,7 @@ create bootstrap_password "$(random_hex 32)"
 create owner_password "$(random_hex 32)"
 create app_password "$(random_hex 32)"
 create master_key "$(random_base64 32)"
+create mail_gateway_token "$(random_hex 32)"
 
 create database_url \
   "postgres://neoid_app:$(cat "$directory/app_password")@db:5432/neoid?sslmode=verify-full&sslrootcert=/certs/ca.crt"

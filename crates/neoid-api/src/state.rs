@@ -8,6 +8,7 @@ use neoid_admin::AdminService;
 use neoid_applications::ApplicationService;
 use neoid_authn::{AuthnService, SessionConfig, ThrottleConfig};
 use neoid_authz::AuthorizationService;
+use neoid_core::config::Secret;
 use neoid_core::crypto::MasterKeyRing;
 use neoid_email::EmailSettingsService;
 use neoid_identity::mailer::Mailer;
@@ -44,6 +45,8 @@ pub struct AppState {
     avatar_store: Option<neoid_identity::AvatarStore>,
     mailer: Arc<dyn Mailer>,
     email_settings: Option<EmailSettingsService>,
+    mail_gateway_tokens: Vec<(String, Secret)>,
+    mail_gateway_rate_limit: u16,
 }
 
 impl AppState {
@@ -91,6 +94,8 @@ impl AppState {
             avatar_store: None,
             mailer,
             email_settings: None,
+            mail_gateway_tokens: Vec::new(),
+            mail_gateway_rate_limit: 60,
         }
     }
 
@@ -198,6 +203,30 @@ impl AppState {
     #[must_use]
     pub fn mailer(&self) -> &Arc<dyn Mailer> {
         &self.mailer
+    }
+
+    /// Enables the internal email gateway with one token per service.
+    #[must_use]
+    pub fn with_mail_gateway_tokens(
+        mut self,
+        tokens: Vec<(String, Secret)>,
+        rate_limit: u16,
+    ) -> Self {
+        self.mail_gateway_tokens = tokens;
+        self.mail_gateway_rate_limit = rate_limit;
+        self
+    }
+
+    /// Service tokens accepted by the internal email gateway.
+    #[must_use]
+    pub fn mail_gateway_tokens(&self) -> &[(String, Secret)] {
+        &self.mail_gateway_tokens
+    }
+
+    /// Per-service delivery limit per minute.
+    #[must_use]
+    pub fn mail_gateway_rate_limit(&self) -> u16 {
+        self.mail_gateway_rate_limit
     }
 
     /// Email settings service, when configured.

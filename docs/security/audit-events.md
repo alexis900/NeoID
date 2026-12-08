@@ -121,6 +121,12 @@ La severidad es una propiedad de la taxonomía, no una columna de `audit_events`
 | `admin.user.mfa.reset` | allowed | admin / cli | — | id de usuario; metadata `user_id`, `mfa_was_enabled`, `revoked_sessions`; en CLI `operator=cli`, `operator_identity_id=null`, `host`, `environment`, `reason`, `operation_id`, `result` | critical |
 | `admin.email.update` | allowed | admin | — | configuración SMTP | high |
 
+### Correo interno
+
+| Acción | Resultado | Actor | Organización | Recurso | Severidad |
+|---|---|---|---|---|---|
+| `email.gateway.sent` | allowed | servicio interno | — | plantilla | medium |
+
 ## Reglas de emisión
 
 1. **Nunca cambia la decisión.** Si escribir la auditoría falla, se registra el error y la operación sigue; salvo que la propia operación requiera atomicidad explícita.

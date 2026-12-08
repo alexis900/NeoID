@@ -192,7 +192,7 @@ async fn serve() -> Result<()> {
                     config.avatar.directory.display()
                 )
             })?;
-    let state = AppState::with_mailer(pool, config.metrics.enabled, Arc::clone(&mailer))
+    let mut state = AppState::with_mailer(pool, config.metrics.enabled, Arc::clone(&mailer))
         .with_email_service(email_settings, mailer)
         .with_cookie_secure(config.security.cookie_secure)
         .with_production(config.environment.is_production())
@@ -205,6 +205,25 @@ async fn serve() -> Result<()> {
         .with_webauthn(&config.webauthn)
         .context("cannot initialize WebAuthn")?
         .with_avatar_store(avatar_store);
+    let gateway_tokens = {
+        let mut tokens = Vec::new();
+        if !config.email.gateway_tokens.is_empty() {
+            for entry in config.email.gateway_tokens.expose().split(',') {
+                if let Some((service, token)) = entry.trim().split_once('=') {
+                    tokens.push((
+                        service.trim().to_owned(),
+                        neoid_core::config::Secret::new(token.trim()),
+                    ));
+                }
+            }
+        } else if !config.email.gateway_token.is_empty() {
+            tokens.push(("default".to_owned(), config.email.gateway_token.clone()));
+        }
+        tokens
+    };
+    if !gateway_tokens.is_empty() {
+        state = state.with_mail_gateway_tokens(gateway_tokens, config.email.gateway_rate_limit);
+    }
 
     state
         .admin()

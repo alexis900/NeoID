@@ -303,6 +303,17 @@ pub struct EmailConfig {
     /// Require TLS for SMTP (disable only for a local sink).
     #[serde(default = "default_mail_tls")]
     pub tls: bool,
+    /// Shared secret that lets internal services send email through this
+    /// instance. When empty, the gateway endpoint is disabled.
+    #[serde(default)]
+    pub gateway_token: Secret,
+    /// Per-service tokens in `service=token` form, comma separated. When set,
+    /// these replace `gateway_token`.
+    #[serde(default)]
+    pub gateway_tokens: Secret,
+    /// Per-service delivery limit per minute.
+    #[serde(default = "default_gateway_rate_limit")]
+    pub gateway_rate_limit: u16,
 }
 
 impl Default for EmailConfig {
@@ -318,6 +329,9 @@ impl Default for EmailConfig {
             from: default_mail_from(),
             directory: default_mail_directory(),
             tls: default_mail_tls(),
+            gateway_token: Secret::default(),
+            gateway_tokens: Secret::default(),
+            gateway_rate_limit: default_gateway_rate_limit(),
         }
     }
 }
@@ -332,6 +346,10 @@ fn default_mail_from() -> String {
 
 fn default_mail_directory() -> String {
     "var/mail".to_owned()
+}
+
+fn default_gateway_rate_limit() -> u16 {
+    60
 }
 
 fn default_mail_tls() -> bool {
@@ -645,6 +663,18 @@ impl Config {
                 variable: "NEOID_EMAIL_TLS",
             })?;
         }
+        if let Some(value) = lookup("NEOID_EMAIL_GATEWAY_TOKEN") {
+            self.email.gateway_token = Secret::new(value);
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_GATEWAY_TOKENS") {
+            self.email.gateway_tokens = Secret::new(value);
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_GATEWAY_RATE_LIMIT") {
+            self.email.gateway_rate_limit =
+                value.parse().map_err(|_| ConfigError::Environment {
+                    variable: "NEOID_EMAIL_GATEWAY_RATE_LIMIT",
+                })?;
+        }
         if let Some(value) = lookup("NEOID_EMAIL_AUTH") {
             self.email.auth = match value.as_str() {
                 "password" => EmailAuth::Password,
@@ -758,6 +788,25 @@ impl Config {
         }
         if self.email.mode == EmailMode::File && self.email.directory.is_empty() {
             return Err(invalid("email.directory", "must not be empty"));
+        }
+        if !self.email.gateway_token.is_empty() && self.email.gateway_token.len() < 32 {
+            return Err(invalid("email.gateway_token", "must be at least 32 bytes"));
+        }
+        if !self.email.gateway_tokens.is_empty() {
+            for entry in self.email.gateway_tokens.expose().split(',') {
+                let Some((service, token)) = entry.trim().split_once('=') else {
+                    return Err(invalid(
+                        "email.gateway_tokens",
+                        "entries must use service=token",
+                    ));
+                };
+                if service.trim().is_empty() || token.trim().len() < 32 {
+                    return Err(invalid(
+                        "email.gateway_tokens",
+                        "each service needs a name and a token of at least 32 bytes",
+                    ));
+                }
+            }
         }
         self.validate_avatar()?;
         if self.email.mode == EmailMode::Smtp
@@ -897,6 +946,9 @@ const ENVIRONMENT_VARIABLES: &[&str] = &[
     "NEOID_EMAIL_FROM",
     "NEOID_EMAIL_DIRECTORY",
     "NEOID_EMAIL_TLS",
+    "NEOID_EMAIL_GATEWAY_TOKEN",
+    "NEOID_EMAIL_GATEWAY_TOKENS",
+    "NEOID_EMAIL_GATEWAY_RATE_LIMIT",
     "NEOID_EMAIL_AUTH",
     "NEOID_EMAIL_OAUTH2_CLIENT_ID",
     "NEOID_EMAIL_OAUTH2_TENANT",
@@ -1058,6 +1110,22 @@ mod tests {
         assert!(config.environment.is_production());
         assert!(config.metrics.enabled);
         assert_eq!(config.security.master_key.len(), 32);
+    }
+
+    #[test]
+    fn validates_gateway_service_tokens() {
+        production_with(|config| {
+            config.email.gateway_tokens = Secret::new(
+                "neolist=0123456789abcdef0123456789abcdef,neodos=fedcba9876543210fedcba9876543210",
+            );
+            config.email.gateway_rate_limit = 30;
+        })
+        .expect("valid per-service tokens");
+
+        let invalid = production_with(|config| {
+            config.email.gateway_tokens = Secret::new("neolist=short");
+        });
+        assert!(invalid.is_err());
     }
 
     #[test]
