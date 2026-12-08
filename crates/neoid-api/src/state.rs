@@ -8,6 +8,7 @@ use neoid_admin::AdminService;
 use neoid_applications::ApplicationService;
 use neoid_authn::{AuthnService, SessionConfig, ThrottleConfig};
 use neoid_authz::AuthorizationService;
+use neoid_core::config::Secret;
 use neoid_core::crypto::MasterKeyRing;
 use neoid_email::EmailSettingsService;
 use neoid_identity::mailer::Mailer;
@@ -44,6 +45,7 @@ pub struct AppState {
     avatar_store: Option<neoid_identity::AvatarStore>,
     mailer: Arc<dyn Mailer>,
     email_settings: Option<EmailSettingsService>,
+    mail_gateway_token: Option<Secret>,
 }
 
 impl AppState {
@@ -91,6 +93,7 @@ impl AppState {
             avatar_store: None,
             mailer,
             email_settings: None,
+            mail_gateway_token: None,
         }
     }
 
@@ -198,6 +201,19 @@ impl AppState {
     #[must_use]
     pub fn mailer(&self) -> &Arc<dyn Mailer> {
         &self.mailer
+    }
+
+    /// Enables the internal email gateway with the shared service token.
+    #[must_use]
+    pub fn with_mail_gateway_token(mut self, token: Secret) -> Self {
+        self.mail_gateway_token = Some(token);
+        self
+    }
+
+    /// Shared token accepted by the internal email gateway.
+    #[must_use]
+    pub fn mail_gateway_token(&self) -> Option<&Secret> {
+        self.mail_gateway_token.as_ref()
     }
 
     /// Email settings service, when configured.

@@ -238,8 +238,32 @@ El comando imprime una URL y un código. Al autorizar, el refresh token queda ci
 | `NEOID_EMAIL_OAUTH2_TENANT` | `consumers` | Tenant de Entra ID |
 | `NEOID_EMAIL_OAUTH2_CLIENT_SECRET` | vacío | Secreto del cliente; admite `_FILE` |
 | `NEOID_EMAIL_OAUTH2_SCOPE` | `https://outlook.office.com/SMTP.Send offline_access` | Scopes solicitados |
+| `NEOID_EMAIL_GATEWAY_TOKEN` | vacío | Token del gateway interno; mínimo 32 bytes y admite `_FILE` |
 
 Para desconectar y volver a contraseña: guarda `auth = password` en la consola o llama a `DELETE /v1/admin/email/oauth2`; el refresh token se borra. Rotar la master key con el runbook anterior recifra el refresh token y no exige repetir el flujo; solo hay que repetirlo si se restaura un backup de una generación cuya clave ya no se posee. El detalle está en [ADR-0010](adr/0010-email-oauth2.md).
+
+### Gateway de correo interno
+
+Otros servicios del ecosistema pueden enviar correo transaccional con la configuración SMTP/OAuth2 que ya tiene NeoID, sin duplicar credenciales. El gateway solo acepta plantillas definidas en el servidor; no retransmite asuntos ni cuerpos arbitrarios.
+
+- `NEOID_EMAIL_GATEWAY_TOKEN` (mínimo 32 bytes; admite `_FILE`). Si está vacío, la ruta responde `404`. `scripts/dev-secrets.sh` genera `deploy/secrets/mail_gateway_token`.
+- `POST /v1/internal/email` con `Authorization: Bearer <token>` y cuerpo:
+
+```json
+{
+  "to": "sam@example.com",
+  "template": "workspace_invitation",
+  "locale": "es",
+  "variables": {
+    "workspace": "Home",
+    "inviter": "Alex",
+    "code": "nlt_inv_...",
+    "expires": "2026-12-11"
+  }
+}
+```
+
+Plantilla disponible: `workspace_invitation` (`es`/`en`). El servidor elimina caracteres de control de las variables y limita su longitud. Responde `204` al entregar, `401` con token inválido, `404` si el gateway está desactivado y `422` con plantilla o variables inválidas. Cada envío queda auditado como `email.gateway.sent` sin incluir la dirección del destinatario.
 
 ## Volúmenes
 

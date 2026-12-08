@@ -37,12 +37,14 @@ x-app: &app
     NEOID_EMAIL_FROM: ${NEOID_EMAIL_FROM:-no-reply@localhost}
     NEOID_EMAIL_DIRECTORY: /var/mail
     NEOID_EMAIL_TLS: ${NEOID_EMAIL_TLS:-true}
+    NEOID_EMAIL_GATEWAY_TOKEN_FILE: /run/secrets/mail_gateway_token
     NEOID_AVATAR_DIRECTORY: /data/avatars
     NEOID_AVATAR_MAX_BYTES: ${NEOID_AVATAR_MAX_BYTES:-2097152}
     RUST_LOG: ${RUST_LOG:-info,tower_http=warn}
   secrets:
     - database_url
     - master_key
+    - mail_gateway_token
   volumes:
     - ./deploy/neoid.toml:/etc/neoid/neoid.toml:ro
     - db-certs:/certs:ro
@@ -180,6 +182,8 @@ secrets:
     file: ./deploy/secrets/migration_database_url
   master_key:
     file: ./deploy/secrets/master_key
+  mail_gateway_token:
+    file: ./deploy/secrets/mail_gateway_token
   # master_key_previous:
   #   file: ./deploy/secrets/master_key_previous
 

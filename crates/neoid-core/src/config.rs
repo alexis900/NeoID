@@ -303,6 +303,10 @@ pub struct EmailConfig {
     /// Require TLS for SMTP (disable only for a local sink).
     #[serde(default = "default_mail_tls")]
     pub tls: bool,
+    /// Shared secret that lets internal services send email through this
+    /// instance. When empty, the gateway endpoint is disabled.
+    #[serde(default)]
+    pub gateway_token: Secret,
 }
 
 impl Default for EmailConfig {
@@ -318,6 +322,7 @@ impl Default for EmailConfig {
             from: default_mail_from(),
             directory: default_mail_directory(),
             tls: default_mail_tls(),
+            gateway_token: Secret::default(),
         }
     }
 }
@@ -645,6 +650,9 @@ impl Config {
                 variable: "NEOID_EMAIL_TLS",
             })?;
         }
+        if let Some(value) = lookup("NEOID_EMAIL_GATEWAY_TOKEN") {
+            self.email.gateway_token = Secret::new(value);
+        }
         if let Some(value) = lookup("NEOID_EMAIL_AUTH") {
             self.email.auth = match value.as_str() {
                 "password" => EmailAuth::Password,
@@ -758,6 +766,9 @@ impl Config {
         }
         if self.email.mode == EmailMode::File && self.email.directory.is_empty() {
             return Err(invalid("email.directory", "must not be empty"));
+        }
+        if !self.email.gateway_token.is_empty() && self.email.gateway_token.len() < 32 {
+            return Err(invalid("email.gateway_token", "must be at least 32 bytes"));
         }
         self.validate_avatar()?;
         if self.email.mode == EmailMode::Smtp
@@ -897,6 +908,7 @@ const ENVIRONMENT_VARIABLES: &[&str] = &[
     "NEOID_EMAIL_FROM",
     "NEOID_EMAIL_DIRECTORY",
     "NEOID_EMAIL_TLS",
+    "NEOID_EMAIL_GATEWAY_TOKEN",
     "NEOID_EMAIL_AUTH",
     "NEOID_EMAIL_OAUTH2_CLIENT_ID",
     "NEOID_EMAIL_OAUTH2_TENANT",

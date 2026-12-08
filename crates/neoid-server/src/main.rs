@@ -192,7 +192,7 @@ async fn serve() -> Result<()> {
                     config.avatar.directory.display()
                 )
             })?;
-    let state = AppState::with_mailer(pool, config.metrics.enabled, Arc::clone(&mailer))
+    let mut state = AppState::with_mailer(pool, config.metrics.enabled, Arc::clone(&mailer))
         .with_email_service(email_settings, mailer)
         .with_cookie_secure(config.security.cookie_secure)
         .with_production(config.environment.is_production())
@@ -205,6 +205,9 @@ async fn serve() -> Result<()> {
         .with_webauthn(&config.webauthn)
         .context("cannot initialize WebAuthn")?
         .with_avatar_store(avatar_store);
+    if !config.email.gateway_token.is_empty() {
+        state = state.with_mail_gateway_token(config.email.gateway_token.clone());
+    }
 
     state
         .admin()

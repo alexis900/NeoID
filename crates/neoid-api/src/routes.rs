@@ -422,7 +422,9 @@ fn auth_email_routes() -> Router<AppState> {
 }
 
 fn extra_routes() -> Router<AppState> {
-    admin_email_oauth2_routes().merge(auth_email_routes())
+    admin_email_oauth2_routes()
+        .merge(auth_email_routes())
+        .route("/v1/internal/email", post(crate::email_gateway::send_email))
 }
 
 #[utoipa::path(
@@ -529,7 +531,9 @@ async fn csrf_guard(State(state): State<AppState>, request: Request, next: Next)
     // OAuth token and revocation endpoints are called by clients, not by the
     // browser console. They use their own client authentication.
     let oauth_endpoint = matches!(request.uri().path(), "/oauth2/token" | "/oauth2/revoke");
-    if mutating && !oauth_endpoint {
+    // Internal services authenticate with a bearer token, not cookies.
+    let internal_endpoint = request.uri().path() == "/v1/internal/email";
+    if mutating && !oauth_endpoint && !internal_endpoint {
         if state.csrf_enabled() {
             let Some(cookie) = crate::auth::csrf_token(request.headers(), state.cookie_secure())
             else {

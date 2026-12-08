@@ -7,6 +7,7 @@ pub mod auth;
 pub mod authz;
 pub mod avatar;
 pub mod email_admin;
+pub mod email_gateway;
 pub mod email_verify;
 pub mod error;
 pub mod invitations;
