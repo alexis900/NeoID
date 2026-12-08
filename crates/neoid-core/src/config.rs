@@ -307,6 +307,13 @@ pub struct EmailConfig {
     /// instance. When empty, the gateway endpoint is disabled.
     #[serde(default)]
     pub gateway_token: Secret,
+    /// Per-service tokens in `service=token` form, comma separated. When set,
+    /// these replace `gateway_token`.
+    #[serde(default)]
+    pub gateway_tokens: Secret,
+    /// Per-service delivery limit per minute.
+    #[serde(default = "default_gateway_rate_limit")]
+    pub gateway_rate_limit: u16,
 }
 
 impl Default for EmailConfig {
@@ -323,6 +330,8 @@ impl Default for EmailConfig {
             directory: default_mail_directory(),
             tls: default_mail_tls(),
             gateway_token: Secret::default(),
+            gateway_tokens: Secret::default(),
+            gateway_rate_limit: default_gateway_rate_limit(),
         }
     }
 }
@@ -337,6 +346,10 @@ fn default_mail_from() -> String {
 
 fn default_mail_directory() -> String {
     "var/mail".to_owned()
+}
+
+fn default_gateway_rate_limit() -> u16 {
+    60
 }
 
 fn default_mail_tls() -> bool {
@@ -653,6 +666,15 @@ impl Config {
         if let Some(value) = lookup("NEOID_EMAIL_GATEWAY_TOKEN") {
             self.email.gateway_token = Secret::new(value);
         }
+        if let Some(value) = lookup("NEOID_EMAIL_GATEWAY_TOKENS") {
+            self.email.gateway_tokens = Secret::new(value);
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_GATEWAY_RATE_LIMIT") {
+            self.email.gateway_rate_limit =
+                value.parse().map_err(|_| ConfigError::Environment {
+                    variable: "NEOID_EMAIL_GATEWAY_RATE_LIMIT",
+                })?;
+        }
         if let Some(value) = lookup("NEOID_EMAIL_AUTH") {
             self.email.auth = match value.as_str() {
                 "password" => EmailAuth::Password,
@@ -909,6 +931,8 @@ const ENVIRONMENT_VARIABLES: &[&str] = &[
     "NEOID_EMAIL_DIRECTORY",
     "NEOID_EMAIL_TLS",
     "NEOID_EMAIL_GATEWAY_TOKEN",
+    "NEOID_EMAIL_GATEWAY_TOKENS",
+    "NEOID_EMAIL_GATEWAY_RATE_LIMIT",
     "NEOID_EMAIL_AUTH",
     "NEOID_EMAIL_OAUTH2_CLIENT_ID",
     "NEOID_EMAIL_OAUTH2_TENANT",

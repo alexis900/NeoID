@@ -238,7 +238,9 @@ El comando imprime una URL y un código. Al autorizar, el refresh token queda ci
 | `NEOID_EMAIL_OAUTH2_TENANT` | `consumers` | Tenant de Entra ID |
 | `NEOID_EMAIL_OAUTH2_CLIENT_SECRET` | vacío | Secreto del cliente; admite `_FILE` |
 | `NEOID_EMAIL_OAUTH2_SCOPE` | `https://outlook.office.com/SMTP.Send offline_access` | Scopes solicitados |
-| `NEOID_EMAIL_GATEWAY_TOKEN` | vacío | Token del gateway interno; mínimo 32 bytes y admite `_FILE` |
+| `NEOID_EMAIL_GATEWAY_TOKEN` | vacío | Token compartido del gateway interno; mínimo 32 bytes y admite `_FILE` |
+| `NEOID_EMAIL_GATEWAY_TOKENS` | vacío | Tokens por servicio (`neolist=...,neodos=...`); sustituye al token compartido y admite `_FILE` |
+| `NEOID_EMAIL_GATEWAY_RATE_LIMIT` | `60` | Envíos por servicio y minuto (`0` desactiva el límite) |
 
 Para desconectar y volver a contraseña: guarda `auth = password` en la consola o llama a `DELETE /v1/admin/email/oauth2`; el refresh token se borra. Rotar la master key con el runbook anterior recifra el refresh token y no exige repetir el flujo; solo hay que repetirlo si se restaura un backup de una generación cuya clave ya no se posee. El detalle está en [ADR-0010](adr/0010-email-oauth2.md).
 
@@ -246,7 +248,8 @@ Para desconectar y volver a contraseña: guarda `auth = password` en la consola 
 
 Otros servicios del ecosistema pueden enviar correo transaccional con la configuración SMTP/OAuth2 que ya tiene NeoID, sin duplicar credenciales. El gateway solo acepta plantillas definidas en el servidor; no retransmite asuntos ni cuerpos arbitrarios.
 
-- `NEOID_EMAIL_GATEWAY_TOKEN` (mínimo 32 bytes; admite `_FILE`). Si está vacío, la ruta responde `404`. `scripts/dev-secrets.sh` genera `deploy/secrets/mail_gateway_token`.
+- `NEOID_EMAIL_GATEWAY_TOKENS` con entradas `servicio=token` separadas por comas, o el token único `NEOID_EMAIL_GATEWAY_TOKEN` (mínimo 32 bytes; ambos admiten `_FILE`). Si no hay ninguno, la ruta responde `404`. `scripts/dev-secrets.sh` genera `deploy/secrets/mail_gateway_token` para el modo de token único.
+- Límite por defecto: 60 envíos por servicio y minuto; al superarlo responde `429`.
 - `POST /v1/internal/email` con `Authorization: Bearer <token>` y cuerpo:
 
 ```json
@@ -263,7 +266,7 @@ Otros servicios del ecosistema pueden enviar correo transaccional con la configu
 }
 ```
 
-Plantilla disponible: `workspace_invitation` (`es`/`en`). El servidor elimina caracteres de control de las variables y limita su longitud. Responde `204` al entregar, `401` con token inválido, `404` si el gateway está desactivado y `422` con plantilla o variables inválidas. Cada envío queda auditado como `email.gateway.sent` sin incluir la dirección del destinatario.
+Plantilla disponible: `workspace_invitation` (`es`/`en`). El servidor elimina caracteres de control de las variables y limita su longitud. Responde `204` al entregar, `401` con token inválido, `404` si el gateway está desactivado, `422` con plantilla o variables inválidas y `429` al superar el límite. Cada envío queda auditado como `email.gateway.sent` con el servicio y sin incluir la dirección del destinatario.
 
 ## Volúmenes
 

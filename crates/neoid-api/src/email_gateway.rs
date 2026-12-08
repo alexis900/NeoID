@@ -5,7 +5,9 @@
 //! service token and can only use server-side templates; the endpoint never
 //! relays arbitrary subjects or bodies.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use axum::{
     Json,
@@ -43,7 +45,10 @@ pub async fn send_email(
     headers: HeaderMap,
     Json(request): Json<GatewayEmailRequest>,
 ) -> ApiResult<StatusCode> {
-    authorize(&state, &headers)?;
+    let service = authorize(&state, &headers)?;
+    if !take_quota(service, state.mail_gateway_rate_limit()) {
+        return Err(ApiError::TooMany(60));
+    }
 
     let recipient = EmailAddress::parse(&request.to)
         .map_err(|_| ApiError::Validation("invalid recipient".into()))?;
@@ -56,27 +61,28 @@ pub async fn send_email(
 
     if let Err(error) = state
         .audit()
-        .record_allowed(
+        .record_allowed_with_metadata(
             None,
             None,
             "email.gateway.sent",
             Some(&request.template),
             None,
+            &serde_json::json!({ "service": service }),
         )
         .await
     {
         tracing::error!(%error, "cannot record the email gateway audit event");
     }
 
-    tracing::info!(template = %request.template, "email gateway delivered a message");
+    tracing::info!(template = %request.template, %service, "email gateway delivered a message");
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn authorize(state: &AppState, headers: &HeaderMap) -> ApiResult<()> {
-    let Some(expected) = state.mail_gateway_token() else {
+fn authorize<'a>(state: &'a AppState, headers: &HeaderMap) -> ApiResult<&'a str> {
+    if state.mail_gateway_tokens().is_empty() {
         // Unconfigured gateways are indistinguishable from a missing route.
         return Err(ApiError::NotFound);
-    };
+    }
     let Some(value) = headers.get(header::AUTHORIZATION) else {
         return Err(ApiError::Unauthorized);
     };
@@ -86,12 +92,46 @@ fn authorize(state: &AppState, headers: &HeaderMap) -> ApiResult<()> {
     let Some(token) = value.strip_prefix("Bearer ") else {
         return Err(ApiError::Unauthorized);
     };
-    let matches: bool = token.as_bytes().ct_eq(expected.expose().as_bytes()).into();
-    if matches {
-        Ok(())
-    } else {
-        Err(ApiError::Unauthorized)
+    for (service, expected) in state.mail_gateway_tokens() {
+        let matches: bool = token.as_bytes().ct_eq(expected.expose().as_bytes()).into();
+        if matches {
+            return Ok(service);
+        }
     }
+    Err(ApiError::Unauthorized)
+}
+
+struct Window {
+    started: Instant,
+    count: u16,
+}
+
+static RATE_LIMIT: OnceLock<Mutex<HashMap<String, Window>>> = OnceLock::new();
+
+/// Fixed one-minute window per service. The gateway runs on a single process,
+/// so an in-memory limiter is enough for this deployment.
+fn take_quota(service: &str, limit: u16) -> bool {
+    if limit == 0 {
+        return true;
+    }
+    let mut windows = RATE_LIMIT
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let now = Instant::now();
+    let window = windows.entry(service.to_owned()).or_insert(Window {
+        started: now,
+        count: 0,
+    });
+    if now.duration_since(window.started) >= Duration::from_secs(60) {
+        window.started = now;
+        window.count = 0;
+    }
+    if window.count >= limit {
+        return false;
+    }
+    window.count += 1;
+    true
 }
 
 fn render_email(request: &GatewayEmailRequest) -> ApiResult<(String, String)> {
@@ -205,6 +245,14 @@ mod tests {
     fn rejects_unknown_templates_and_missing_variables() {
         assert!(render_email(&request("password_reset", &[])).is_err());
         assert!(render_email(&request("workspace_invitation", &[])).is_err());
+    }
+
+    #[test]
+    fn limits_each_service_separately() {
+        let service = format!("test-{}", uuid::Uuid::now_v7());
+        assert!(take_quota(&service, 2));
+        assert!(take_quota(&service, 2));
+        assert!(!take_quota(&service, 2));
     }
 
     #[test]

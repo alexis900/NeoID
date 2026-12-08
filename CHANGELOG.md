@@ -8,7 +8,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Added
 
-- Gateway de correo interno `POST /v1/internal/email` autenticado con `NEOID_EMAIL_GATEWAY_TOKEN` (mínimo 32 bytes, admite `_FILE`); otros servicios envían plantillas del servidor (`workspace_invitation` es/en) con la configuración SMTP/OAuth2 de NeoID. Cada envío se audita como `email.gateway.sent`. La ruta queda desactivada sin token y exime CSRF porque usa autenticación de servicio.
+- Gateway de correo interno `POST /v1/internal/email` autenticado con `NEOID_EMAIL_GATEWAY_TOKEN` o tokens por servicio en `NEOID_EMAIL_GATEWAY_TOKENS` (mínimo 32 bytes, admiten `_FILE`); otros servicios envían plantillas del servidor (`workspace_invitation` es/en) con la configuración SMTP/OAuth2 de NeoID. Límite de 60 envíos por servicio y minuto (`NEOID_EMAIL_GATEWAY_RATE_LIMIT`). Cada envío se audita como `email.gateway.sent` con el servicio. La ruta queda desactivada sin token y exime CSRF porque usa autenticación de servicio.
 - Passkeys WebAuthn como segundo factor del login con `webauthn-rs 0.6.2`: registro, listado, renombrado y borrado desde la cuenta; `LoginResponse.methods` indica `totp` y `webauthn`; la sesión resultante es `pwd + webauthn` con `aal=2`. La passkey es la opción principal del login y el OTP queda como alternativa. Ver ADR-0019.
 - Step-up con passkey para operaciones sensibles (`/v1/auth/webauthn/step-up/start|finish`); `require_step_up` exige elevación si la identidad tiene TOTP o passkey. Migración `0030_webauthn_step_up.sql`.
 - La sesión expone `passkey_enabled` para que la consola ofrezca step-up con passkey sin depender de TOTP.
