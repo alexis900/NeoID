@@ -792,6 +792,22 @@ impl Config {
         if !self.email.gateway_token.is_empty() && self.email.gateway_token.len() < 32 {
             return Err(invalid("email.gateway_token", "must be at least 32 bytes"));
         }
+        if !self.email.gateway_tokens.is_empty() {
+            for entry in self.email.gateway_tokens.expose().split(',') {
+                let Some((service, token)) = entry.trim().split_once('=') else {
+                    return Err(invalid(
+                        "email.gateway_tokens",
+                        "entries must use service=token",
+                    ));
+                };
+                if service.trim().is_empty() || token.trim().len() < 32 {
+                    return Err(invalid(
+                        "email.gateway_tokens",
+                        "each service needs a name and a token of at least 32 bytes",
+                    ));
+                }
+            }
+        }
         self.validate_avatar()?;
         if self.email.mode == EmailMode::Smtp
             && self.email.auth == EmailAuth::OAuth2
@@ -1094,6 +1110,22 @@ mod tests {
         assert!(config.environment.is_production());
         assert!(config.metrics.enabled);
         assert_eq!(config.security.master_key.len(), 32);
+    }
+
+    #[test]
+    fn validates_gateway_service_tokens() {
+        production_with(|config| {
+            config.email.gateway_tokens = Secret::new(
+                "neolist=0123456789abcdef0123456789abcdef,neodos=fedcba9876543210fedcba9876543210",
+            );
+            config.email.gateway_rate_limit = 30;
+        })
+        .expect("valid per-service tokens");
+
+        let invalid = production_with(|config| {
+            config.email.gateway_tokens = Secret::new("neolist=short");
+        });
+        assert!(invalid.is_err());
     }
 
     #[test]
