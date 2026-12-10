@@ -481,6 +481,12 @@ async fn revoking_roles_requires_the_permissions_being_removed() {
     )
     .await;
 
+    // The sensitive role lives on a third member, never on the admin actor.
+    let third_identity = identity(&fixture.pool, "Third member").await;
+    let third_membership = membership(&fixture.pool, fixture.org, third_identity).await;
+    let member_role = role_id(&fixture.pool, fixture.org, "member").await;
+    grant(&fixture.pool, fixture.org, third_membership, member_role).await;
+
     let sensitive = fixture
         .authz
         .create_role(
@@ -499,7 +505,7 @@ async fn revoking_roles_requires_the_permissions_being_removed() {
         .assign_role(
             fixture.org,
             fixture.owner_identity,
-            fixture.member_membership,
+            third_membership,
             sensitive.id,
             None,
         )
@@ -512,7 +518,7 @@ async fn revoking_roles_requires_the_permissions_being_removed() {
         .unassign_role(
             fixture.org,
             fixture.member_identity,
-            fixture.member_membership,
+            third_membership,
             sensitive.id,
             None,
         )
@@ -540,7 +546,7 @@ async fn revoking_roles_requires_the_permissions_being_removed() {
         .unassign_role(
             fixture.org,
             fixture.owner_identity,
-            fixture.member_membership,
+            third_membership,
             sensitive.id,
             None,
         )
@@ -577,7 +583,7 @@ async fn revoking_roles_requires_the_permissions_being_removed() {
             fixture.org,
             fixture.owner_identity,
             group.id,
-            fixture.member_membership,
+            third_membership,
             None,
         )
         .await
@@ -589,7 +595,7 @@ async fn revoking_roles_requires_the_permissions_being_removed() {
             fixture.org,
             fixture.member_identity,
             group.id,
-            fixture.member_membership,
+            third_membership,
             None,
         )
         .await
@@ -616,7 +622,7 @@ async fn revoking_roles_requires_the_permissions_being_removed() {
             fixture.org,
             fixture.owner_identity,
             group.id,
-            fixture.member_membership,
+            third_membership,
             None,
         )
         .await
