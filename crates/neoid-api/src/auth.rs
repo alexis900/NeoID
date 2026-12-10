@@ -209,7 +209,8 @@ pub(crate) fn client_ip(peer: IpAddr, headers: &HeaderMap, trusted_proxies: &[St
         .and_then(|value| value.split(',').next())
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map_or_else(|| peer.to_string(), str::to_owned)
+        .and_then(|value| value.parse::<IpAddr>().ok())
+        .map_or_else(|| peer.to_string(), |ip| ip.to_string())
 }
 
 /// Authenticates and sets the session cookie.
@@ -453,7 +454,7 @@ pub struct PreferencesRequest {
 #[utoipa::path(put, path = "/v1/auth/preferences", tag = "auth", request_body = PreferencesRequest,
     responses((status = 204), (status = 401), (status = 422)))]
 pub async fn update_preferences(
-    identity: CurrentIdentity,
+    session: CurrentSession,
     State(state): State<AppState>,
     Json(request): Json<PreferencesRequest>,
 ) -> ApiResult<StatusCode> {
@@ -464,31 +465,38 @@ pub async fn update_preferences(
     {
         return Err(ApiError::Validation("nothing to update".to_owned()));
     }
+    if request.notify_security_email == Some(false) {
+        state
+            .auth()
+            .require_step_up(&session)
+            .await
+            .map_err(auth_error)?;
+    }
     if let Some(theme) = request.theme.as_deref() {
         state
             .identities()
-            .set_theme(identity.0, theme)
+            .set_theme(session.identity_id, theme)
             .await
             .map_err(preference_error)?;
     }
     if let Some(locale) = request.locale.as_deref() {
         state
             .identities()
-            .set_locale(identity.0, locale)
+            .set_locale(session.identity_id, locale)
             .await
             .map_err(preference_error)?;
     }
     if let Some(timezone) = request.timezone.as_deref() {
         state
             .identities()
-            .set_timezone(identity.0, timezone)
+            .set_timezone(session.identity_id, timezone)
             .await
             .map_err(preference_error)?;
     }
     if let Some(enabled) = request.notify_security_email {
         state
             .identities()
-            .set_security_notifications(identity.0, enabled)
+            .set_security_notifications(session.identity_id, enabled)
             .await
             .map_err(preference_error)?;
     }

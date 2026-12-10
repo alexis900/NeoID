@@ -136,7 +136,6 @@ impl OidcService {
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_issuer(&[self.issuer.as_str()]);
         validation.validate_aud = false;
-        validation.validate_exp = false;
         let key = self.verification_key(id_token_hint)?;
         let claims =
             jsonwebtoken::decode::<IdTokenClaims>(id_token_hint, &key.decoding, &validation)

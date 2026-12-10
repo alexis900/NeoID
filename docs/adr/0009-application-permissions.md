@@ -98,6 +98,22 @@ El punto 5 se lee con esta precisión: "los scopes solicitados" condiciona el cl
 | Prefijar los permisos con la organización | Impide reutilizar el catálogo entre organizaciones y no aporta aislamiento (las concesiones ya son por membresía) |
 | Incluir todos los permisos de la organización en el token | Filtra información innecesaria y agranda el token |
 
+## Riesgo aceptado: espacio de nombres global
+
+El slug de aplicación, el `client_id` y las claves de permiso son únicos en toda la instancia. Es
+deliberado: los permisos viven en un catálogo global y cada permiso es a la vez un scope OAuth. El
+coste es que un administrador de otra organización puede deducir que un slug existe (409) o
+reservarlo.
+
+Controles compensatorios: crear o modificar aplicaciones exige `org.app.manage` y step-up de la
+sesión; toda mutación se audita; el slug es inmutable y solo se muestra a su organización en la
+consola. El impacto es informativo (nombres de producto) y de disponibilidad para un tenant que
+comparta nombre con otro.
+
+Cambiar a unicidad por organización exige un namespace de permisos por aplicación (por ejemplo,
+`<application_id>.<resource>`), migrar catálogo, scopes y clientes existentes, y un ADR nuevo. No se
+hace en 0.x.
+
 ## Referencias
 
 - Issue [#72](https://github.com/alexis900/NeoID/issues/72)

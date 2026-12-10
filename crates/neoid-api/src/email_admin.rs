@@ -201,9 +201,10 @@ pub async fn test_email(
         .primary_email(session.identity_id)
         .await
         .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
-    state
-        .mailer()
-        .send_test(&to)
+    let mailer = std::sync::Arc::clone(state.mailer());
+    tokio::task::spawn_blocking(move || mailer.send_test(&to))
+        .await
+        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?
         .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
     Ok(StatusCode::NO_CONTENT)
 }

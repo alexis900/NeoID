@@ -42,6 +42,8 @@ impl Branding {
                 self.logo_url = None;
             } else if logo.len() > 500
                 || logo.chars().any(char::is_control)
+                || logo.starts_with("//")
+                || logo.contains('\\')
                 || !(logo.starts_with("https://") || logo.starts_with('/'))
             {
                 return Err(SettingsError::Logo);
@@ -134,6 +136,14 @@ mod tests {
         ));
         assert!(matches!(
             branding("NeoID", Some("http://insecure.example.com/logo.svg")).validate(),
+            Err(SettingsError::Logo)
+        ));
+        assert!(matches!(
+            branding("NeoID", Some("//evil.example.com/logo.svg")).validate(),
+            Err(SettingsError::Logo)
+        ));
+        assert!(matches!(
+            branding("NeoID", Some("/\\evil.example.com")).validate(),
             Err(SettingsError::Logo)
         ));
     }

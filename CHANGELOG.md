@@ -4,6 +4,22 @@ Todos los cambios relevantes de NeoID se documentan aquí.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el versionado descrito en [ADR-0005](docs/adr/0005-versioning-and-release.md).
 
+## [Unreleased]
+
+### Security
+
+- Autorización: retirar un rol o sacar a un miembro de un grupo exige poseer los permisos que se retiran; asignación y retirada se validan dentro de la misma transacción y bajo el bloqueo de organización (CWE-285, CWE-367).
+- OIDC: la política de acceso y los scopes permitidos al cliente se revalidan al aprobar el consentimiento y al canjear el código, no solo al iniciar la autorización.
+- Logout OIDC: se rechaza un `id_token_hint` caducado.
+- API: el throttle OAuth se keya por IP y solo cuenta respuestas de error; `Cache-Control: no-store` en `/v1/*`; `X-Forwarded-For` se parsea como dirección IP.
+- Correo: el envío SMTP sale del worker async (`spawn_blocking`) tanto en el gateway como en la prueba de correo.
+- Preferencias: desactivar los avisos de seguridad exige step-up.
+- Branding: `logo_url` rechaza URLs relativas al protocolo (`//host`) y barras invertidas.
+- Gateway de correo: límite por IP antes de autenticar y aviso de log en cada 401.
+- API: los rechazos de extractores, el timeout, el 405 y el 413 se normalizan a `problem+json`.
+- Avatares: se rechazan imágenes con más de 8192 px por lado o 40 MP, leyendo la cabecera del formato.
+- Aplicaciones: el espacio de nombres global (slug, `client_id`, permisos) se documenta como riesgo aceptado en ADR-0009, con step-up y auditoría como controles compensatorios.
+
 ## [0.5.1] - 2026-12-10
 
 ### Added

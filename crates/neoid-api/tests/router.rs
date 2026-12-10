@@ -1,10 +1,12 @@
 //! Router behavior that does not require a live database.
 
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use neoid_api::{AppState, router};
 use sqlx::postgres::PgPoolOptions;
+use std::net::SocketAddr;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -272,5 +274,65 @@ async fn responses_include_security_headers() {
             .get("referrer-policy")
             .and_then(|value| value.to_str().ok()),
         Some("no-referrer")
+    );
+}
+
+#[tokio::test]
+async fn error_responses_are_problem_json() {
+    let response = router(state(false))
+        .oneshot(
+            Request::post("/v1/permissions")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("application/problem+json")
+    );
+
+    let mut request = Request::post("/v1/auth/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_LENGTH, (2 * 1024 * 1024 + 1).to_string())
+        .body(Body::from(vec![b'{'; 2 * 1024 * 1024 + 1]))
+        .expect("request");
+    request
+        .extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4000))));
+    let response = router(state(false))
+        .oneshot(request)
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("application/problem+json")
+    );
+}
+
+#[tokio::test]
+async fn api_responses_are_not_cached() {
+    let response = router(state(false))
+        .oneshot(
+            Request::get("/v1/permissions")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(
+        response
+            .headers()
+            .get("cache-control")
+            .and_then(|value| value.to_str().ok()),
+        Some("no-store")
     );
 }
