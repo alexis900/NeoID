@@ -17,6 +17,83 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 /// Hard upper bound for an avatar upload.
 pub const MAX_AVATAR_BYTES: usize = 2 * 1024 * 1024;
 
+/// Largest accepted width or height for an avatar.
+const MAX_DIMENSION: u32 = 8192;
+/// Largest accepted pixel count, to bound decompression work.
+const MAX_PIXELS: u64 = 40_000_000;
+
+/// Reads the image dimensions from the format header, when parseable.
+fn image_dimensions(bytes: &[u8], kind: AvatarKind) -> Option<(u32, u32)> {
+    match kind {
+        AvatarKind::Png => {
+            if bytes.len() < 24 || &bytes[12..16] != b"IHDR" {
+                return None;
+            }
+            let width = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+            let height = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+            Some((width, height))
+        }
+        AvatarKind::Jpeg => {
+            let mut index = 2;
+            while index + 9 < bytes.len() {
+                if bytes[index] != 0xff {
+                    index += 1;
+                    continue;
+                }
+                let marker = bytes[index + 1];
+                if matches!(marker, 0xd8 | 0xd9) || (0xd0..=0xd7).contains(&marker) {
+                    index += 2;
+                    continue;
+                }
+                let length = usize::from(u16::from_be_bytes([bytes[index + 2], bytes[index + 3]]));
+                if length < 2 {
+                    return None;
+                }
+                let is_start_of_frame = matches!(
+                    marker,
+                    0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf
+                );
+                if is_start_of_frame {
+                    if index + 9 > bytes.len() {
+                        return None;
+                    }
+                    let height =
+                        u32::from(u16::from_be_bytes([bytes[index + 5], bytes[index + 6]]));
+                    let width = u32::from(u16::from_be_bytes([bytes[index + 7], bytes[index + 8]]));
+                    return Some((width, height));
+                }
+                index += 2 + length;
+            }
+            None
+        }
+        AvatarKind::Webp => {
+            if bytes.len() < 30 {
+                return None;
+            }
+            match &bytes[12..16] {
+                b"VP8X" => {
+                    let width = 1 + u32::from_le_bytes([bytes[24], bytes[25], bytes[26], 0]);
+                    let height = 1 + u32::from_le_bytes([bytes[27], bytes[28], bytes[29], 0]);
+                    Some((width, height))
+                }
+                b"VP8L" => {
+                    if bytes[20] != 0x2f {
+                        return None;
+                    }
+                    let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+                    Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+                }
+                b"VP8 " => {
+                    let width = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3fff);
+                    let height = u32::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3fff);
+                    Some((width, height))
+                }
+                _ => None,
+            }
+        }
+    }
+}
+
 const TOKEN_BYTES: usize = 16;
 const TOKEN_LENGTH: usize = 22;
 const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -129,6 +206,15 @@ impl AvatarStore {
         if !declared.eq_ignore_ascii_case(kind.content_type()) {
             return Err(AvatarError::UnsupportedType);
         }
+        if let Some((width, height)) = image_dimensions(bytes, kind)
+            && (width == 0
+                || height == 0
+                || width > MAX_DIMENSION
+                || height > MAX_DIMENSION
+                || u64::from(width) * u64::from(height) > MAX_PIXELS)
+        {
+            return Err(AvatarError::TooLarge);
+        }
         Ok(kind)
     }
 
@@ -215,6 +301,26 @@ mod tests {
     }
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR";
+
+    fn png_with_dimensions(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = PNG.to_vec();
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes.extend_from_slice(&[8, 6, 0, 0, 0]);
+        bytes
+    }
+
+    #[test]
+    fn rejects_oversized_dimensions() {
+        let store = store();
+        let error = store
+            .validate("image/png", &png_with_dimensions(20_000, 20_000))
+            .expect_err("too large");
+        assert!(matches!(error, AvatarError::TooLarge));
+        store
+            .validate("image/png", &png_with_dimensions(512, 512))
+            .expect("valid");
+    }
 
     #[test]
     fn detects_supported_formats() {
