@@ -19,7 +19,7 @@ jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundl
 data-encoding = "2"
 hmac = "0.12"
 jsonwebtoken = "9"
-lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "rustls-tls", "hostname"] }
+lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "builder", "rustls-tls", "hostname"] }
 qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
 rand = "0.8"
 rsa = "0.9"
