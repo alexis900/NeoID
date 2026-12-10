@@ -23,6 +23,8 @@ export const es: Record<string, string> = {
   "admin.a-password-is-already-stored-leave-empty": "Ya hay una contraseña guardada; déjalo vacío para conservarla.",
   "admin.no-password-stored": "Sin contraseña guardada.",
   "admin.sender": "Remitente",
+  "admin.sender-name": "Nombre del remitente",
+  "admin.sender-name-hint": "Opcional; es lo que muestra el cliente de correo.",
   "admin.require-tls": "Exigir TLS",
   "admin.save-email": "Guardar correo",
   "admin.send-test": "Enviar prueba",

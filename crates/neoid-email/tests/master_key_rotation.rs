@@ -42,6 +42,7 @@ fn settings(auth: EmailAuth) -> EmailSettings {
         port: 587,
         username: "no-reply@example.com".to_owned(),
         from: "no-reply@example.com".to_owned(),
+        from_name: String::new(),
         tls: true,
         password_configured: true,
         oauth2_configured: auth == EmailAuth::OAuth2,

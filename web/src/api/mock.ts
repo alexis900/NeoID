@@ -57,6 +57,7 @@ export const mockClient: ApiClient = {
       port: 587,
       username: '',
       from: '',
+      fromName: '',
       tls: true,
       passwordConfigured: false,
     };

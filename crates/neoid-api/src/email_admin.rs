@@ -29,6 +29,8 @@ pub struct EmailSettingsResponse {
     pub username: String,
     /// Envelope sender.
     pub from: String,
+    /// Visible sender name.
+    pub from_name: String,
     /// Whether TLS is required.
     pub tls: bool,
     /// Whether a password is stored.
@@ -60,6 +62,9 @@ pub struct EmailSettingsRequest {
     /// Envelope sender.
     #[serde(default)]
     pub from: String,
+    /// Visible sender name; empty keeps the address only.
+    #[serde(default)]
+    pub from_name: String,
     /// Whether TLS is required.
     #[serde(default = "default_tls")]
     pub tls: bool,
@@ -96,6 +101,7 @@ pub async fn read_email(
             port: 587,
             username: String::new(),
             from: String::new(),
+            from_name: String::new(),
             tls: true,
             password_configured: false,
             oauth2_configured: false,
@@ -149,6 +155,7 @@ pub async fn update_email(
         port: request.port,
         username: request.username.trim().to_owned(),
         from: request.from.trim().to_owned(),
+        from_name: neoid_email::sanitize_from_name(&request.from_name),
         tls: request.tls,
         password_configured,
         oauth2_configured,
@@ -228,6 +235,7 @@ fn response(settings: EmailSettings) -> EmailSettingsResponse {
         port: settings.port,
         username: settings.username,
         from: settings.from,
+        from_name: settings.from_name,
         tls: settings.tls,
         password_configured: settings.password_configured,
         oauth2_configured: settings.oauth2_configured,

@@ -174,6 +174,7 @@ export const httpClient: ApiClient = {
       port: number;
       username: string;
       from: string;
+      from_name: string;
       tls: boolean;
       password_configured: boolean;
     }>('/v1/admin/email');
@@ -183,6 +184,7 @@ export const httpClient: ApiClient = {
       port: body.port,
       username: body.username,
       from: body.from,
+      fromName: body.from_name,
       tls: body.tls,
       passwordConfigured: body.password_configured,
     } satisfies EmailSettings;
@@ -197,6 +199,7 @@ export const httpClient: ApiClient = {
         username: settings.username,
         password,
         from: settings.from,
+        from_name: settings.fromName,
         tls: settings.tls,
       }),
     });

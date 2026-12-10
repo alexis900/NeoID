@@ -297,6 +297,9 @@ pub struct EmailConfig {
     /// Envelope sender.
     #[serde(default = "default_mail_from")]
     pub from: String,
+    /// Visible sender name shown by mail clients. Empty keeps the address.
+    #[serde(default)]
+    pub from_name: String,
     /// Directory for `file` mode.
     #[serde(default = "default_mail_directory")]
     pub directory: String,
@@ -311,6 +314,9 @@ pub struct EmailConfig {
     /// these replace `gateway_token`.
     #[serde(default)]
     pub gateway_tokens: Secret,
+    /// Per-service visible sender names in `service=Name` form, comma separated.
+    #[serde(default)]
+    pub gateway_senders: Secret,
     /// Per-service delivery limit per minute.
     #[serde(default = "default_gateway_rate_limit")]
     pub gateway_rate_limit: u16,
@@ -327,10 +333,12 @@ impl Default for EmailConfig {
             username: String::new(),
             password: Secret::default(),
             from: default_mail_from(),
+            from_name: String::new(),
             directory: default_mail_directory(),
             tls: default_mail_tls(),
             gateway_token: Secret::default(),
             gateway_tokens: Secret::default(),
+            gateway_senders: Secret::default(),
             gateway_rate_limit: default_gateway_rate_limit(),
         }
     }
@@ -655,6 +663,9 @@ impl Config {
         if let Some(value) = lookup("NEOID_EMAIL_FROM") {
             self.email.from = value;
         }
+        if let Some(value) = lookup("NEOID_EMAIL_FROM_NAME") {
+            self.email.from_name = value;
+        }
         if let Some(value) = lookup("NEOID_EMAIL_DIRECTORY") {
             self.email.directory = value;
         }
@@ -668,6 +679,9 @@ impl Config {
         }
         if let Some(value) = lookup("NEOID_EMAIL_GATEWAY_TOKENS") {
             self.email.gateway_tokens = Secret::new(value);
+        }
+        if let Some(value) = lookup("NEOID_EMAIL_GATEWAY_SENDERS") {
+            self.email.gateway_senders = Secret::new(value);
         }
         if let Some(value) = lookup("NEOID_EMAIL_GATEWAY_RATE_LIMIT") {
             self.email.gateway_rate_limit =
@@ -944,10 +958,12 @@ const ENVIRONMENT_VARIABLES: &[&str] = &[
     "NEOID_EMAIL_USERNAME",
     "NEOID_EMAIL_PASSWORD",
     "NEOID_EMAIL_FROM",
+    "NEOID_EMAIL_FROM_NAME",
     "NEOID_EMAIL_DIRECTORY",
     "NEOID_EMAIL_TLS",
     "NEOID_EMAIL_GATEWAY_TOKEN",
     "NEOID_EMAIL_GATEWAY_TOKENS",
+    "NEOID_EMAIL_GATEWAY_SENDERS",
     "NEOID_EMAIL_GATEWAY_RATE_LIMIT",
     "NEOID_EMAIL_AUTH",
     "NEOID_EMAIL_OAUTH2_CLIENT_ID",

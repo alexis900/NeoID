@@ -4,6 +4,7 @@ mod db;
 mod healthcheck;
 mod telemetry;
 
+use std::collections::HashMap;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -223,6 +224,22 @@ async fn serve() -> Result<()> {
     };
     if !gateway_tokens.is_empty() {
         state = state.with_mail_gateway_tokens(gateway_tokens, config.email.gateway_rate_limit);
+    }
+    let gateway_senders = {
+        let mut senders = HashMap::new();
+        for entry in config.email.gateway_senders.expose().split(',') {
+            if let Some((service, name)) = entry.trim().split_once('=') {
+                let service = service.trim();
+                let name = neoid_email::sanitize_from_name(name);
+                if !service.is_empty() && !name.is_empty() {
+                    senders.insert(service.to_owned(), name);
+                }
+            }
+        }
+        senders
+    };
+    if !gateway_senders.is_empty() {
+        state = state.with_mail_gateway_senders(gateway_senders);
     }
 
     state
