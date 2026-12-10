@@ -11,12 +11,14 @@ use std::time::{Duration, Instant};
 
 use axum::{
     Json,
-    extract::State,
+    extract::{ConnectInfo, State},
     http::{HeaderMap, StatusCode, header},
 };
 use serde::Deserialize;
+use std::net::SocketAddr;
 use subtle::ConstantTimeEq as _;
 
+use neoid_core::config::Secret;
 use neoid_identity::EmailAddress;
 
 use crate::{ApiResult, error::ApiError, state::AppState};
@@ -42,10 +44,23 @@ pub struct GatewayEmailRequest {
 /// Sends a templated email on behalf of another service.
 pub async fn send_email(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(request): Json<GatewayEmailRequest>,
 ) -> ApiResult<StatusCode> {
-    let service = authorize(&state, &headers)?;
+    // Limit before authenticating so a peer cannot brute force or flood the
+    // endpoint; the per-service quota below only applies after a valid token.
+    let ip = crate::auth::client_ip(peer.ip(), &headers, state.trusted_proxies());
+    if !take_quota(&format!("ip:{ip}"), 30) {
+        return Err(ApiError::TooMany(60));
+    }
+    let service = match authorize(state.mail_gateway_tokens(), &headers) {
+        Ok(service) => service,
+        Err(error) => {
+            tracing::warn!(%ip, "email gateway authentication failed");
+            return Err(error);
+        }
+    };
     if !take_quota(service, state.mail_gateway_rate_limit()) {
         return Err(ApiError::TooMany(60));
     }
@@ -54,11 +69,16 @@ pub async fn send_email(
         .map_err(|_| ApiError::Validation("invalid recipient".into()))?;
     let (subject, body) = render_email(&request)?;
 
-    let from_name = state.mail_gateway_sender(service);
-    state
-        .mailer()
-        .send_security_notice_from(from_name, recipient.original(), &subject, &body)
-        .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
+    let from_name = state.mail_gateway_sender(service).map(str::to_owned);
+    let audit_from_name = from_name.clone();
+    let mailer = std::sync::Arc::clone(state.mailer());
+    let to = recipient.original().to_owned();
+    tokio::task::spawn_blocking(move || {
+        mailer.send_security_notice_from(from_name.as_deref(), &to, &subject, &body)
+    })
+    .await
+    .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?
+    .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
 
     if let Err(error) = state
         .audit()
@@ -68,7 +88,7 @@ pub async fn send_email(
             "email.gateway.sent",
             Some(&request.template),
             None,
-            &serde_json::json!({ "service": service, "from_name": from_name }),
+            &serde_json::json!({ "service": service, "from_name": audit_from_name }),
         )
         .await
     {
@@ -79,8 +99,8 @@ pub async fn send_email(
     Ok(StatusCode::NO_CONTENT)
 }
 
-fn authorize<'a>(state: &'a AppState, headers: &HeaderMap) -> ApiResult<&'a str> {
-    if state.mail_gateway_tokens().is_empty() {
+fn authorize<'a>(tokens: &'a [(String, Secret)], headers: &HeaderMap) -> ApiResult<&'a str> {
+    if tokens.is_empty() {
         // Unconfigured gateways are indistinguishable from a missing route.
         return Err(ApiError::NotFound);
     }
@@ -93,7 +113,7 @@ fn authorize<'a>(state: &'a AppState, headers: &HeaderMap) -> ApiResult<&'a str>
     let Some(token) = value.strip_prefix("Bearer ") else {
         return Err(ApiError::Unauthorized);
     };
-    for (service, expected) in state.mail_gateway_tokens() {
+    for (service, expected) in tokens {
         let matches: bool = token.as_bytes().ct_eq(expected.expose().as_bytes()).into();
         if matches {
             return Ok(service);
@@ -196,6 +216,56 @@ fn variable(request: &GatewayEmailRequest, name: &str) -> ApiResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tokens(entries: &[(&str, &str)]) -> Vec<(String, Secret)> {
+        entries
+            .iter()
+            .map(|(service, token)| ((*service).to_owned(), Secret::new(*token)))
+            .collect()
+    }
+
+    fn bearer(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, value.parse().expect("header"));
+        headers
+    }
+
+    #[test]
+    fn gateway_is_hidden_without_configured_tokens() {
+        assert!(matches!(
+            authorize(&tokens(&[]), &bearer("Bearer anything")),
+            Err(ApiError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn rejects_missing_or_invalid_service_tokens() {
+        let tokens = tokens(&[("neolist", "token-one"), ("neodns", "token-two")]);
+        assert!(matches!(
+            authorize(&tokens, &HeaderMap::new()),
+            Err(ApiError::Unauthorized)
+        ));
+        assert!(matches!(
+            authorize(&tokens, &bearer("Basic token-one")),
+            Err(ApiError::Unauthorized)
+        ));
+        assert!(matches!(
+            authorize(&tokens, &bearer("Bearer token-wrong")),
+            Err(ApiError::Unauthorized)
+        ));
+        assert!(matches!(
+            authorize(&tokens, &bearer("Bearer token-one ")),
+            Err(ApiError::Unauthorized)
+        ));
+        assert_eq!(
+            authorize(&tokens, &bearer("Bearer token-one")).expect("service"),
+            "neolist"
+        );
+        assert_eq!(
+            authorize(&tokens, &bearer("Bearer token-two")).expect("service"),
+            "neodns"
+        );
+    }
 
     fn request(template: &str, vars: &[(&str, &str)]) -> GatewayEmailRequest {
         GatewayEmailRequest {
