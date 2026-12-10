@@ -46,6 +46,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Changed
 
+- La documentación de NeoDNS refleja el contrato real de NeoDNS 0.5: cliente confidencial con secreto, once permisos y la matriz de roles de `neodns-core::permissions`; `0033_neodns_contract_alignment.sql` completa el catálogo y los roles de `0028` en las bases ya migradas y retira el cliente público sembrado si nunca se usó.
 - Un passkey registrado cuenta como segundo factor para `mfa_required`, la política de administradores y el gate de sesión; mientras WebAuthn no esté configurado, las credenciales almacenadas no satisfacen la política.
 - El reset administrativo y `admin reset-mfa` eliminan también las passkeys y sus challenges, y reportan `passkeys_removed` en la auditoría.
 - Política de MFA para usuarios no administradores: opcional salvo `mfa_required` de la organización; la desactivación sigue exigiendo contraseña y step-up y revoca todas las sesiones.
