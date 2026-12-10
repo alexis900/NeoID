@@ -136,12 +136,28 @@ impl OidcService {
             return Err(ServerError::InvalidGrant);
         };
         let pending_family = Uuid::now_v7();
+        let organization_id: Uuid = row.try_get("organization_id")?;
+        let scopes = parse_scopes(&row.try_get::<String, _>("scope")?);
+        // Membership, access policy and client scopes are revalidated when the
+        // code is redeemed: they may have changed during the code lifetime.
+        let allowed = self
+            .applications
+            .access_allowed(client.application_id, identity_id, organization_id)
+            .await
+            .map_err(|_| ServerError::AccessDenied)?;
+        if !allowed
+            || scopes
+                .iter()
+                .any(|scope| !client.allowed_scopes.contains(scope))
+        {
+            return Err(ServerError::AccessDenied);
+        }
         let result = self
             .issue_tokens(
                 client,
                 identity_id,
-                row.try_get("organization_id")?,
-                &parse_scopes(&row.try_get::<String, _>("scope")?),
+                organization_id,
+                &scopes,
                 Some(row.try_get::<String, _>("nonce")?),
                 session_auth_time,
                 session_amr,

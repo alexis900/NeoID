@@ -265,6 +265,19 @@ impl OidcService {
         let redirect_uri: String = row.try_get("redirect_uri")?;
         let state: String = row.try_get("state")?;
         let scopes = parse_scopes(&row.try_get::<String, _>("scope")?);
+        // The access policy can change while the request is open (10 minutes).
+        let allowed = self
+            .applications
+            .access_allowed(client.application_id, session.identity_id, organization_id)
+            .await
+            .map_err(|_| ServerError::AccessDenied)?;
+        if !allowed
+            || scopes
+                .iter()
+                .any(|scope| !client.allowed_scopes.contains(scope))
+        {
+            return Err(ServerError::AccessDenied);
+        }
         if !allow {
             if let Err(error) = self
                 .audit
