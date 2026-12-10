@@ -1,5 +1,6 @@
 //! Shared axum application state.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use sqlx::PgPool;
@@ -46,6 +47,7 @@ pub struct AppState {
     mailer: Arc<dyn Mailer>,
     email_settings: Option<EmailSettingsService>,
     mail_gateway_tokens: Vec<(String, Secret)>,
+    mail_gateway_senders: HashMap<String, String>,
     mail_gateway_rate_limit: u16,
 }
 
@@ -95,6 +97,7 @@ impl AppState {
             mailer,
             email_settings: None,
             mail_gateway_tokens: Vec::new(),
+            mail_gateway_senders: HashMap::new(),
             mail_gateway_rate_limit: 60,
         }
     }
@@ -227,6 +230,19 @@ impl AppState {
     #[must_use]
     pub fn mail_gateway_rate_limit(&self) -> u16 {
         self.mail_gateway_rate_limit
+    }
+
+    /// Per-service visible sender names for the email gateway.
+    #[must_use]
+    pub fn with_mail_gateway_senders(mut self, senders: HashMap<String, String>) -> Self {
+        self.mail_gateway_senders = senders;
+        self
+    }
+
+    /// Visible sender name configured for a gateway service, if any.
+    #[must_use]
+    pub fn mail_gateway_sender(&self, service: &str) -> Option<&str> {
+        self.mail_gateway_senders.get(service).map(String::as_str)
     }
 
     /// Email settings service, when configured.

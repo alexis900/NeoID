@@ -183,6 +183,7 @@ export type EmailSettings = {
   port: number;
   username: string;
   from: string;
+  fromName: string;
   tls: boolean;
   passwordConfigured: boolean;
 };

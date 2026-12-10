@@ -54,9 +54,10 @@ pub async fn send_email(
         .map_err(|_| ApiError::Validation("invalid recipient".into()))?;
     let (subject, body) = render_email(&request)?;
 
+    let from_name = state.mail_gateway_sender(service);
     state
         .mailer()
-        .send_security_notice(recipient.original(), &subject, &body)
+        .send_security_notice_from(from_name, recipient.original(), &subject, &body)
         .map_err(|error| ApiError::Internal(anyhow::Error::new(error)))?;
 
     if let Err(error) = state
@@ -67,7 +68,7 @@ pub async fn send_email(
             "email.gateway.sent",
             Some(&request.template),
             None,
-            &serde_json::json!({ "service": service }),
+            &serde_json::json!({ "service": service, "from_name": from_name }),
         )
         .await
     {

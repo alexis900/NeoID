@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "url": "https://www.apache.org/licenses/LICENSE-2.0"
     },
-    "version": "0.5.0"
+    "version": "0.5.1"
   },
   "paths": {
     "/.well-known/jwks.json": {
@@ -2931,6 +2931,10 @@
             "type": "string",
             "description": "Envelope sender."
           },
+          "from_name": {
+            "type": "string",
+            "description": "Visible sender name; empty keeps the address only."
+          },
           "host": {
             "type": "string",
             "description": "SMTP host."
@@ -2969,6 +2973,7 @@
           "port",
           "username",
           "from",
+          "from_name",
           "tls",
           "password_configured",
           "oauth2_configured"
@@ -2981,6 +2986,10 @@
           "from": {
             "type": "string",
             "description": "Envelope sender."
+          },
+          "from_name": {
+            "type": "string",
+            "description": "Visible sender name."
           },
           "host": {
             "type": "string",

@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "xtask"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.5.1"
 edition = "2024"
 rust-version = "1.90"
 license = "Apache-2.0"
@@ -19,7 +19,7 @@ jiff = { version = "1", default-features = false, features = ["std", "tzdb-bundl
 data-encoding = "2"
 hmac = "0.12"
 jsonwebtoken = "9"
-lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "rustls-tls", "hostname"] }
+lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "builder", "rustls-tls", "hostname"] }
 qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
 rand = "0.8"
 rsa = "0.9"

@@ -203,6 +203,12 @@ export function AdminSettings({
               value={email.from}
               onChange={(event) => setEmail({ ...email, from: event.currentTarget.value })}
             />
+            <TextField
+              label={t('admin.sender-name')}
+              value={email.fromName}
+              hint={t('admin.sender-name-hint')}
+              onChange={(event) => setEmail({ ...email, fromName: event.currentTarget.value })}
+            />
             <Checkbox
               label={t('admin.require-tls')}
               checked={email.tls}

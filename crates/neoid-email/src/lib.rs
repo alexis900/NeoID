@@ -93,7 +93,7 @@ struct SmtpMailer {
 
 impl SmtpMailer {
     fn new(config: &EmailConfig, issuer: &str) -> Result<Self, MailerError> {
-        let from = config.from.parse::<Mailbox>().map_err(|_| MailerError)?;
+        let from = from_mailbox(config)?;
         let mut builder = if uses_implicit_tls(config.port) {
             SmtpTransport::relay(&config.host)
         } else {
@@ -133,9 +133,26 @@ impl SmtpMailer {
     }
 
     fn send(&self, to: &str, subject: &str, body: String) -> Result<(), MailerError> {
+        self.send_from(None, to, subject, body)
+    }
+
+    fn send_from(
+        &self,
+        from_name: Option<&str>,
+        to: &str,
+        subject: &str,
+        body: String,
+    ) -> Result<(), MailerError> {
         let recipient = to.parse::<Mailbox>().map_err(|_| MailerError)?;
+        let from = match from_name
+            .map(sanitize_from_name)
+            .filter(|name| !name.is_empty())
+        {
+            Some(name) => Mailbox::new(Some(name), self.from.email.clone()),
+            None => self.from.clone(),
+        };
         let message = Message::builder()
-            .from(self.from.clone())
+            .from(from)
             .to(recipient)
             .subject(subject)
             .header(ContentType::TEXT_PLAIN)
@@ -201,6 +218,16 @@ impl Mailer for SmtpMailer {
 
     fn send_security_notice(&self, to: &str, subject: &str, body: &str) -> Result<(), MailerError> {
         self.send(to, subject, body.to_owned())
+    }
+
+    fn send_security_notice_from(
+        &self,
+        from_name: Option<&str>,
+        to: &str,
+        subject: &str,
+        body: &str,
+    ) -> Result<(), MailerError> {
+        self.send_from(from_name, to, subject, body.to_owned())
     }
 }
 
@@ -301,6 +328,44 @@ fn sanitize(value: &str) -> String {
         .collect()
 }
 
+/// Builds the sender mailbox, applying the configured visible name.
+fn from_mailbox(config: &EmailConfig) -> Result<Mailbox, MailerError> {
+    let mut from = config.from.parse::<Mailbox>().map_err(|_| MailerError)?;
+    let name = sanitize_from_name(&config.from_name);
+    if !name.is_empty() {
+        from.name = Some(name);
+    }
+    Ok(from)
+}
+
+/// Strips control and invisible format characters, trims and bounds the
+/// visible sender name.
+#[must_use]
+pub fn sanitize_from_name(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| !character.is_control() && !is_invisible_format(*character))
+        .take(64)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// Format characters that can reorder or hide text in a mail client.
+const fn is_invisible_format(character: char) -> bool {
+    matches!(
+        character,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
 /// Editable email settings, without passwords or tokens.
 #[derive(Debug, Clone)]
 pub struct EmailSettings {
@@ -316,6 +381,8 @@ pub struct EmailSettings {
     pub username: String,
     /// Envelope sender.
     pub from: String,
+    /// Visible sender name shown by mail clients.
+    pub from_name: String,
     /// Whether TLS is required.
     pub tls: bool,
     /// Whether a password is stored.
@@ -342,6 +409,16 @@ pub fn validate(settings: &EmailSettings) -> Result<(), String> {
             .from
             .parse::<Mailbox>()
             .map_err(|_| "invalid sender address".to_owned())?;
+        if settings
+            .from_name
+            .chars()
+            .any(|character| character.is_control() || is_invisible_format(character))
+        {
+            return Err("invalid sender name".to_owned());
+        }
+        if settings.from_name.chars().count() > 64 {
+            return Err("sender name is too long".to_owned());
+        }
         if settings.username.trim().is_empty() {
             return Err("smtp username is required".to_owned());
         }
@@ -410,7 +487,7 @@ impl EmailSettingsService {
     /// Reads the stored settings, if any.
     pub async fn get(&self) -> EmailResult<Option<EmailSettings>> {
         let row = sqlx::query(
-            "SELECT mode, auth, host, port, username, from_address, tls,
+            "SELECT mode, auth, host, port, username, from_address, from_name, tls,
                     password_ciphertext IS NOT NULL AS password_configured,
                     oauth2_refresh_ciphertext IS NOT NULL AS oauth2_configured
                FROM email_settings WHERE id",
@@ -429,6 +506,7 @@ impl EmailSettingsService {
             port: u16::try_from(row.try_get::<i32, _>("port")?).unwrap_or(587),
             username: row.try_get("username")?,
             from: row.try_get("from_address")?,
+            from_name: row.try_get("from_name")?,
             tls: row.try_get("tls")?,
             password_configured: row.try_get("password_configured")?,
             oauth2_configured: row.try_get("oauth2_configured")?,
@@ -487,10 +565,10 @@ impl EmailSettingsService {
                  password_crypto_version,
                  oauth2_refresh_ciphertext, oauth2_refresh_nonce, oauth2_refresh_key_version,
                  oauth2_refresh_crypto_version,
-                 oauth2_connected_at, updated_at, updated_by)
+                 oauth2_connected_at, updated_at, updated_by, from_name)
              VALUES (true, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
                      $12, $13, $14, $15,
-                     CASE WHEN $2 = 'oauth2' THEN now() END, now(), $16)
+                     CASE WHEN $2 = 'oauth2' THEN now() END, now(), $16, $17)
              ON CONFLICT (id) DO UPDATE SET
                 mode = EXCLUDED.mode,
                 auth = EXCLUDED.auth,
@@ -498,6 +576,7 @@ impl EmailSettingsService {
                 port = EXCLUDED.port,
                 username = EXCLUDED.username,
                 from_address = EXCLUDED.from_address,
+                from_name = EXCLUDED.from_name,
                 tls = EXCLUDED.tls,
                 password_ciphertext = CASE
                     WHEN EXCLUDED.auth = 'password'
@@ -563,6 +642,7 @@ impl EmailSettingsService {
         .bind(oauth2_refresh_key_version)
         .bind(oauth2_refresh_crypto_version)
         .bind(actor)
+        .bind(&settings.from_name)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -636,7 +716,7 @@ impl EmailSettingsService {
 
     async fn resolved(&self, fallback: &EmailConfig) -> EmailResult<EmailConfig> {
         let row = sqlx::query(
-            "SELECT mode, auth, host, port, username, from_address, tls,
+            "SELECT mode, auth, host, port, username, from_address, from_name, tls,
                     password_ciphertext, password_nonce, password_key_version,
                     password_crypto_version,
                     oauth2_refresh_ciphertext, oauth2_refresh_nonce,
@@ -671,6 +751,7 @@ impl EmailSettingsService {
         config.port = u16::try_from(row.try_get::<i32, _>("port")?).unwrap_or(587);
         config.username = row.try_get("username")?;
         config.from = row.try_get("from_address")?;
+        config.from_name = row.try_get("from_name")?;
         config.tls = row.try_get("tls")?;
         config.password = Secret::new(password.unwrap_or_default());
         config.oauth2.refresh_token = Secret::new(refresh.unwrap_or_default());
@@ -1054,6 +1135,17 @@ impl Mailer for DynamicMailer {
         let inner = block_on(self.inner())?;
         inner.send_security_notice(to, subject, body)
     }
+
+    fn send_security_notice_from(
+        &self,
+        from_name: Option<&str>,
+        to: &str,
+        subject: &str,
+        body: &str,
+    ) -> Result<(), MailerError> {
+        let inner = block_on(self.inner())?;
+        inner.send_security_notice_from(from_name, to, subject, body)
+    }
 }
 
 fn block_on<F: std::future::Future>(future: F) -> F::Output {
@@ -1184,5 +1276,62 @@ mod tests {
             .execute(&pool)
             .await
             .expect("cleanup");
+    }
+}
+
+#[cfg(test)]
+mod sender_name_tests {
+    use super::*;
+
+    fn config(from: &str, from_name: &str) -> EmailConfig {
+        EmailConfig {
+            from: from.to_owned(),
+            from_name: from_name.to_owned(),
+            ..EmailConfig::default()
+        }
+    }
+
+    #[test]
+    fn sender_name_strips_control_characters_and_bounds_length() {
+        assert_eq!(sanitize_from_name("  Neo\r\nID  "), "NeoID");
+        let long = "a".repeat(100);
+        assert_eq!(sanitize_from_name(&long).chars().count(), 64);
+        assert!(sanitize_from_name(" \t\r\n ").is_empty());
+    }
+
+    #[test]
+    fn from_mailbox_applies_the_configured_name() {
+        let mailbox = from_mailbox(&config("no-reply@example.com", "NeoID")).expect("mailbox");
+        assert_eq!(mailbox.name.as_deref(), Some("NeoID"));
+        assert_eq!(mailbox.email.to_string(), "no-reply@example.com");
+
+        let bare = from_mailbox(&config("no-reply@example.com", "")).expect("mailbox");
+        assert!(bare.name.is_none());
+    }
+
+    #[test]
+    fn sender_name_strips_invisible_format_characters() {
+        assert_eq!(sanitize_from_name("Neo\u{202E}ID"), "NeoID");
+        assert_eq!(sanitize_from_name("Neo\u{200B}ID"), "NeoID");
+        assert_eq!(sanitize_from_name("Neo\u{00AD}ID"), "NeoID");
+    }
+
+    #[test]
+    fn adversarial_names_cannot_inject_headers() {
+        let mailbox = from_mailbox(&config(
+            "no-reply@example.com",
+            "NeoID\r\nBcc: victim@example.com",
+        ))
+        .expect("mailbox");
+        let rendered = mailbox.to_string();
+        assert!(!rendered.contains('\n'));
+        assert!(!rendered.contains('\r'));
+        assert!(rendered.contains("no-reply@example.com"));
+
+        let quoted =
+            from_mailbox(&config("no-reply@example.com", "Neo\"ID, Inc.")).expect("mailbox");
+        let rendered = quoted.to_string();
+        assert!(!rendered.contains('\n'));
+        assert!(rendered.contains("no-reply@example.com"));
     }
 }

@@ -82,6 +82,7 @@ async fn stores_oauth2_tokens_encrypted_and_clears_them() {
         port: 587,
         username: "no-reply@example.com".to_owned(),
         from: "no-reply@example.com".to_owned(),
+        from_name: String::new(),
         tls: true,
         password_configured: true,
         oauth2_configured: false,

@@ -41,6 +41,20 @@ pub trait Mailer: Send + Sync {
     ) -> Result<(), MailerError> {
         Ok(())
     }
+
+    /// Delivers a security notice with an explicit visible sender name.
+    ///
+    /// The default implementation ignores the name so existing mailers stay
+    /// valid; SMTP overrides it to build the `From` header.
+    fn send_security_notice_from(
+        &self,
+        _from_name: Option<&str>,
+        to: &str,
+        subject: &str,
+        body: &str,
+    ) -> Result<(), MailerError> {
+        self.send_security_notice(to, subject, body)
+    }
 }
 
 /// Delivery failed. The message never contains the token or the address.

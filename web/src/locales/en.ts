@@ -22,6 +22,8 @@ export const en: Record<string, string> = {
   "admin.a-password-is-already-stored-leave-empty": "A password is already stored; leave empty to keep it.",
   "admin.no-password-stored": "No password stored.",
   "admin.sender": "Sender",
+  "admin.sender-name": "Sender name",
+  "admin.sender-name-hint": "Optional; this is what the mail client shows.",
   "admin.require-tls": "Require TLS",
   "admin.save-email": "Save email",
   "admin.send-test": "Send test",
