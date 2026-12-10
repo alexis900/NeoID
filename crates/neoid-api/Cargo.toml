@@ -24,6 +24,7 @@ neoid-oidc.workspace = true
 neoid-organizations.workspace = true
 neoid-settings.workspace = true
 serde.workspace = true
+sha2.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
