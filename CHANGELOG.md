@@ -4,7 +4,7 @@ Todos los cambios relevantes de NeoID se documentan aquí.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el versionado descrito en [ADR-0005](docs/adr/0005-versioning-and-release.md).
 
-## [Unreleased]
+## [0.5.1] - 2026-12-10
 
 ### Added
 

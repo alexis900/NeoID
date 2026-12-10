@@ -1838,7 +1838,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-admin"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "neoid-audit",
  "neoid-authn",
@@ -1856,7 +1856,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-api"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1893,7 +1893,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-applications"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "neoid-audit",
  "neoid-identity",
@@ -1907,7 +1907,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-audit"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -1919,7 +1919,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-authn"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2 0.5.3",
@@ -1949,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-authz"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "neoid-audit",
  "neoid-organizations",
@@ -1962,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "hkdf 0.12.4",
  "serde",
@@ -1976,7 +1976,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-email"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "aes-gcm 0.10.3",
  "getrandom 0.3.4",
@@ -1998,11 +1998,11 @@ dependencies = [
 
 [[package]]
 name = "neoid-groups"
-version = "0.5.0"
+version = "0.5.1"
 
 [[package]]
 name = "neoid-identity"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
@@ -2019,7 +2019,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-oidc"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.22.1",
@@ -2049,7 +2049,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-organizations"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "neoid-audit",
  "neoid-core",
@@ -2064,7 +2064,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-server"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -2085,7 +2085,7 @@ dependencies = [
 
 [[package]]
 name = "neoid-settings"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "neoid-core",
  "serde",
@@ -4420,7 +4420,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "serde_json",
  "toml",
