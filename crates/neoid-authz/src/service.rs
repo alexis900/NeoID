@@ -134,6 +134,45 @@ impl AuthorizationService {
         Ok(rows.into_iter().collect())
     }
 
+    /// Effective permissions of an identity inside an organization, read
+    /// through an open transaction so callers can validate under the same
+    /// organization lock as the mutation.
+    async fn effective_permissions_in(
+        transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        identity_id: Uuid,
+        organization_id: Uuid,
+    ) -> Result<BTreeSet<String>, AuthzError> {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT rp.permission_key
+               FROM memberships m
+               JOIN membership_roles mr ON mr.membership_id = m.id
+               JOIN role_permissions rp ON rp.role_id = mr.role_id
+              WHERE m.identity_id = $1
+                AND m.organization_id = $2
+                AND m.status = 'active'
+             UNION
+             SELECT DISTINCT rp.permission_key
+               FROM memberships m
+               JOIN group_members gm ON gm.membership_id = m.id
+               JOIN group_roles gr ON gr.group_id = gm.group_id
+               JOIN role_permissions rp ON rp.role_id = gr.role_id
+              WHERE m.identity_id = $1
+                AND m.organization_id = $2
+                AND m.status = 'active'
+             UNION
+             SELECT rp.permission_key
+               FROM platform_role_assignments pra
+               JOIN role_permissions rp ON rp.role_id = pra.role_id
+               JOIN roles r ON r.id = pra.role_id
+              WHERE pra.identity_id = $1 AND r.organization_id IS NULL",
+        )
+        .bind(identity_id)
+        .bind(organization_id)
+        .fetch_all(&mut **transaction)
+        .await?;
+        Ok(rows.into_iter().collect())
+    }
+
     /// Effective role keys and group slugs of an identity inside an organization.
     ///
     /// Role keys come from direct assignments and from roles granted to the
@@ -348,6 +387,7 @@ impl AuthorizationService {
         self.validate_role_permissions(actor, organization_id, permissions)
             .await?;
         let mut transaction = self.pool.begin().await?;
+        lock_organization(&mut transaction, organization_id).await?;
         let updated = sqlx::query(
             "UPDATE roles SET name = $3, description = $4
               WHERE id = $1 AND organization_id = $2 AND is_system = false",
@@ -445,13 +485,32 @@ impl AuthorizationService {
         role_id: Uuid,
         request_id: Option<&str>,
     ) -> Result<(), AuthzError> {
-        let role_permissions = self.role_permissions(organization_id, role_id).await?;
-        let actor_permissions = self.effective_permissions(actor, organization_id).await?;
-        if !role_permissions.is_subset(&actor_permissions) {
-            return Err(AuthzError::Amplification);
-        }
         let mut transaction = self.pool.begin().await?;
         lock_organization(&mut transaction, organization_id).await?;
+        let role: Option<String> =
+            sqlx::query_scalar("SELECT key FROM roles WHERE id = $1 AND organization_id = $2")
+                .bind(role_id)
+                .bind(organization_id)
+                .fetch_optional(&mut *transaction)
+                .await?;
+        if role.is_none() {
+            return Err(AuthzError::NotFound);
+        }
+        let role_permissions: BTreeSet<String> =
+            sqlx::query_scalar("SELECT permission_key FROM role_permissions WHERE role_id = $1")
+                .bind(role_id)
+                .fetch_all(&mut *transaction)
+                .await?
+                .into_iter()
+                .collect();
+        let actor_permissions =
+            Self::effective_permissions_in(&mut transaction, actor, organization_id).await?;
+        if !role_permissions.is_subset(&actor_permissions) {
+            transaction.rollback().await?;
+            self.denied(actor, organization_id, "role.assign", request_id)
+                .await;
+            return Err(AuthzError::Amplification);
+        }
         let active: bool = sqlx::query_scalar(
             "SELECT EXISTS (
                  SELECT 1 FROM memberships
@@ -511,6 +570,21 @@ impl AuthorizationService {
         };
         if key == "owner" && owner_count(&mut transaction, organization_id).await? <= 1 {
             return Err(AuthzError::LastOwner);
+        }
+        let role_permissions: BTreeSet<String> =
+            sqlx::query_scalar("SELECT permission_key FROM role_permissions WHERE role_id = $1")
+                .bind(role_id)
+                .fetch_all(&mut *transaction)
+                .await?
+                .into_iter()
+                .collect();
+        let actor_permissions =
+            Self::effective_permissions_in(&mut transaction, actor, organization_id).await?;
+        if !role_permissions.is_subset(&actor_permissions) {
+            transaction.rollback().await?;
+            self.denied(actor, organization_id, "role.unassign", request_id)
+                .await;
+            return Err(AuthzError::Amplification);
         }
         let deleted = sqlx::query(
             "DELETE FROM membership_roles
@@ -589,36 +663,6 @@ impl AuthorizationService {
         .fetch_one(&self.pool)
         .await?;
         Ok(count > 0)
-    }
-
-    async fn role_permissions(
-        &self,
-        organization_id: Uuid,
-        role_id: Uuid,
-    ) -> Result<BTreeSet<String>, AuthzError> {
-        let permissions: Vec<String> = sqlx::query_scalar(
-            "SELECT rp.permission_key
-               FROM roles r
-               JOIN role_permissions rp ON rp.role_id = r.id
-              WHERE r.id = $1 AND r.organization_id = $2",
-        )
-        .bind(role_id)
-        .bind(organization_id)
-        .fetch_all(&self.pool)
-        .await?;
-        if permissions.is_empty() {
-            let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM roles WHERE id = $1 AND organization_id = $2)",
-            )
-            .bind(role_id)
-            .bind(organization_id)
-            .fetch_one(&self.pool)
-            .await?;
-            if !exists {
-                return Err(AuthzError::NotFound);
-            }
-        }
-        Ok(permissions.into_iter().collect())
     }
 
     async fn validate_role_permissions(
@@ -983,6 +1027,28 @@ impl AuthorizationService {
         membership_id: Uuid,
         request_id: Option<&str>,
     ) -> Result<(), AuthzError> {
+        let mut transaction = self.pool.begin().await?;
+        lock_organization(&mut transaction, organization_id).await?;
+        let group_permissions: BTreeSet<String> = sqlx::query_scalar(
+            "SELECT DISTINCT rp.permission_key
+               FROM group_roles gr
+               JOIN role_permissions rp ON rp.role_id = gr.role_id
+              WHERE gr.organization_id = $1 AND gr.group_id = $2",
+        )
+        .bind(organization_id)
+        .bind(group_id)
+        .fetch_all(&mut *transaction)
+        .await?
+        .into_iter()
+        .collect();
+        let actor_permissions =
+            Self::effective_permissions_in(&mut transaction, actor, organization_id).await?;
+        if !group_permissions.is_subset(&actor_permissions) {
+            transaction.rollback().await?;
+            self.denied(actor, organization_id, "group.member_remove", request_id)
+                .await;
+            return Err(AuthzError::Amplification);
+        }
         let deleted = sqlx::query(
             "DELETE FROM group_members
               WHERE organization_id = $1 AND group_id = $2 AND membership_id = $3",
@@ -990,11 +1056,12 @@ impl AuthorizationService {
         .bind(organization_id)
         .bind(group_id)
         .bind(membership_id)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
         if deleted.rows_affected() == 0 {
             return Err(AuthzError::NotFound);
         }
+        transaction.commit().await?;
         self.allowed(
             actor,
             organization_id,
@@ -1015,11 +1082,13 @@ impl AuthorizationService {
         role_id: Uuid,
         request_id: Option<&str>,
     ) -> Result<(), AuthzError> {
+        let mut transaction = self.pool.begin().await?;
+        lock_organization(&mut transaction, organization_id).await?;
         let key: Option<String> =
             sqlx::query_scalar("SELECT key FROM roles WHERE id = $1 AND organization_id = $2")
                 .bind(role_id)
                 .bind(organization_id)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *transaction)
                 .await?;
         let Some(key) = key else {
             return Err(AuthzError::NotFound);
@@ -1029,9 +1098,19 @@ impl AuthorizationService {
                 "the owner role cannot be granted through a group",
             ));
         }
-        let role_permissions = self.role_permissions(organization_id, role_id).await?;
-        let actor_permissions = self.effective_permissions(actor, organization_id).await?;
+        let role_permissions: BTreeSet<String> =
+            sqlx::query_scalar("SELECT permission_key FROM role_permissions WHERE role_id = $1")
+                .bind(role_id)
+                .fetch_all(&mut *transaction)
+                .await?
+                .into_iter()
+                .collect();
+        let actor_permissions =
+            Self::effective_permissions_in(&mut transaction, actor, organization_id).await?;
         if !role_permissions.is_subset(&actor_permissions) {
+            transaction.rollback().await?;
+            self.denied(actor, organization_id, "group.role_assign", request_id)
+                .await;
             return Err(AuthzError::Amplification);
         }
         let inserted = sqlx::query(
@@ -1044,7 +1123,7 @@ impl AuthorizationService {
         .bind(group_id)
         .bind(role_id)
         .bind(actor)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
         if inserted.rows_affected() == 0 {
             let exists: bool = sqlx::query_scalar(
@@ -1052,12 +1131,13 @@ impl AuthorizationService {
             )
             .bind(group_id)
             .bind(role_id)
-            .fetch_one(&self.pool)
+            .fetch_one(&mut *transaction)
             .await?;
             if !exists {
                 return Err(AuthzError::NotFound);
             }
         }
+        transaction.commit().await?;
         self.allowed(
             actor,
             organization_id,
@@ -1078,6 +1158,28 @@ impl AuthorizationService {
         role_id: Uuid,
         request_id: Option<&str>,
     ) -> Result<(), AuthzError> {
+        let mut transaction = self.pool.begin().await?;
+        lock_organization(&mut transaction, organization_id).await?;
+        let role_permissions: BTreeSet<String> = sqlx::query_scalar(
+            "SELECT rp.permission_key
+               FROM role_permissions rp
+               JOIN roles r ON r.id = rp.role_id
+              WHERE rp.role_id = $1 AND r.organization_id = $2",
+        )
+        .bind(role_id)
+        .bind(organization_id)
+        .fetch_all(&mut *transaction)
+        .await?
+        .into_iter()
+        .collect();
+        let actor_permissions =
+            Self::effective_permissions_in(&mut transaction, actor, organization_id).await?;
+        if !role_permissions.is_subset(&actor_permissions) {
+            transaction.rollback().await?;
+            self.denied(actor, organization_id, "group.role_unassign", request_id)
+                .await;
+            return Err(AuthzError::Amplification);
+        }
         let deleted = sqlx::query(
             "DELETE FROM group_roles
               WHERE organization_id = $1 AND group_id = $2 AND role_id = $3",
@@ -1085,11 +1187,12 @@ impl AuthorizationService {
         .bind(organization_id)
         .bind(group_id)
         .bind(role_id)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
         if deleted.rows_affected() == 0 {
             return Err(AuthzError::NotFound);
         }
+        transaction.commit().await?;
         self.allowed(
             actor,
             organization_id,

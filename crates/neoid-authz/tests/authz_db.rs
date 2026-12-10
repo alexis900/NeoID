@@ -456,6 +456,186 @@ async fn protects_the_last_owner() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
+#[allow(clippy::too_many_lines)]
+async fn revoking_roles_requires_the_permissions_being_removed() {
+    let fixture = fixture().await;
+    let admin_role = role_id(&fixture.pool, fixture.org, "admin").await;
+    grant(
+        &fixture.pool,
+        fixture.org,
+        fixture.member_membership,
+        admin_role,
+    )
+    .await;
+
+    // A second owner keeps the last-owner guard from masking the check.
+    let second_owner_identity = identity(&fixture.pool, "Second owner").await;
+    let second_owner_membership =
+        membership(&fixture.pool, fixture.org, second_owner_identity).await;
+    let owner_role = role_id(&fixture.pool, fixture.org, "owner").await;
+    grant(
+        &fixture.pool,
+        fixture.org,
+        second_owner_membership,
+        owner_role,
+    )
+    .await;
+
+    let sensitive = fixture
+        .authz
+        .create_role(
+            fixture.org,
+            fixture.owner_identity,
+            "sensitive",
+            "Sensitive",
+            "",
+            &["org.role.manage".to_owned()],
+            None,
+        )
+        .await
+        .expect("role");
+    fixture
+        .authz
+        .assign_role(
+            fixture.org,
+            fixture.owner_identity,
+            fixture.member_membership,
+            sensitive.id,
+            None,
+        )
+        .await
+        .expect("assign");
+
+    // The admin lacks org.role.manage, so it cannot revoke a role that grants it.
+    let error = fixture
+        .authz
+        .unassign_role(
+            fixture.org,
+            fixture.member_identity,
+            fixture.member_membership,
+            sensitive.id,
+            None,
+        )
+        .await
+        .expect_err("amplification");
+    assert!(matches!(error, AuthzError::Amplification));
+
+    // Nor can it strip the owner role from another owner.
+    let error = fixture
+        .authz
+        .unassign_role(
+            fixture.org,
+            fixture.member_identity,
+            second_owner_membership,
+            owner_role,
+            None,
+        )
+        .await
+        .expect_err("owner amplification");
+    assert!(matches!(error, AuthzError::Amplification));
+
+    // The owner can revoke the sensitive role.
+    fixture
+        .authz
+        .unassign_role(
+            fixture.org,
+            fixture.owner_identity,
+            fixture.member_membership,
+            sensitive.id,
+            None,
+        )
+        .await
+        .expect("owner revokes");
+
+    // Revoking through a group also requires the group's permissions.
+    let group = fixture
+        .authz
+        .create_group(
+            fixture.org,
+            fixture.owner_identity,
+            "audit-team",
+            "Audit team",
+            "",
+            None,
+        )
+        .await
+        .expect("group");
+    fixture
+        .authz
+        .assign_group_role(
+            fixture.org,
+            fixture.owner_identity,
+            group.id,
+            sensitive.id,
+            None,
+        )
+        .await
+        .expect("group role");
+    fixture
+        .authz
+        .add_group_member(
+            fixture.org,
+            fixture.owner_identity,
+            group.id,
+            fixture.member_membership,
+            None,
+        )
+        .await
+        .expect("group member");
+
+    let error = fixture
+        .authz
+        .remove_group_member(
+            fixture.org,
+            fixture.member_identity,
+            group.id,
+            fixture.member_membership,
+            None,
+        )
+        .await
+        .expect_err("group member amplification");
+    assert!(matches!(error, AuthzError::Amplification));
+
+    let error = fixture
+        .authz
+        .unassign_group_role(
+            fixture.org,
+            fixture.member_identity,
+            group.id,
+            sensitive.id,
+            None,
+        )
+        .await
+        .expect_err("group role amplification");
+    assert!(matches!(error, AuthzError::Amplification));
+
+    // The owner can do both.
+    fixture
+        .authz
+        .remove_group_member(
+            fixture.org,
+            fixture.owner_identity,
+            group.id,
+            fixture.member_membership,
+            None,
+        )
+        .await
+        .expect("owner removes member");
+    fixture
+        .authz
+        .unassign_group_role(
+            fixture.org,
+            fixture.owner_identity,
+            group.id,
+            sensitive.id,
+            None,
+        )
+        .await
+        .expect("owner removes role");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
 async fn matrix_role_permission_is_complete() {
     let fixture = fixture().await;
     let admin_identity = identity(&fixture.pool, "Admin").await;
