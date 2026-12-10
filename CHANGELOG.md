@@ -59,6 +59,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Fixed
 
+- El scope `neoid.permissions` activa el claim `permissions` con todas las claves efectivas de la aplicación (roles y grupos, catálogo declarado y `client_allowed_scopes`), sin exigir además cada scope de permiso; sin ese scope se mantiene el filtrado por scopes solicitados.
 - La consola resincroniza el step-up cada 15 s, tipa errores `problem+json`, vuelve a login en 401 y distingue 429/500 de credenciales incorrectas.
 - El diálogo de roles compara contra una instantánea original y ejecuta `assignRole`/`unassignRole` reales, recargando desde el servidor; el mock incluye `org.role.assign`.
 - El backup cifrado calcula el SHA-256 del `.age` final; el restore verifica el checksum, descifra a un temporal y pasa la URL de BD por fichero, sin contraseña en argumentos.

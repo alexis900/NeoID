@@ -473,12 +473,19 @@ impl OidcService {
         } else {
             (Vec::new(), Vec::new())
         };
+        let wants_permissions = scopes.iter().any(|scope| scope == "neoid.permissions");
         let mut permissions = self
             .applications
             .permissions_for(application.id, identity_id, organization_id)
             .await
             .map_err(|_| ServerError::AccessDenied)?;
-        permissions.retain(|permission| scopes.contains(permission));
+        // `neoid.permissions` asks for the whole effective set of the
+        // application. Without it, a permission is only reported when its own
+        // scope was requested, so tokens never carry unused permissions.
+        permissions.retain(|permission| {
+            client.allowed_scopes.contains(permission)
+                && (wants_permissions || scopes.contains(permission))
+        });
         let now = unix_now();
         let now_usize = usize::try_from(now).unwrap_or(usize::MAX);
         let access_exp =

@@ -4187,7 +4187,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Application permissions."
+            "description": "Application permissions: the effective set with `neoid.permissions`,\notherwise only the explicitly requested permission scopes."
           },
           "picture": {
             "type": [

@@ -75,7 +75,7 @@ El código se consume de forma atómica. Un segundo canje, un `code_verifier` in
 | `profile` | `name`, `locale` |
 | `email` | `email`, `email_verified` |
 | `neoid.roles` | `roles` (claves de rol), `groups` (slugs de grupo) |
-| `neoid.permissions` | `permissions` (solo claves de la aplicación solicitante) |
+| `neoid.permissions` | `permissions` (claves efectivas de la aplicación solicitante) |
 | `offline_access` | Habilita refresh token |
 
 `sub` es el UUID global de la identidad (D5). `acr` refleja el nivel de autenticación (`urn:neoid:aal1`, `urn:neoid:aal2`); `amr` lista los métodos usados (`pwd`, `totp`, `recovery`). `sid` identifica la sesión del OP para logout.
@@ -90,7 +90,7 @@ Los claims de organización (`org`, `org_id`) se incluyen siempre que haya una o
 
 Los permisos de aplicación se definen en el catálogo global con el namespace `<app>.<resource>.<action>` y se declaran en `application_permissions`. Cada permiso se expone como un scope con la misma clave. El slug no puede ser un namespace reservado (`platform`, `org`, `neoid`, `openid`, `profile`, `email`, `offline_access`) ni una categoría de permisos existente, y una clave preexistente no se reutiliza ni se concede al `owner`.
 
-Los permisos efectivos de un token son la intersección de los permisos concedidos por roles y grupos, los declarados por la aplicación, los permitidos al cliente y los solicitados en la authorization request. El claim `permissions` solo se incluye si el cliente solicita `neoid.permissions` y nunca contiene permisos de organización ni de otras aplicaciones.
+Los permisos efectivos de una aplicación son la intersección de los permisos concedidos por roles y grupos activos, los declarados por la aplicación y los permitidos al cliente en `client_allowed_scopes`. Al solicitar `neoid.permissions`, el claim `permissions` contiene ese conjunto completo: no hace falta pedir además cada scope de permiso. Sin `neoid.permissions`, el claim solo incluye los permisos cuyo scope se pidió explícitamente, que es el comportamiento anterior. En ambos casos el claim se limita a la aplicación solicitante y nunca contiene permisos de organización ni de otras aplicaciones.
 
 La evaluación y las invariantes están en [ADR-0009](../adr/0009-application-permissions.md). El primer caso de uso es [NeoDNS](../applications/neodns.md); el registro es genérico y admite cualquier número de aplicaciones por organización.
 
@@ -107,7 +107,7 @@ Claims obligatorios: `iss`, `sub`, `aud`, `exp`, `iat`. Añadidos: `auth_time`, 
 
 - JWT RS256 con `typ: at+jwt` (RFC 9068).
 - `iss`, `sub`, `aud`, `client_id`, `scope`, `org`, `org_id`, `sid`, `jti`, `iat`, `exp`, `amr`, `aal`, `acr`, `auth_time`.
-- `permissions` cuando el cliente solicita `neoid.permissions`; contiene solo las claves efectivas de esa aplicación.
+- `permissions` con las claves efectivas de esa aplicación cuando el cliente solicita `neoid.permissions`; sin ese scope solo aparecen los permisos pedidos explícitamente. Siempre se emite como array, posiblemente vacío.
 - `roles` y `groups` cuando el cliente solicita `neoid.roles`.
 - Vida 10 min por defecto, configurable por cliente.
 - `aud` es el `client_id` de la aplicación; cada aplicación valida el suyo.
