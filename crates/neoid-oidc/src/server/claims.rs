@@ -130,7 +130,8 @@ pub struct UserInfo {
     pub org: String,
     /// Organization id.
     pub org_id: String,
-    /// Application permissions.
+    /// Application permissions: the effective set with `neoid.permissions`,
+    /// otherwise only the explicitly requested permission scopes.
     pub permissions: Vec<String>,
     /// Role keys, when `neoid.roles` was granted.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -159,7 +160,8 @@ pub struct AccessTokenClaims {
     pub client_id: String,
     /// Granted scope.
     pub scope: String,
-    /// Application permissions.
+    /// Application permissions: the effective set with `neoid.permissions`,
+    /// otherwise only the explicitly requested permission scopes.
     #[serde(default)]
     pub permissions: Vec<String>,
     /// Role keys, when `neoid.roles` was granted.

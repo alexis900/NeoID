@@ -1026,6 +1026,117 @@ async fn oidc_flow_supports_multiple_applications() {
         .expect("clean signing keys");
 }
 
+async fn claim_permissions(
+    app: &Router,
+    cookie: &str,
+    app_config: &App,
+    organization: &str,
+    scope: &str,
+    jwks: &jsonwebtoken::DecodingKey,
+) -> Vec<String> {
+    let verifier = neoid_oidc::verifier();
+    let call = authorize(
+        app,
+        cookie,
+        &app_config.client_id,
+        &app_config.redirect_uri,
+        scope,
+        organization,
+        &verifier,
+    )
+    .await;
+    assert_eq!(call.response.status(), StatusCode::SEE_OTHER);
+    let redirect = complete_consent(app, cookie, &call.response).await;
+    let code = code_of(&redirect);
+    let response = exchange(
+        app,
+        &app_config.client_id,
+        &code,
+        &app_config.redirect_uri,
+        &verifier,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let tokens: Value = serde_json::from_str(&body_of(response).await).expect("tokens");
+    let access = tokens["access_token"].as_str().expect("access");
+    decode_claims::<AccessTokenClaims>(access, jwks).permissions
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL"]
+async fn permissions_claim_follows_the_neoid_permissions_scope() {
+    let _guard = OIDC_TEST_LOCK.lock().await;
+    let pool = pool().await;
+    sqlx::query("DELETE FROM signing_keys")
+        .execute(&pool)
+        .await
+        .expect("clean signing keys");
+    let (slug, organization_id, identity_id, app_config) = oidc_fixture(&pool, false).await;
+    // The role also grants a permission the client cannot request, to prove the
+    // claim stays inside `client_allowed_scopes` even with `neoid.permissions`.
+    let write = format!("{}.zone.write", app_config.application_slug);
+    sqlx::query(
+        "INSERT INTO role_permissions (role_id, permission_key)
+         SELECT id, $3 FROM roles
+          WHERE organization_id = $1 AND key = $2
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(organization_id)
+    .bind("viewerpolicy")
+    .bind(&write)
+    .execute(&pool)
+    .await
+    .expect("grant write");
+
+    let state = AppState::with_mailer(pool.clone(), false, Arc::new(DiscardingMailer))
+        .with_csrf(false)
+        .with_oidc_configured(
+            "https://id.example.test",
+            MasterKeyRing::single(1, MASTER_KEY),
+        )
+        .await
+        .expect("oidc");
+    let app = router(state).layer(axum::Extension(ConnectInfo(SocketAddr::from((
+        [127, 0, 0, 1],
+        4000,
+    )))));
+    let cookie = session(&pool, identity_id, organization_id).await;
+    let (jwks, _) = jwks_key(&app).await;
+
+    // `neoid.permissions` activates the claim with the effective set; the
+    // permission that the client cannot request is filtered out.
+    assert_eq!(
+        claim_permissions(
+            &app,
+            &cookie,
+            &app_config,
+            &slug,
+            "openid neoid.permissions",
+            &jwks,
+        )
+        .await,
+        vec![app_config.permission.clone()]
+    );
+    // Without `neoid.permissions`, only explicitly requested scopes appear.
+    assert_eq!(
+        claim_permissions(
+            &app,
+            &cookie,
+            &app_config,
+            &slug,
+            &format!("openid {}", app_config.permission),
+            &jwks,
+        )
+        .await,
+        vec![app_config.permission.clone()]
+    );
+    assert!(
+        claim_permissions(&app, &cookie, &app_config, &slug, "openid", &jwks)
+            .await
+            .is_empty()
+    );
+}
+
 fn code_of(redirect: &str) -> String {
     url::Url::parse(redirect)
         .expect("redirect")

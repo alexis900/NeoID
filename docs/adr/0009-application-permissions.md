@@ -1,6 +1,6 @@
 # ADR-0009: Permisos por aplicación
 
-- **Estado:** Aceptado — implementación en M5/M6
+- **Estado:** Aceptado — implementación en M5/M6; enmendado el 2026-12-10 (claim `permissions` y scope `neoid.permissions`)
 - **Fecha:** 2026-11-26
 - **Decisores:** Responsable técnico de NeoID
 
@@ -65,6 +65,19 @@ Invariantes:
 5. Los permisos de aplicación no se asignan a roles de plataforma.
 6. El último owner de la organización sigue protegido aunque tenga permisos de aplicación.
 
+## Enmienda 2026-12-10: activación del claim `permissions`
+
+La redacción original del punto 5 y del punto 6 no fijaba cómo se combinan `neoid.permissions` y los scopes de permiso individuales, y la implementación solo incluía los permisos cuyo scope se había pedido de forma explícita. Un cliente que seguía este ADR y el [perfil OIDC](../security/oidc-profile.md) recibía `permissions: []` y denegaba operaciones legítimas.
+
+Precisión vigente:
+
+1. `neoid.permissions` es un scope estándar que **activa el claim**; no es un permiso de aplicación ni se filtra por `application_permissions`.
+2. Si el cliente solicita `neoid.permissions`, el claim contiene **todas** las claves efectivas de la aplicación: la intersección de los permisos concedidos por roles y grupos activos, los declarados en `application_permissions` y los permitidos al cliente en `client_allowed_scopes`. No hace falta pedir además cada scope de permiso.
+3. Si el cliente no solicita `neoid.permissions`, se mantiene el comportamiento anterior: el claim solo incluye las claves cuyo scope se pidió explícitamente (y que el cliente tiene permitidas). Así ningún cliente actual pierde ni gana permisos por este cambio.
+4. En ambos modos el claim sigue limitado a la aplicación solicitante y nunca incluye permisos de organización ni de otras aplicaciones.
+
+El punto 5 se lee con esta precisión: "los scopes solicitados" condiciona el claim solo cuando falta `neoid.permissions`, no el conjunto efectivo que ese scope representa.
+
 ## Consecuencias
 
 - La consola puede agrupar permisos por aplicación y explicar qué concede cada rol.
@@ -88,6 +101,7 @@ Invariantes:
 ## Referencias
 
 - Issue [#72](https://github.com/alexis900/NeoID/issues/72)
+- Issue [#203](https://github.com/alexis900/NeoID/issues/203) — activación del claim `permissions` con `neoid.permissions`
 - [Integración de NeoDNS](../applications/neodns.md)
 - [Modelo de datos](../architecture/data-model.md)
 - [Perfil OIDC](../security/oidc-profile.md)
