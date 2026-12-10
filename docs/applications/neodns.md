@@ -25,7 +25,7 @@ NeoDNS gestiona las zonas y los registros DNS del homelab. Delega la autenticaci
 | `post_logout_redirect_uri` | `https://neodns.home.arpa:8444/`, `https://10.0.1.10:8444/` |
 | `scopes` | `openid profile email offline_access neoid.permissions` + los once `neodns.*` |
 
-NeoDNS tiene backend y guarda el secreto en `deploy/secrets/oidc_client_secret`; por eso el cliente es confidencial. El secreto se muestra una sola vez al crear el cliente en la consola y solo vive en el backend y en el fichero de secretos. La migración `0028` sembró un cliente público para el primer despliegue LAN y `0032` lo retira si nunca se usó; si la base de datos ya tiene un cliente público en uso, se mantiene para no romper el despliegue y se registra el confidencial desde la consola. No se admiten comodines ni coincidencias parciales.
+NeoDNS tiene backend y guarda el secreto en `deploy/secrets/oidc_client_secret`; por eso el cliente es confidencial. El secreto se muestra una sola vez al crear el cliente en la consola y solo vive en el backend y en el fichero de secretos. La migración `0028` sembró un cliente público para el primer despliegue LAN y `0033` lo retira si nunca se usó; si la base de datos ya tiene un cliente público en uso, se mantiene para no romper el despliegue y se registra el confidencial desde la consola. No se admiten comodines ni coincidencias parciales.
 
 ## Permisos
 
