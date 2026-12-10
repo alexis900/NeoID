@@ -42,7 +42,7 @@
           "auth"
         ],
         "summary": "Serves an avatar by its unguessable token.",
-        "description": "The response is cacheable and may be embedded from other origins, so any\napplication that receives the URL in the `picture` claim can show it.",
+        "description": "The token is stable per identity, so the response is revalidated instead of\ncached forever: the ETag follows the bytes and a matching `If-None-Match`\ngets a `304`. It may be embedded from other origins.",
         "operationId": "image",
         "parameters": [
           {

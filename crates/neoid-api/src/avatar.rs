@@ -25,7 +25,9 @@ pub struct AvatarResponse {
 /// Uploads the profile image of the current identity.
 ///
 /// The request body is the raw image, limited to PNG, JPEG and WebP up to the
-/// configured size. The previous image and its URL stop working.
+/// configured size. The URL is stable for the identity: a new upload overwrites
+/// the bytes in place, so clients never hold a dead link and the previous
+/// picture stops being reachable.
 #[utoipa::path(put, path = "/v1/auth/avatar", tag = "auth",
     description = "Raw image body. Content-Type must be image/png, image/jpeg or image/webp.",
     responses((status = 200, body = AvatarResponse), (status = 401), (status = 413), (status = 415)))]
@@ -38,7 +40,17 @@ pub async fn upload(
     let store = avatar_store(&state)?;
     let declared = media_type(&headers).ok_or(ApiError::UnsupportedMediaType)?;
     let kind = store.validate(declared, &body).map_err(avatar_error)?;
-    let token = AvatarStore::new_token().map_err(avatar_error)?;
+    // Keep the token of the identity: the file is replaced in place, so the URL
+    // in the `picture` claim stays valid and the old bytes disappear.
+    let token = match state
+        .identities()
+        .avatar_token(identity.0)
+        .await
+        .map_err(identity_error)?
+    {
+        Some(token) => token,
+        None => AvatarStore::new_token().map_err(avatar_error)?,
+    };
     store.save(&token, &body).await.map_err(avatar_error)?;
     let previous = match state
         .identities()
@@ -52,6 +64,7 @@ pub async fn upload(
         }
     };
     if let Some(previous) = previous
+        && previous != token
         && let Err(error) = store.delete(&previous).await
     {
         tracing::warn!(%error, "cannot delete the previous avatar file");
@@ -111,14 +124,16 @@ pub async fn remove(
 
 /// Serves an avatar by its unguessable token.
 ///
-/// The response is cacheable and may be embedded from other origins, so any
-/// application that receives the URL in the `picture` claim can show it.
+/// The token is stable per identity, so the response is revalidated instead of
+/// cached forever: the ETag follows the bytes and a matching `If-None-Match`
+/// gets a `304`. It may be embedded from other origins.
 #[utoipa::path(get, path = "/avatars/{token}", tag = "auth",
     params(("token" = String, Path, description = "Current avatar token")),
     responses((status = 200, description = "Image bytes", content_type = "image/png"), (status = 404)))]
 pub async fn image(
     State(state): State<AppState>,
     Path(token): Path<String>,
+    headers: HeaderMap,
 ) -> ApiResult<Response> {
     let store = avatar_store(&state)?;
     if !neoid_identity::avatar::is_valid_token(&token)
@@ -136,17 +151,38 @@ pub async fn image(
     })?;
     let content_type =
         AvatarStore::detect(&bytes).map_or("application/octet-stream", |kind| kind.content_type());
+    let etag = HeaderValue::from_str(&format!("\"{}\"", short_hash(&bytes)))
+        .map_err(|_| ApiError::NotFound)?;
+    let revalidated = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.split(',').any(|candidate| candidate.trim() == etag));
+    if revalidated {
+        let mut response = StatusCode::NOT_MODIFIED.into_response();
+        let headers = response.headers_mut();
+        headers.insert(header::ETAG, etag);
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=300"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        );
+        headers.insert(
+            HeaderName::from_static("cross-origin-resource-policy"),
+            HeaderValue::from_static("cross-origin"),
+        );
+        return Ok(response);
+    }
     let mut response = (StatusCode::OK, bytes).into_response();
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     headers.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=31536000, immutable"),
+        HeaderValue::from_static("public, max-age=300"),
     );
-    headers.insert(
-        header::ETAG,
-        HeaderValue::from_str(&format!("\"{token}\"")).map_err(|_| ApiError::NotFound)?,
-    );
+    headers.insert(header::ETAG, etag);
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_ORIGIN,
         HeaderValue::from_static("*"),
@@ -164,6 +200,17 @@ pub async fn image(
         HeaderValue::from_static("inline"),
     );
     Ok(response)
+}
+
+/// Short content hash used as a strong ETag.
+fn short_hash(bytes: &[u8]) -> String {
+    use sha2::{Digest as _, Sha256};
+    use std::fmt::Write as _;
+    let digest = Sha256::digest(bytes);
+    digest[..8].iter().fold(String::new(), |mut hex, byte| {
+        let _ = write!(hex, "{byte:02x}");
+        hex
+    })
 }
 
 fn media_type(headers: &HeaderMap) -> Option<&str> {

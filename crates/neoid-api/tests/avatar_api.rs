@@ -104,7 +104,7 @@ fn upload(cookie: &str, content_type: &str, body: Vec<u8>) -> Request<Body> {
 #[tokio::test]
 #[ignore = "requires PostgreSQL"]
 #[allow(clippy::too_many_lines)]
-async fn uploads_serves_rotates_and_removes() {
+async fn uploads_serves_replaces_in_place_and_removes() {
     let (_pool, app, cookie, _identity) = fixture().await;
 
     let response = app
@@ -134,8 +134,15 @@ async fn uploads_serves_rotates_and_removes() {
     );
     assert_eq!(
         image.headers().get(header::CACHE_CONTROL).expect("cache"),
-        "public, max-age=31536000, immutable"
+        "public, max-age=300"
     );
+    let first_etag = image
+        .headers()
+        .get(header::ETAG)
+        .expect("etag")
+        .to_str()
+        .expect("etag text")
+        .to_owned();
     assert_eq!(
         image
             .headers()
@@ -158,7 +165,7 @@ async fn uploads_serves_rotates_and_removes() {
     let session = body_json(session).await;
     assert_eq!(session["avatar_url"], url);
 
-    // Replacing the image rotates the token and invalidates the old URL.
+    // Replacing the image keeps the URL and overwrites the bytes.
     let response = app
         .clone()
         .oneshot(upload(&cookie, "image/jpeg", JPEG.to_vec()))
@@ -167,26 +174,13 @@ async fn uploads_serves_rotates_and_removes() {
     assert_eq!(response.status(), StatusCode::OK);
     let replaced = body_json(response).await;
     let new_url = replaced["url"].as_str().expect("url");
-    assert_ne!(new_url, url);
+    assert_eq!(new_url, url, "the avatar URL must be stable");
     assert_eq!(replaced["content_type"], "image/jpeg");
-    let old = app
-        .clone()
-        .oneshot(Request::get(&path).body(Body::empty()).expect("request"))
-        .await
-        .expect("response");
-    assert_eq!(old.status(), StatusCode::NOT_FOUND);
 
-    let new_path = new_url
-        .strip_prefix("https://id.example.test")
-        .expect("path")
-        .to_owned();
+    // The same URL now serves the new bytes with a different ETag.
     let new_image = app
         .clone()
-        .oneshot(
-            Request::get(&new_path)
-                .body(Body::empty())
-                .expect("request"),
-        )
+        .oneshot(Request::get(&path).body(Body::empty()).expect("request"))
         .await
         .expect("response");
     assert_eq!(new_image.status(), StatusCode::OK);
@@ -194,6 +188,50 @@ async fn uploads_serves_rotates_and_removes() {
         new_image.headers().get(header::CONTENT_TYPE).expect("type"),
         "image/jpeg"
     );
+    let replaced_etag = new_image
+        .headers()
+        .get(header::ETAG)
+        .expect("etag")
+        .to_str()
+        .expect("etag text")
+        .to_owned();
+    assert_ne!(first_etag, replaced_etag, "the ETag must follow the bytes");
+    assert_eq!(body_bytes(new_image).await, JPEG);
+
+    // Revalidating with the current ETag avoids downloading the image again.
+    let not_modified = app
+        .clone()
+        .oneshot(
+            Request::get(&path)
+                .header(header::IF_NONE_MATCH, &replaced_etag)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        not_modified
+            .headers()
+            .get(header::ETAG)
+            .expect("etag")
+            .to_str()
+            .expect("etag text"),
+        replaced_etag
+    );
+
+    // A stale validator gets the current bytes.
+    let stale = app
+        .clone()
+        .oneshot(
+            Request::get(&path)
+                .header(header::IF_NONE_MATCH, &first_etag)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(stale.status(), StatusCode::OK);
 
     let removed = app
         .clone()
@@ -208,11 +246,7 @@ async fn uploads_serves_rotates_and_removes() {
     assert_eq!(removed.status(), StatusCode::NO_CONTENT);
     let gone = app
         .clone()
-        .oneshot(
-            Request::get(&new_path)
-                .body(Body::empty())
-                .expect("request"),
-        )
+        .oneshot(Request::get(&path).body(Body::empty()).expect("request"))
         .await
         .expect("response");
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
