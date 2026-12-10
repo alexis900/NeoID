@@ -118,6 +118,7 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             oauth_rate_limit,
         ))
+        .layer(middleware::from_fn(problem_responses))
         .with_state(state)
 }
 
@@ -595,10 +596,59 @@ async fn not_found() -> ApiError {
     ApiError::NotFound
 }
 
+async fn problem_responses(request: Request, next: Next) -> Response {
+    let path = request.uri().path().to_owned();
+    let mut response = next.run(request).await;
+    if !path.starts_with("/v1/") {
+        return response;
+    }
+    let status = response.status();
+    if !(status.is_client_error() || status.is_server_error()) {
+        return response;
+    }
+    let is_problem = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/problem+json"));
+    if is_problem {
+        return response;
+    }
+    let (kind, title) = match status {
+        StatusCode::METHOD_NOT_ALLOWED => ("urn:neoid:method-not-allowed", "Method not allowed"),
+        StatusCode::REQUEST_TIMEOUT => ("urn:neoid:timeout", "Request timeout"),
+        StatusCode::PAYLOAD_TOO_LARGE => ("urn:neoid:payload-too-large", "Payload too large"),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => {
+            ("urn:neoid:unsupported-media-type", "Unsupported media type")
+        }
+        _ if status.is_server_error() => ("urn:neoid:internal", "Internal error"),
+        _ => ("urn:neoid:invalid-request", "Invalid request"),
+    };
+    let mut problem = ProblemDetails::new(kind, title, status.as_u16()).with_instance(&path);
+    if status == StatusCode::PAYLOAD_TOO_LARGE {
+        problem = problem.with_detail("The request body is too large.");
+    }
+    let body = serde_json::to_vec(&problem).unwrap_or_default();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/problem+json"),
+    );
+    if let Ok(length) = HeaderValue::from_str(&body.len().to_string()) {
+        headers.insert(header::CONTENT_LENGTH, length);
+    }
+    *response.body_mut() = axum::body::Body::from(body);
+    response
+}
+
 async fn security_headers(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let secure = state.cookie_secure();
+    let path = request.uri().path().to_owned();
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
+    if path.starts_with("/v1/") {
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
@@ -657,15 +707,18 @@ async fn oauth_rate_limit(State(state): State<AppState>, request: Request, next:
         Ok(transaction) => transaction,
         Err(error) => return ApiError::Internal(anyhow::Error::new(error)).into_response(),
     };
+    // Key by client address, not by route: a single source must not be able to
+    // exhaust a shared counter and block every other client.
+    let key = ip.clone();
     if throttle
-        .lock_account_in(&mut transaction, path)
+        .lock_account_in(&mut transaction, &key)
         .await
         .is_err()
         || throttle.lock_ip_in(&mut transaction, &ip).await.is_err()
     {
         return ApiError::Internal(anyhow::anyhow!("rate limiter unavailable")).into_response();
     }
-    match throttle.check_in(&mut transaction, path, &ip).await {
+    match throttle.check_in(&mut transaction, &key, &ip).await {
         Ok(Some(retry_after)) => {
             let _ = transaction.rollback().await;
             return ApiError::TooMany(retry_after.as_secs()).into_response();
@@ -676,17 +729,22 @@ async fn oauth_rate_limit(State(state): State<AppState>, request: Request, next:
             return ApiError::Internal(anyhow::Error::new(error)).into_response();
         }
     }
-    if let Err(error) = throttle
-        .record_failure_in(&mut transaction, path, &ip)
-        .await
-    {
-        let _ = transaction.rollback().await;
-        return ApiError::Internal(anyhow::Error::new(error)).into_response();
-    }
     if let Err(error) = transaction.commit().await {
         return ApiError::Internal(anyhow::Error::new(error)).into_response();
     }
-    next.run(request).await
+    let response = next.run(request).await;
+    // Only failures count: successful token and userinfo calls are normal
+    // traffic and must not lock the endpoint.
+    if (response.status().is_client_error() || response.status().is_server_error())
+        && let Ok(mut transaction) = state.pool().begin().await
+        && throttle
+            .record_failure_in(&mut transaction, &key, &ip)
+            .await
+            .is_ok()
+    {
+        let _ = transaction.commit().await;
+    }
+    response
 }
 
 async fn track_metrics(
